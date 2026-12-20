@@ -261,6 +261,58 @@ func (c *Client) VideosList(ctx context.Context, ids []string) ([]VideoStats, er
 	return out, nil
 }
 
+// PopularVideo is one video of a region's most-popular chart: IDs only
+// leave this package's callers' storage (the API's terms).
+type PopularVideo struct {
+	VideoID     string
+	ChannelID   string
+	Title       string
+	PublishedAt time.Time
+}
+
+// MostPopular reads up to pages pages of 50 of a region's most-popular
+// chart (videos.list chart=mostPopular, 1 unit per page).
+func (c *Client) MostPopular(ctx context.Context, region string, pages int) ([]PopularVideo, error) {
+	var out []PopularVideo
+	token := ""
+	for page := 0; page < pages; page++ {
+		p := url.Values{}
+		p.Set("part", "snippet")
+		p.Set("chart", "mostPopular")
+		p.Set("regionCode", region)
+		p.Set("maxResults", "50")
+		if token != "" {
+			p.Set("pageToken", token)
+		}
+		var raw struct {
+			NextPageToken string `json:"nextPageToken"`
+			Items         []struct {
+				ID      string `json:"id"`
+				Snippet struct {
+					PublishedAt time.Time `json:"publishedAt"`
+					ChannelID   string    `json:"channelId"`
+					Title       string    `json:"title"`
+				} `json:"snippet"`
+			} `json:"items"`
+		}
+		if err := c.get(ctx, "videos", CostVideosList, p, &raw); err != nil {
+			if page > 0 {
+				return out, nil
+			}
+			return nil, err
+		}
+		for _, it := range raw.Items {
+			out = append(out, PopularVideo{VideoID: it.ID, ChannelID: it.Snippet.ChannelID, Title: it.Snippet.Title,
+				PublishedAt: it.Snippet.PublishedAt})
+		}
+		if raw.NextPageToken == "" {
+			break
+		}
+		token = raw.NextPageToken
+	}
+	return out, nil
+}
+
 // CheckKey makes the cheapest possible call (1 unit) to confirm the key works.
 func (c *Client) CheckKey(ctx context.Context) error {
 	p := url.Values{}

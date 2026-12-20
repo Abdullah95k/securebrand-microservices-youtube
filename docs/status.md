@@ -289,6 +289,9 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Trending in Iraq (the owner, 20 December): the job `trending` (hourly) reads the website's trending page for IQ and,
+  with an API key, the API's most-popular chart for IQ. Migration `0025` adds `trending` to `search_hits.engine`;
+  candidate source `trending`. Runbook §26.
 - Search (the owner, 20 December): hashtag pages for one-word terms (migration `0024` adds `hashtag` to
   `search_hits.engine`; candidate source `hashtag_search`); extra spellings from a plain list (`ytcollect keywords
   import-variants`, or the chart's `scheduler.variants` ConfigMap; migration `0024` adds `keyword_variants.source`).

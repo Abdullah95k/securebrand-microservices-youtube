@@ -1027,3 +1027,16 @@ ytcollect keywords import-variants variants.txt
   or a ConfigMap (`scheduler.variants.configMap` and `.key`), which the scheduler imports hourly when its content changes.
   Until analysis produces the expansions, the list is written by hand.
 
+## 26. Trending in Iraq
+
+The owner, 20 December: discovery made more complete, all of it on.
+
+- **What runs:** the job `trending` (entity `IQ`, P2, hourly), kept by the scheduler's "search terms" task.
+- **The website's trending page,** read as region IQ (yts's client always asks as Iraq). YouTube retired its trending page in
+  2025; where it no longer answers, nothing is read from it and the job goes on. Its hits are stored with engine `trending`
+  and their new channels become candidates (source `trending`, the contract's RELATED, evidence "trending_iq").
+- **The official API's most-popular chart for IQ,** when its key is there (the Secret `yts`, key `youtube_api_key`):
+  4 pages of 50 a run, 1 unit each, within the day's quota ceiling. Stored as API hits, so the API's 30-day rule applies;
+  new channels become candidates (source `api_search`).
+- Listed channels' uploads seen there are queued for reading, as with search. There is no daily limit (D-008).
+

@@ -534,3 +534,19 @@ func TestHashtagCandidate(t *testing.T) {
 		t.Errorf("hashtag candidate %v", c)
 	}
 }
+
+// A candidate from the trending page in Iraq: related, with the video.
+func TestTrendingCandidate(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	msgs, err := m.Map(row("candidate", "UCfakeCAND00000000000004", "UCfakeCAND00000000000004",
+		`{"channel_id":"UCfakeCAND00000000000004","first_found":"2026-12-20T09:00:00+00:00","sources":["trending"],"status":"new",
+		"evidence":[{"engine":"trending","keyword":null,"video_id":"fakeTRv1","published_at":"2026-12-20T08:00:00+00:00"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := msgs[0].Msg.(*discoveryv1.Candidate)
+	if c.GetSource() != discoveryv1.Source_SOURCE_RELATED || len(c.GetEvidence()) != 1 ||
+		c.GetEvidence()[0].GetVia() != "trending_iq" || c.GetEvidence()[0].GetContentId() != "yt:post:fakeTRv1" {
+		t.Errorf("trending candidate %v", c)
+	}
+}

@@ -1170,3 +1170,31 @@ ytcollect keywords import-list keywords.tsv
 ```
 
 The plain variants list (§25) still works beside it.
+
+**Analysis's variants** (`analysis.keyword_variants.v1`, the owner's expanded variants). Analysis makes, for each keyword on
+the list, its Iraqi dialect spellings, Arabizi, nicknames, misspellings, Kurdish and hashtags. The relay reads them while it
+holds the lease (consumer group `yts-analysis`, `relay.analysis`; on by default, with the relay and Kafka).
+
+- Each message replaces one keyword's variants. They join the keyword of its group (the one the list made, or a new one), so
+  a match on a variant reports the variant's own shared ID.
+- An older version than the one kept changes nothing. A tombstone (the keyword left the list) drops analysis's variants;
+  the list's own spellings stay.
+- A variant analysis marks ambiguous (also a common word or another name) counts only beside another keyword, and is never
+  searched on its own.
+- They are kept apart from the other spellings (table `analysis_variants`), so `ytcollect keywords set -variants` doesn't
+  touch them. `ytcollect keywords list` shows them with the rest.
+- Metrics: `yt_analysis_variant_sets` (keywords with variants) and `yt_analysis_variants{type}` (`plain`, `ambiguous`). The
+  relay logs counts per batch (applied, dropped, older, skipped, invalid), never a spelling.
+
+**Analysis's candidate scores** (`analysis.candidate_score.v1`, same consumer group). Analysis scores the candidates yts
+sends. Collectors order their checks by the score and drop nothing.
+
+- Ordering: a candidate check still waiting moves within its priority by analysis's band (or, without one, its score):
+  - `high` (0.7 or more) goes first, like a tier B channel;
+  - `low` (under 0.3) goes last, like the Iraq filter's low channels;
+  - the rest, and unscored candidates, keep their turn.
+- yts's own check still decides: a low score never rules a channel out.
+- A score is kept only for a channel that is a candidate here. Scores live in their own table (`candidate_scores`), so they
+  never change the candidate event yts sends. An older score than the one kept changes nothing. A tombstone removes it.
+- Erasing a channel removes its score. The daily privacy audit checks the table.
+- Metric: `yt_candidate_scores{band}`.

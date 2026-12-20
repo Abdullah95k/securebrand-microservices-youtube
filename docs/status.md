@@ -289,6 +289,14 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Analysis's candidate scores: the relay reads `analysis.candidate_score.v1` (same group `yts-analysis`). A waiting
+  candidate check moves by its band: high first, low last, the rest in turn. Nothing is dropped, and yts's own check
+  still decides. Schema: new table `candidate_scores` and function `score_rank`; the queue's rank triggers take the score
+  into account. Erasure and the privacy audit cover the table. Metric `yt_candidate_scores{band}`. Runbook §30.
+- Analysis's keyword variants: the relay reads `analysis.keyword_variants.v1` (group `yts-analysis`, `relay.analysis`, on
+  with the relay). Each message replaces one keyword's variants, a tombstone drops them, an older version is ignored, and
+  ambiguous ones count only beside another keyword and aren't searched. Schema: new tables `analysis_variant_sets` and
+  `analysis_variants`. Metrics `yt_analysis_variant_sets`, `yt_analysis_variants{type}`. Runbook §30.
 - The shared keyword list (contracts v1.5.0): the scheduler imports the Secret `keyword-list` (key `keywords.tsv`, mounted
   at `/etc/yts-keyword-list/`, optional) every 10 minutes when it changed, add-only. Each group becomes one keyword, each
   line a spelling in its language; matches report `contracts.KeywordID`. Production sets `scheduler.keywordList.secret:

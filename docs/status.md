@@ -289,6 +289,10 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- The Iraq filter (the owner, 20 December): candidates get a relevance (rules `region-IQ`, `phone-964`, `dialect-iq`,
+  `lang-ckb`, `recent-matching`, matched keyword IDs, and a score) in `discovery.candidate.v1`. Migration `0026` adds
+  `candidates.relevance_score`, `relevance_rules`, `relevance_keywords`, `channels.relevance_score`, and ranks a
+  discovered channel scoring under 0.3 last in the queue. Runbook §27.
 - Trending in Iraq (the owner, 20 December): the job `trending` (hourly) reads the website's trending page for IQ and,
   with an API key, the API's most-popular chart for IQ. Migration `0025` adds `trending` to `search_hits.engine`;
   candidate source `trending`. Runbook §26.

@@ -11,6 +11,8 @@ import (
 	coveragev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/coverage/v1"
 	discoveryv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/discovery/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	iraqfilter "github.com/Abdullah95k/securebrand-microservices-youtube/internal/iraq"
 )
 
 // The contract's discovery and coverage topics.
@@ -35,7 +37,11 @@ type candidateRow struct {
 	HandoffBy     *string `json:"handoff_by"`
 	HandoffFrom   *string `json:"handoff_from"`
 	HandoffSource *string `json:"handoff_source"`
-	Channel       *struct {
+	// The Iraq filter's result, once checked (package iraq).
+	RelevanceScore    *float64 `json:"relevance_score"`
+	RelevanceRules    []string `json:"relevance_rules"`
+	RelevanceKeywords []string `json:"relevance_keywords"`
+	Channel           *struct {
 		Kind   string `json:"kind"`
 		Status string `json:"status"`
 	} `json:"channel"`
@@ -104,6 +110,12 @@ func (b *builder) candidate() ([]Message, error) {
 	}
 	if apiOnly {
 		m.Provenance.TermsExpireAt = timestamppb.New(c.FirstFound.Add(apiTermsAge))
+	}
+	// The Iraq filter (the owner, 20 December): signals, keywords and score.
+	if c.RelevanceScore != nil {
+		relevant := *c.RelevanceScore >= iraqfilter.Low
+		m.Relevance = &contentv1.Relevance{Relevant: &relevant, Score: c.RelevanceScore,
+			MatchedRules: c.RelevanceRules, MatchedKeywordIds: c.RelevanceKeywords}
 	}
 	// Handed in by another collector: the outcome says who found it, where
 	// and how (the owner, 20 December: discovery made more complete).

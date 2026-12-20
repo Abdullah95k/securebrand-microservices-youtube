@@ -162,6 +162,15 @@ func TestSearchFindsCandidatesAndListsThem(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND kind = 'core' AND tier = 'B' AND added_by = 'discovery'`, chCore); n != 1 {
 		t.Error("the Iraq channel is core, tier B by its 250K subscribers")
 	}
+	// The Iraq filter: the country gives region-IQ and a score over the low
+	// mark, on the candidate and the channel (the owner, 20 December).
+	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id = $1 AND relevance_score >= 0.5
+		AND 'region-IQ' = ANY(relevance_rules)`, chCore); n != 1 {
+		t.Error("the Iraq channel's relevance is stored with its rules")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND relevance_score >= 0.5`, chCore); n != 1 {
+		t.Error("the admitted channel keeps its score")
+	}
 	// D-076: one Basra video in five is 20%, over the 10% bar, so the
 	// channel is core, tiered by its size, with its backfill and tab checks
 	// (at the old 30% bar it was a mention channel).

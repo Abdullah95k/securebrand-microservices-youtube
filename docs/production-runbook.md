@@ -1040,3 +1040,21 @@ The owner, 20 December: discovery made more complete, all of it on.
   new channels become candidates (source `api_search`).
 - Listed channels' uploads seen there are queued for reading, as with search. There is no daily limit (D-008).
 
+## 27. The Iraq filter
+
+The owner, 20 December: "an Iraq filter: country field, +964 numbers, Iraqi dialect and place names, into
+Candidate.relevance. Low-relevance channels are kept but crawled last".
+
+- **When:** at each candidate check, from what it reads anyway (no request): the About panel's country, the channel's
+  title, description, keywords and About text, and its recent titles.
+- **Signals** (the contract's `matched_rules`): `region-IQ` (the country says Iraq), `phone-964` (+964, 00964, or an Iraqi
+  mobile 07[3-9]x xxx xxxx), `dialect-iq` (two or more Iraqi dialect words), `lang-ckb` (Kurdish writing),
+  `recent-matching` (10% or more of recent uploads match). The Iraq keywords it matched (place names and the rest) go in
+  `matched_keyword_ids`.
+- **Score:** country 0.5, phone 0.3, dialect 0.2, Kurdish 0.2, 0.1 per matched keyword (at most 0.3), and half the share of
+  recent uploads that match; at most 1. Under 0.3 is low (`relevant` false).
+- **Where it goes:** stored on the candidate (`relevance_*`) and sent in `discovery.candidate.v1`'s `relevance`; an admitted
+  channel keeps its score (`channels.relevance_score`).
+- **Crawled last:** within each priority, the jobs of a discovered channel scoring under 0.3 go after everyone else's,
+  whatever its tier (queue rank 3). It is still collected; a better score moves it back.
+

@@ -48,6 +48,7 @@ func TestScanReader(t *testing.T) {
 		{"example email allowed", "mail " + docEmail, nil},
 		{"international phone", "call " + intlPhone, []string{"phone-number"}},
 		{"iraqi mobile", "call " + iraqPhone + ".", []string{"phone-number"}},
+		{"placeholder phones", "call +964 770 000 0000 or 07700000000", nil},
 		{"percent is not a phone", "+50% headroom, +5/s, +60–140k", nil},
 	}
 	for _, tc := range tests {

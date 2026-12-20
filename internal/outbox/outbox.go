@@ -85,9 +85,11 @@ func (t Table) MetricsKind() string { return t.metricsKind }
 var (
 	Channels = build(Table{
 		name: "channels", kind: KindChannel, key: "t.id",
-		payload: "to_jsonb(t)",
+		// relevance_score is the Iraq filter's queue input; it travels in
+		// discovery.candidate.v1, not in yt.channel.v1.
+		payload: "to_jsonb(t) - 'relevance_score'",
 		compare: `to_jsonb(t) - ARRAY['subscribers_min', 'subscribers_text', 'videos_min', 'views_min',
-			'last_checked', 'missed_checks', 'backfill_until', 'backfill_done_at']`,
+			'last_checked', 'missed_checks', 'backfill_until', 'backfill_done_at', 'relevance_score']`,
 		metricsKind: KindChannelSnapshot,
 		metrics: `jsonb_build_object(
 			'counts', jsonb_build_object('subscribers_min', t.subscribers_min, 'subscribers_text', t.subscribers_text,

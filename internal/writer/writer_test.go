@@ -267,3 +267,33 @@ func TestPostsAndPlaylistsAddEvents(t *testing.T) {
 	}
 	sameEvents(t, "playlist", r.events(t, pl.ID), "playlist", "playlist", "playlist")
 }
+
+// Accounts on the other collectors' platforms in a channel's About links and
+// description are recorded once each, with one candidate event each, keyed
+// by the channel (the owner, 20 December).
+func TestChannelCrossPlatformLinks(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	c := writer.ChannelFrom(ytparse.Channel{ID: ch, Title: "Fake title", Handle: "@fakewriter",
+		Description: "Instagram: @fakewriterig"},
+		ytparse.About{Links: []ytparse.Link{{Title: "TikTok", URL: "tiktok.com/@fakewritertt"}, {Title: "site", URL: "example.org"}}}, true)
+	if _, err := r.w.Channel(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(time.Hour)
+	if _, err := r.w.Channel(ctx, c); err != nil { // the same links again: no new events
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM platform_links WHERE channel_id = $1`, ch); n != 2 {
+		t.Errorf("%d accounts recorded, want 2", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM platform_links WHERE ref = 'tt:fakewritertt' AND found_in = 'about'`); n != 1 {
+		t.Error("the TikTok account from the About links")
+	}
+	if n := r.count(t, `SELECT count(*) FROM platform_links WHERE ref = 'ig:fakewriterig' AND found_in = 'description'`); n != 1 {
+		t.Error("the Instagram account from the description")
+	}
+	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE kind = 'xcandidate' AND partition_key = $1`, ch); n != 2 {
+		t.Errorf("%d candidate events, want one per account", n)
+	}
+}

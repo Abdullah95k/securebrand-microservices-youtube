@@ -44,6 +44,7 @@ const (
 	KindPlaylist        = "playlist"         // content.playlist, yt.playlist
 	KindAuthor          = "author"           // content.account (not monitored), yt.author_profile
 	KindCandidate       = "candidate"        // discovery.candidate
+	KindXCandidate      = "xcandidate"       // discovery.candidate for another platform's collector (xlinks)
 	KindCoverage        = "coverage"         // collection.coverage (an hourly roll-up per job kind)
 	KindMedia           = "media"            // content.media (the record, kept forever), yt.media
 	KindMediaReady      = "media_ready"      // content.media.ready (a file announced to analysis)
@@ -167,6 +168,16 @@ var Candidates = build(Table{
 			FROM search_hits h LEFT JOIN keywords k ON k.id = h.keyword_id
 			WHERE h.channel_id = t.channel_id ORDER BY h.found_at DESC LIMIT 20) e), '[]'::jsonb))`,
 	compare: `to_jsonb(t) - ARRAY['last_found', 'hits']`,
+})
+
+// PlatformLinks are accounts on the other collectors' platforms seen on
+// YouTube (package xlinks). An event goes out once per account; more
+// sightings are not a change. Keyed by the YouTube channel it was found on,
+// so erasing that channel removes its unsent events.
+var PlatformLinks = build(Table{
+	name: "platform_links", kind: KindXCandidate, key: "t.channel_id", id: "ref",
+	payload: "to_jsonb(t)",
+	compare: "to_jsonb(t) - 'last_seen'",
 })
 
 // build writes a table's two statements. $1: the IDs; $2: the observation

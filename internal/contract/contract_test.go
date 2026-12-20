@@ -454,3 +454,39 @@ func TestCommentAuthorIdentity(t *testing.T) {
 		t.Errorf("comment author without badges %v", ref)
 	}
 }
+
+// Accounts on the other collectors' platforms seen on YouTube go out as
+// discovery.candidate for that platform (the owner, 20 December), and pass
+// the contract's production checks.
+func TestCrossPlatformCandidates(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	for _, tc := range []struct {
+		name, payload, target, handle, native, id, via string
+	}{
+		{"Instagram from an About panel", `{"ref":"ig:fakeiraqig","platform":"ig","handle":"fakeiraqig","native_id":null,
+			"url":"https://www.instagram.com/fakeiraqig/","channel_id":"` + chID + `","found_in":"about",
+			"first_seen":"2026-12-20T09:00:00+00:00","last_seen":"2026-12-20T09:00:00+00:00"}`,
+			"ig", "fakeiraqig", "", "", "about_panel"},
+		{"Facebook by ID from a commenter", `{"ref":"fb:id:100000000000001","platform":"fb","handle":null,
+			"native_id":"100000000000001","url":"https://www.facebook.com/profile.php?id=100000000000001",
+			"channel_id":"UCfakeCOMMENTER000000001","found_in":"profile","first_seen":"2026-12-20T09:00:00+00:00",
+			"last_seen":"2026-12-20T09:00:00+00:00"}`,
+			"fb", "", "100000000000001", "fb:account:100000000000001", "commenter_profile"},
+	} {
+		msgs, err := m.Map(row("xcandidate", "ref", chID, tc.payload))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		c := msgs[0].Msg.(*discoveryv1.Candidate)
+		a := c.GetAccount()
+		if msgs[0].Topic != contract.TopicCandidate || c.GetTargetPlatform() != tc.target || c.GetSourcePlatform() != "yt" ||
+			c.GetFoundBy() != "yts" || c.GetSource() != discoveryv1.Source_SOURCE_PROFILE_LINK ||
+			c.GetOutcome() != discoveryv1.Outcome_OUTCOME_PENDING || a.GetPlatform() != tc.target || a.GetHandle() != tc.handle ||
+			a.GetNativeId() != tc.native || a.GetId() != tc.id || a.GetUrl() == "" {
+			t.Errorf("%s: %s %v", tc.name, msgs[0].Topic, c)
+		}
+		if len(c.GetEvidence()) != 1 || c.GetEvidence()[0].GetVia() != tc.via || c.GetEvidence()[0].GetUrl() == "" {
+			t.Errorf("%s: evidence %v", tc.name, c.GetEvidence())
+		}
+	}
+}

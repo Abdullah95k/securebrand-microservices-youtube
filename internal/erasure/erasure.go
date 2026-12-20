@@ -190,9 +190,12 @@ func (s *Service) Erase(ctx context.Context, reqID int64, kind, id string) error
 	case privacy.Author:
 		steps = []step{
 			{"outbox events", `DELETE FROM event_outbox WHERE kind = 'author' AND entity_id = $1
-				OR kind IN ('comment', 'comment_metrics') AND entity_id IN (SELECT id FROM comments WHERE author_id = $1)`},
+				OR kind IN ('comment', 'comment_metrics') AND entity_id IN (SELECT id FROM comments WHERE author_id = $1)
+				OR kind = 'xcandidate' AND partition_key = $1`},
 			{"outbox state", `DELETE FROM outbox_state WHERE kind = 'author' AND entity_id = $1
-				OR kind = 'comment' AND entity_id IN (SELECT id FROM comments WHERE author_id = $1)`},
+				OR kind = 'comment' AND entity_id IN (SELECT id FROM comments WHERE author_id = $1)
+				OR kind = 'xcandidate' AND entity_id IN (SELECT ref FROM platform_links WHERE channel_id = $1)`},
+			{"platform links", `DELETE FROM platform_links WHERE channel_id = $1`},
 			{"comment versions", `DELETE FROM comment_versions WHERE comment_id IN (SELECT id FROM comments WHERE author_id = $1)`},
 			{"comments", `DELETE FROM comments WHERE author_id = $1`},
 			{"author profiles", `DELETE FROM author_profiles WHERE author_id = $1`},
@@ -215,6 +218,7 @@ func (s *Service) Erase(ctx context.Context, reqID int64, kind, id string) error
 				SELECT id FROM videos WHERE channel_id = $1 UNION ALL SELECT id FROM posts WHERE channel_id = $1
 				UNION ALL SELECT id FROM playlists WHERE channel_id = $1)`},
 			{"outbox state", `DELETE FROM outbox_state WHERE kind IN ('channel', 'candidate') AND entity_id = $1
+				OR kind = 'xcandidate' AND entity_id IN (SELECT ref FROM platform_links WHERE channel_id = $1)
 				OR kind = 'video' AND entity_id IN (SELECT id FROM videos WHERE channel_id = $1)
 				OR kind = 'post' AND entity_id IN (SELECT id FROM posts WHERE channel_id = $1)
 				OR kind = 'playlist' AND entity_id IN (SELECT id FROM playlists WHERE channel_id = $1)
@@ -245,6 +249,7 @@ func (s *Service) Erase(ctx context.Context, reqID int64, kind, id string) error
 			{"graph", `DELETE FROM channel_links_graph WHERE from_channel = $1 OR to_channel = $1`},
 			{"candidate", `DELETE FROM candidates WHERE channel_id = $1`},
 			{"facebook links", `DELETE FROM fb_candidates WHERE channel_id = $1`},
+			{"platform links", `DELETE FROM platform_links WHERE channel_id = $1`},
 			{"channel inputs", `DELETE FROM channel_inputs WHERE channel_id = $1`},
 			{"jobs", `DELETE FROM schedule WHERE channel_id = $1 OR entity_id = $1`},
 			{"channel", `DELETE FROM channels WHERE id = $1`},
@@ -368,6 +373,8 @@ func (s *Service) Audit(ctx context.Context) (AuditResult, error) {
 		{privacy.Author, `SELECT entity_id FROM media WHERE kind = 'author_avatar'`},
 		{privacy.Post, `SELECT entity_id FROM media WHERE kind = 'post_image'`},
 		{privacy.Channel, `SELECT channel_id FROM fb_candidates`},
+		{privacy.Channel, `SELECT channel_id FROM platform_links`},
+		{privacy.Author, `SELECT channel_id FROM platform_links WHERE found_in = 'profile'`},
 		{privacy.Video, `SELECT entity_id FROM webhook_events WHERE type = 'video.relevant'`},
 		{privacy.Post, `SELECT entity_id FROM webhook_events WHERE type = 'post.relevant'`},
 		{privacy.Channel, `SELECT channel_id FROM webhook_events WHERE channel_id IS NOT NULL`},

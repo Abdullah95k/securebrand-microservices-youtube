@@ -957,3 +957,18 @@ Instagram's D-055).
 - **What it costs:** each moved channel is collected in full with its history, and a large one is tier A or B, which the
   stretch never slows. Watch `yt_capacity_*` and `yt_freshness_debt_hours` after the change; `ytcollect health` lists
   channels by tier.
+
+## 22. Accounts on other platforms go to their collectors
+
+The owner, 20 December: "Lets make the discovery more complete by doing all your suggestions".
+
+- **What is read:** nothing new. When yts stores a channel's page (its About links and description) or a commenter's profile,
+  it looks for accounts on the platform's other collectors' platforms: Facebook pages and profiles, Instagram and TikTok
+  accounts, as addresses or as "Instagram: @name" / "TikTok @name" (and their Arabic spellings).
+- **What goes out:** each account once, as `discovery.candidate.v1` with `target_platform` fb, ig or tt, `source_platform` yt,
+  source `PROFILE_LINK`, and the YouTube channel it was on as evidence. The table `platform_links` keeps what was sent.
+  Accounts on X, Telegram and other platforms without a collector are not sent: the contract refuses those targets in
+  production.
+- **Erasure:** erasing a channel or a commenter deletes the accounts found on it and their unsent events.
+- **Facebook links to fbs (§19)** go on as before, beside this.
+

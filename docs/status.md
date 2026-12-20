@@ -289,6 +289,10 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Cross-platform hand-offs (the owner, 20 December): migration `0022` adds the table `platform_links` (yts's own). Accounts
+  on Facebook, Instagram and TikTok seen in channels' About links and descriptions and in commenters' profiles go out
+  once each as `discovery.candidate.v1` (target fb, ig or tt; source PROFILE_LINK). New outbox kind `xcandidate`, with no
+  yt.* message. Runbook §22.
 - Go 1.27.5 (20 December): the image scan failed on six standard-library vulnerabilities fixed in 1.27.5 (CVE-2026-97044
   and others); go.mod and the build image (pinned by digest) move to 1.27.5.
 - Identities (the owner, 20 December): content.comment's author reference now carries `verified` when the comment showed

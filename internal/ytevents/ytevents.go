@@ -96,7 +96,7 @@ type Mapper struct {
 // yt.* topic (a comment's counts).
 func (m Mapper) Map(r outbox.Row) (*Message, error) {
 	switch r.Kind {
-	case outbox.KindCommentMetrics, outbox.KindCandidate, outbox.KindCoverage:
+	case outbox.KindCommentMetrics, outbox.KindCandidate, outbox.KindXCandidate, outbox.KindCoverage:
 		return nil, nil // no yt.* topic: the contract's message is the only one
 	}
 	k, ok := kinds[r.Kind]

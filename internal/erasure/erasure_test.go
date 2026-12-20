@@ -21,6 +21,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/xlinks"
 )
 
 const (
@@ -265,6 +266,12 @@ func TestErasePostImages(t *testing.T) {
 		VALUES ('facebook.com/fakeErasePage', $1, 'x', now())`, ch); err != nil {
 		t.Fatal(err)
 	}
+	// And the accounts on other platforms found on it, with their unsent
+	// candidate events (owner, 20 December).
+	if _, err := xlinks.Record(ctx, pool, outbox.New(ctx, time.Now()), ch, xlinks.InAbout,
+		xlinks.Find([]string{"instagram.com/fakeeraseig"}, ""), time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	id, err = s.Request(ctx, privacy.Channel, ch, "")
 	if err != nil {
 		t.Fatal(err)
@@ -278,6 +285,10 @@ func TestErasePostImages(t *testing.T) {
 	}
 	if n := count(t, pool, `SELECT count(*) FROM fb_candidates`); n != 0 {
 		t.Errorf("%d of the channel's Facebook links left", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM platform_links`) + count(t, pool, `SELECT count(*) FROM event_outbox WHERE kind = 'xcandidate'`) +
+		count(t, pool, `SELECT count(*) FROM outbox_state WHERE kind = 'xcandidate'`); n != 0 {
+		t.Errorf("%d of the channel's cross-platform accounts, events or states left", n)
 	}
 }
 

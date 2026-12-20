@@ -23,6 +23,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/xlinks"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
 
@@ -189,6 +190,18 @@ func (w *Writer) Channel(ctx context.Context, c Channel) ([]string, error) {
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO channel_snapshots (channel_id, taken_at, subscribers_min, subscribers_text, videos_min, views_min)
 			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, c.ID, now, subs, subsText, vids, views); err != nil {
+			return err
+		}
+		// Accounts on the other collectors' platforms in its About links
+		// and description go to them as candidates (owner, 20 December).
+		urls := make([]string, 0, len(c.Links))
+		for _, l := range c.Links {
+			urls = append(urls, l.URL)
+		}
+		if _, err := xlinks.Record(ctx, tx, ev, c.ID, xlinks.InAbout, xlinks.Find(urls, ""), now); err != nil {
+			return err
+		}
+		if _, err := xlinks.Record(ctx, tx, ev, c.ID, xlinks.InDescription, xlinks.Find(nil, c.Description), now); err != nil {
 			return err
 		}
 		return ev.Write(ctx, tx, outbox.Channels, c.ID)

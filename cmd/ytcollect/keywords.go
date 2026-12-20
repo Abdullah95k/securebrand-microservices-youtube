@@ -28,12 +28,13 @@ func deref(s *string) string {
 const keywordsUsage = `Usage:
   ytcollect keywords import-seed            add or update the built-in place names
   ytcollect keywords import-variants FILE   add spellings from a plain list: "label<TAB>spelling[<TAB>kind]" per line
+  ytcollect keywords import-list FILE       add the platform's shared keyword list: "term<TAB>language[<TAB>group]" per line
   ytcollect keywords list
   ytcollect keywords add -kind brand|person|org|topic|hashtag|place|term [-ambiguous] [-no-search]
                          [-variants "spelling|spelling"] [-note TEXT] <label>
   ytcollect keywords set [-active=true|false] [-ambiguous=true|false] [-search=true|false]
                          [-variants "spelling|spelling"] <id>
-  ytcollect keywords remove <id>             (your own keywords; seed keywords are switched off with set)
+  ytcollect keywords remove <id>             (your own keywords; seed and shared-list keywords are switched off with set)
   ytcollect keywords suggestions             what the system suggests (mined daily), best first
   ytcollect keywords accept <suggestion id>  turn a suggestion into a keyword
   ytcollect keywords reject <suggestion id>  reject it for good (and switch it off if it was activated)
@@ -85,6 +86,20 @@ func keywordsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 		}
 		defer f.Close()
 		res, err := kwstore.ImportVariants(ctx, pool, f)
+		if err == nil {
+			fmt.Fprintf(out, "%d spellings added, %d new keywords, %d lines skipped\n", res.Added, res.NewKeywords, res.Skipped)
+		}
+		return err
+	case "import-list":
+		if fs.NArg() != 1 {
+			return errors.New(keywordsUsage)
+		}
+		f, err := os.Open(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		res, err := kwstore.ImportList(ctx, pool, f)
 		if err == nil {
 			fmt.Fprintf(out, "%d spellings added, %d new keywords, %d lines skipped\n", res.Added, res.NewKeywords, res.Skipped)
 		}

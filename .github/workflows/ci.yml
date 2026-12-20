@@ -189,6 +189,7 @@ jobs:
             --set scheduler.fbDiscovery.enabled=true --set scheduler.fbDiscovery.url=https://fbs.invalid \
             --set scheduler.fbDiscovery.secret.name=fbs-discovery-key \
             --set networkPolicy.egress.fbDiscovery.enabled=true --set networkPolicy.egress.fbDiscovery.podLabels.app=fbs-api \
+            --set scheduler.keywordList.secret=keyword-list \
             --set 'scheduler.pauseTasks={commenter graph,privacy audit}' > out/everything.yaml
           helm template yts deploy/helm/yts -n yts --set image.repository=registry.invalid/yts --set scheduler.replicas=0 > out/scheduler-paused.yaml
           # The relay: off in the production values (the pilot has no Kafka), there when switched on.
@@ -206,6 +207,11 @@ jobs:
           grep -q -- '-suggested-daily=-1' out/everything.yaml || { echo "worker.suggestedDaily=-1 did not reach the worker"; exit 1; }
           grep -q -- '-suggested-daily=-1' out/production.yaml || { echo "production has no daily cap on suggested videos (D-008, D-092)"; exit 1; }
           grep -q -- '-fb-daily=-1' out/everything.yaml || { echo "fbDiscovery.dailyLimit=-1 did not reach the scheduler"; exit 1; }
+          # The shared keyword list (contracts v1.5.0): production mounts the Secret keyword-list, optional, read-only, at the
+          # scheduler's default path; without the value there is no mount.
+          grep -A6 'secretName: keyword-list$' out/production.yaml | grep -q 'optional: true' || { echo "production must mount the Secret keyword-list, optional (it may not exist yet)"; exit 1; }
+          grep -B2 -A1 'mountPath: /etc/yts-keyword-list$' out/production.yaml | grep -q 'readOnly: true' || { echo "the keyword list must be mounted read-only at /etc/yts-keyword-list"; exit 1; }
+          if grep -q 'yts-keyword-list' out/scheduler-paused.yaml; then echo "no keyword-list mount without scheduler.keywordList.secret"; exit 1; fi
           # The incident switches: off in production; a paused task list reaches the scheduler; replicas 0 pauses it.
           if grep -q -- '-pause-tasks=' out/production.yaml; then echo "no scheduler task may be paused in values-production.yaml"; exit 1; fi
           grep -q -- '-outbox-keep=168h' out/production.yaml || { echo "production must keep sent outbox events 168h (the owner's 7 days) unless the owner changes it"; exit 1; }

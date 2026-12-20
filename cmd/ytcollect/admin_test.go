@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
 )
@@ -180,5 +181,30 @@ func TestImportVariantsFile(t *testing.T) {
 	_ = os.WriteFile(path, []byte("Fake Label\tfakespelling\nFake Label\tfakeother\n"), 0o600)
 	if res, err := importVariantsFile(ctx, pool, path); err != nil || res.Added != 2 {
 		t.Fatalf("changed file: %+v %v", res, err)
+	}
+}
+
+// The mounted shared keyword list is imported when it changes; no file (no
+// list yet) is nothing to do.
+func TestImportKeywordList(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "keywords.tsv")
+	if res, err := importKeywordList(ctx, pool, path); err != nil || res != (kwstore.ListResult{}) {
+		t.Fatalf("no file: %+v %v", res, err)
+	}
+	_ = os.WriteFile(path, []byte("Fakeplace\ten\nفيكبليس\tar\tfakeplace\n"), 0o600)
+	if res, err := importKeywordList(ctx, pool, path); err != nil || res.Added != 2 || res.NewKeywords != 1 {
+		t.Fatalf("first import: %+v %v", res, err)
+	}
+	if res, err := importKeywordList(ctx, pool, path); err != nil || res != (kwstore.ListResult{}) {
+		t.Fatalf("unchanged file: %+v %v", res, err)
+	}
+	_ = os.WriteFile(path, []byte("Fakeplace\ten\nفيكبليس\tar\tfakeplace\nFake Other\ten\n"), 0o600)
+	if res, err := importKeywordList(ctx, pool, path); err != nil || res.Added != 1 || res.NewKeywords != 1 {
+		t.Fatalf("changed file: %+v %v", res, err)
+	}
+	if res, err := importKeywordList(ctx, pool, ""); err != nil || res != (kwstore.ListResult{}) {
+		t.Fatalf("no path: %+v %v", res, err)
 	}
 }

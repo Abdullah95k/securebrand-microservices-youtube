@@ -1135,3 +1135,38 @@ A route at 0 for days, while collection runs, needs a look. Its jobs are in `yt_
 - each candidate's check is paced like any other job;
 - the Facebook hand-off sends at most 1,000 links a run, and still pauses when fbs asks it to.
 
+
+## 30. The shared keyword list
+
+The platform keeps one keyword list for every collector (contracts v1.3.0 to v1.5.0). It is the Secret `keyword-list` in
+yts's namespace, key `keywords.tsv`, written from the owner's GitHub secret. It is never kept in a repository.
+
+- **Format.** One term per line: `term<TAB>language`, or `term<TAB>language<TAB>group`. Blank lines and lines starting with
+  `#` are skipped. A term without a group gets the group every service derives (`contracts.KeywordGroup`): a slug for a
+  Latin term (`Zain Iraq` gives `zain-iraq`), `k-` and a hash for any other. Give Arabic and Kurdish terms a group, so they
+  join their Latin spelling (for example, `بغداد`, `Baghdad` and `Bexda` all under `baghdad`).
+- **What yts does with it.**
+  - Each group becomes one keyword (source `list`, kind `term`), and each line adds its term as a spelling in its language.
+  - Every spelling is matched and searched like any other (§25).
+  - A match reports the shared ID, `group:language:spelling` (`contracts.KeywordID`), so every service names the keyword
+    the same way.
+- **Import.** Production mounts the Secret read-only into the scheduler at `/etc/yts-keyword-list/`
+  (`scheduler.keywordList.secret` and `.key`). The mount is optional: the scheduler starts before the Secret exists.
+  - Every 10 minutes the scheduler checks the file and imports it when its content changed. The workers' matchers pick
+    up the change within a minute.
+  - Kubernetes updates a mounted Secret on its own, so a new list arrives without a restart.
+  - The log shows counts only (`shared keyword list imported`, with spellings, new keywords and skipped lines), never a
+    term.
+- **Add-only.** A term taken off the list stays in yts. To stop matching it, switch its keyword off:
+  - find its ID with `ytcollect keywords list` (source `list`);
+  - then run `ytcollect keywords set -active=false <id>`.
+
+  It stays off after later imports. Shared-list keywords can't be removed, only switched off, so an import doesn't bring
+  them back by surprise.
+- **By hand**, for example to test a list on a copy of the database:
+
+```bash
+ytcollect keywords import-list keywords.tsv
+```
+
+The plain variants list (§25) still works beside it.

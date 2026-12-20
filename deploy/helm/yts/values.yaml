@@ -155,6 +155,16 @@ scheduler:
   variants:
     configMap: ""
     key: variants.txt
+  # The platform's shared keyword list (contracts v1.5.0): a Secret whose
+  # key holds one "term<TAB>language[<TAB>group]" per line. Mounted
+  # read-only into the scheduler at /etc/yts-keyword-list/ (optional: the
+  # scheduler starts before the Secret exists). Every 10 minutes the
+  # scheduler imports it when it changed: each group becomes one keyword,
+  # each line a spelling in its language, matched and searched; terms are
+  # added, never removed. The list is never logged. Empty: none.
+  keywordList:
+    secret: ""
+    key: keywords.tsv
   # Refresh tiers C, D and M at least this many times less often (1 to 8).
   # 1: only as much as the capacity planner needs to fit the IPs. New-upload
   # detection and tiers A and B are never slowed. Runbook §7.

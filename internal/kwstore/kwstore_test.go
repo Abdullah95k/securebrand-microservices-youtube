@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	contracts "github.com/abdullah95k/securebrand-contracts"
+
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 )
@@ -216,5 +218,116 @@ func TestImportVariants(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM keyword_variants WHERE keyword_id = $1`, id).Scan(&n); err != nil || n != 3 {
 		t.Errorf("after replacing: %d spellings (%v), want the new one and the 2 listed", n, err)
+	}
+}
+
+// The platform's shared keyword list (contracts v1.5.0): one keyword per
+// group, each line a spelling in its language; matches report the shared
+// KeywordID; add-only, and importing again changes nothing. Synthetic terms.
+func TestImportList(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	list := "# synthetic list\n" +
+		"\n" +
+		"Fakeplace\ten\tFakeplace\n" + // group given (it goes through KeywordGroup: "fakeplace")
+		"فيكبليس\tAR\tfakeplace\n" + // the same group, in Arabic; the language is lower-cased
+		"Fake Brand Two\ten\n" + // no group: "fake-brand-two"
+		"زيكيوتو\tckb\n" + // no group, not ASCII: "k-" and a hash
+		"onlyterm\n" + // no language: skipped
+		"!!!\ten\n" + // no letters: skipped
+		"\ten\n" // no term: skipped
+	res, err := kwstore.ImportList(ctx, pool, strings.NewReader(list))
+	if err != nil || res.Added != 4 || res.NewKeywords != 3 || res.Skipped != 3 {
+		t.Fatalf("import: %+v, err %v", res, err)
+	}
+	if again, err := kwstore.ImportList(ctx, pool, strings.NewReader(list)); err != nil || again != (kwstore.ListResult{Skipped: 3}) {
+		t.Fatalf("import again: %+v, err %v", again, err)
+	}
+	var live kwstore.Live
+	if _, err := live.Refresh(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	m := live.Matcher()
+	kurdishGroup := contracts.KeywordGroup("زيكيوتو")
+	for _, tc := range []struct{ text, want string }{
+		{"fakeplace news today", contracts.KeywordID("fakeplace", "en", "Fakeplace")},
+		{"أخبار فيكبليس اليوم", contracts.KeywordID("fakeplace", "ar", "فيكبليس")},
+		{"the fake brand two launch", contracts.KeywordID("fake-brand-two", "en", "Fake Brand Two")},
+		{"زيكيوتو", contracts.KeywordID(kurdishGroup, "ckb", "زيكيوتو")},
+	} {
+		ok, matched := m.Match(tc.text)
+		got := m.ContractIDs(tc.text, matched)
+		if !ok || len(got) != 1 || got[0] != tc.want || !contracts.ValidKeywordID(got[0]) {
+			t.Errorf("%q: relevant %v, IDs %v; want [%s], valid", tc.text, ok, got, tc.want)
+		}
+	}
+	if !strings.HasPrefix(kurdishGroup, "k-") {
+		t.Errorf("a non-ASCII term's group: %q", kurdishGroup)
+	}
+	terms, err := kwstore.SearchTerms(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	searched := map[string]bool{}
+	for _, tm := range terms {
+		searched[tm.Term] = true
+	}
+	for _, want := range []string{"Fakeplace", "فيكبليس", "Fake Brand Two", "زيكيوتو"} {
+		if !searched[want] {
+			t.Errorf("%q is a search term", want)
+		}
+	}
+
+	// A new spelling for a known group rebuilds the live matcher.
+	if res, err := kwstore.ImportList(ctx, pool, strings.NewReader("Fakeplays\ten\tfakeplace\n")); err != nil || res != (kwstore.ListResult{Added: 1}) {
+		t.Fatalf("one more spelling: %+v, err %v", res, err)
+	}
+	if rebuilt, err := live.Refresh(ctx, pool); err != nil || !rebuilt {
+		t.Fatalf("a new spelling must rebuild the matcher: %v %v", rebuilt, err)
+	}
+	if ok, _ := live.Matcher().Match("fakeplays"); !ok {
+		t.Error("the new spelling must match")
+	}
+
+	// List keywords are switched off, not removed, and stay off.
+	var id int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM keywords WHERE list_group = 'fakeplace'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := kwstore.Remove(ctx, pool, id); err == nil {
+		t.Error("a shared-list keyword is switched off, not removed")
+	}
+	off := false
+	if err := kwstore.Update(ctx, pool, id, kwstore.Change{Active: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kwstore.ImportList(ctx, pool, strings.NewReader(list)); err != nil {
+		t.Fatal(err)
+	}
+	var active bool
+	if err := pool.QueryRow(ctx, `SELECT active FROM keywords WHERE id = $1`, id).Scan(&active); err != nil || active {
+		t.Errorf("a keyword switched off stays off after an import: active %v, err %v", active, err)
+	}
+}
+
+// Spellings added from the variants list rebuild the live matcher too.
+func TestImportVariantsRebuildsMatcher(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if _, err := kwstore.Add(ctx, pool, kwstore.New{Label: "Fake Team", Kind: "org"}); err != nil {
+		t.Fatal(err)
+	}
+	var live kwstore.Live
+	if _, err := live.Refresh(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kwstore.ImportVariants(ctx, pool, strings.NewReader("Fake Team\tfaketeemo\n")); err != nil {
+		t.Fatal(err)
+	}
+	if rebuilt, err := live.Refresh(ctx, pool); err != nil || !rebuilt {
+		t.Fatalf("a new spelling must rebuild the matcher: %v %v", rebuilt, err)
+	}
+	if ok, _ := live.Matcher().Match("faketeemo"); !ok {
+		t.Error("the listed spelling must match")
 	}
 }

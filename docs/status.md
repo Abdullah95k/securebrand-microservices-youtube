@@ -289,6 +289,11 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- The shared keyword list (contracts v1.5.0): the scheduler imports the Secret `keyword-list` (key `keywords.tsv`, mounted
+  at `/etc/yts-keyword-list/`, optional) every 10 minutes when it changed, add-only. Each group becomes one keyword, each
+  line a spelling in its language; matches report `contracts.KeywordID`. Production sets `scheduler.keywordList.secret:
+  keyword-list`. Schema: `keywords.list_group` (new column) and the source value `list`. Contracts module bumped from
+  v1.2.0 to v1.5.0 (additions only), so contract messages now carry `sb-contract: 1.5.0`. Runbook §30.
 - Commenters' avatars (the master, 20 December): the picture URL stays for every commenter; the image is downloaded only
   when the commenter's channel is a candidate (not ruled out) or listed. Production's `worker.mediaHold` is now empty
   (it held `author_avatar`). No schema change.

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	contracts "github.com/abdullah95k/securebrand-contracts"
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	mediav1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/media/v1"
@@ -164,7 +165,7 @@ func TestRelaySendsTheOutbox(t *testing.T) {
 		}
 		// Every contract message (content.*, discovery.*, collection.*) says
 		// its contract version; yts's own yt.* don't.
-		if !strings.HasPrefix(rec.Topic, "yt.") != (header(rec, "sb-contract") == "1.2.0") {
+		if !strings.HasPrefix(rec.Topic, "yt.") != (header(rec, "sb-contract") == contracts.Version) {
 			t.Errorf("%s record: sb-contract %q", rec.Topic, header(rec, "sb-contract"))
 		}
 		if (rec.Topic == contract.TopicComment || rec.Topic == contract.TopicMetrics || rec.Topic == "yt.comment.v1") &&
@@ -432,7 +433,7 @@ func TestWithoutTransactions(t *testing.T) {
 		t.Fatalf("read %d records, want the fine video's two", len(recs))
 	}
 	for _, rec := range recs {
-		if header(rec, "sb-type") == "" || (!strings.HasPrefix(rec.Topic, "yt.") && header(rec, "sb-contract") != "1.2.0") {
+		if header(rec, "sb-type") == "" || (!strings.HasPrefix(rec.Topic, "yt.") && header(rec, "sb-contract") != contracts.Version) {
 			t.Errorf("%s record headers %v", rec.Topic, rec.Headers)
 		}
 	}

@@ -29,7 +29,7 @@ const (
 	Thumb        = "thumb"         // a video's thumbnail
 	Avatar       = "avatar"        // a listed channel's avatar
 	Banner       = "banner"        // a listed channel's banner
-	AuthorAvatar = "author_avatar" // an enriched commenter's avatar
+	AuthorAvatar = "author_avatar" // an enriched commenter's avatar, when their channel is a candidate or listed
 	PostImage    = "post_image"    // a community post's attached image (fix 21); one job for all of a post's images
 )
 
@@ -158,7 +158,11 @@ func (s *Service) source(ctx context.Context, kind, id string) (src, channelID s
 		err = s.Pool.QueryRow(ctx, `SELECT banner_url FROM channels WHERE id = $1`, id).Scan(&u)
 		channelID = id
 	case AuthorAvatar:
-		err = s.Pool.QueryRow(ctx, `SELECT avatar_url FROM authors WHERE id = $1`, id).Scan(&u)
+		// Only a commenter whose channel is a candidate or listed (the
+		// master, 20 December): every commenter keeps the picture URL; the
+		// image itself is fetched for those few, so the extra fetches stay
+		// proportional.
+		err = s.Pool.QueryRow(ctx, `SELECT avatar_url FROM authors WHERE id = $1 AND `+authorAvatarWanted, id).Scan(&u)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", firstSeen, false, nil
@@ -173,6 +177,20 @@ func (s *Service) source(ctx context.Context, kind, id string) (src, channelID s
 		src = "https:" + src
 	}
 	return src, channelID, firstSeen, src != "", nil
+}
+
+// authorAvatarWanted (with the author ID as $1) holds when a commenter's
+// avatar is downloaded: their channel is a discovery candidate not ruled
+// out, or a channel yts lists or is checking.
+const authorAvatarWanted = `(EXISTS (SELECT 1 FROM candidates WHERE channel_id = $1 AND status <> 'no_match')
+	OR EXISTS (SELECT 1 FROM channels WHERE id = $1 AND status IN ('listed', 'candidate')))`
+
+// AuthorAvatarWanted reports whether a commenter's avatar is downloaded
+// (see authorAvatarWanted).
+func AuthorAvatarWanted(ctx context.Context, q db.Querier, authorID string) (bool, error) {
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT `+authorAvatarWanted, authorID).Scan(&ok)
+	return ok, err
 }
 
 func privacyKind(kind string) string {

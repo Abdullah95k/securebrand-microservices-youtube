@@ -54,7 +54,7 @@ func TestEnrichProfilesAndCandidates(t *testing.T) {
 		t.Errorf("the most active relevant commenter should come first, got %s", first)
 	}
 
-	e := &enrich.Enricher{Pool: pool, Sup: sup, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	e := &enrich.Enricher{Pool: pool, Sup: sup, Media: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Fetch: &phase0.Collector{Client: innertube.New(innertube.Options{Pool: pp, BaseURL: yt.URL}), Store: debug, Now: time.Now}}
 	run := func(id string) time.Time {
 		next, err := e.Handlers()[queue.KindEnrich](ctx, queue.Job{Kind: queue.KindEnrich, EntityID: id})
@@ -75,6 +75,11 @@ func TestEnrichProfilesAndCandidates(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM schedule WHERE kind = 'candidate' AND entity_id = $1`, uploader).Scan(&n)
 	if n != 1 {
 		t.Error("a commenter with uploads goes to the candidate check")
+	}
+	// Now a candidate, so their avatar image is wanted (the master, 20 December).
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM schedule WHERE kind = 'media' AND entity_id = $1`, "author_avatar:"+uploader).Scan(&n)
+	if n != 1 {
+		t.Error("a commenter whose channel is a candidate gets their avatar downloaded")
 	}
 	// The commenter goes out with the profile (fix 12).
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM event_outbox WHERE kind = 'author' AND entity_id = $1

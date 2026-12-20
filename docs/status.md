@@ -289,6 +289,9 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Commenters' avatars (the master, 20 December): the picture URL stays for every commenter; the image is downloaded only
+  when the commenter's channel is a candidate (not ruled out) or listed. Production's `worker.mediaHold` is now empty
+  (it held `author_avatar`). No schema change.
 - Every discovery route (the owner, 20 December):
   - `-suggested-daily=-1` and `-fb-daily=-1` (chart: `worker.suggestedDaily`, `scheduler.fbDiscovery.dailyLimit`) remove
     the daily limits; production uses both (D-008, D-092, confirmed by the master on 20 December).

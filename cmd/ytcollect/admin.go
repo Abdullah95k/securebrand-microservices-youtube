@@ -103,13 +103,17 @@ func channelsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 			return err
 		}
 		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "CHANNEL\tHANDLE\tKIND\tTIER\tSTATUS\tADDED BY\tLAST CHECKED")
+		fmt.Fprintln(tw, "CHANNEL\tHANDLE\tKIND\tTIER\tSCORE\tSTATUS\tADDED BY\tLAST CHECKED")
 		for _, c := range chans {
 			last := "never"
 			if c.LastChecked != nil {
 				last = c.LastChecked.UTC().Format(time.RFC3339)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, c.Handle, c.Kind, c.Tier, c.Status, c.AddedBy, last)
+			score := "-"
+			if c.Score != nil {
+				score = fmt.Sprintf("%.2f", *c.Score)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, c.Handle, c.Kind, c.Tier, score, c.Status, c.AddedBy, last)
 		}
 		if err := tw.Flush(); err != nil {
 			return err

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -625,37 +626,42 @@ const CoreSharePct = 10
 // (D-076): its feed check calls it with the feed's latest uploads and how
 // many of them match, so a channel moves as soon as enough of its uploads
 // do. It gets the core jobs, tab checks and its full backfill among them,
-// and its tier by size and activity, as a listed channel does. Mention
+// and its tier by its channel score, as a listed channel does. Mention
 // channels the owner listed, and any whose kind or tier was set by hand,
 // stay as they are. It reports whether the channel moved.
 func MentionToCore(ctx context.Context, q db.Querier, channelID string, matching, total int, now time.Time) (bool, error) {
 	if total == 0 || matching*100 < CoreSharePct*total {
 		return false, nil
 	}
-	var subs int64
+	var s Signals
 	var newest *time.Time
-	err := q.QueryRow(ctx, `SELECT COALESCE(c.subscribers_min, 0), max(v.published_at)
+	err := q.QueryRow(ctx, `SELECT COALESCE(c.subscribers_min, 0), c.relevance_score, max(v.published_at),
+			count(v.id) FILTER (WHERE v.published_at > $2)
 		FROM channels c LEFT JOIN videos v ON v.channel_id = c.id
 		WHERE c.id = $1 AND c.status = 'listed' AND c.kind = 'mention' AND c.added_by = 'discovery' AND NOT c.tier_manual
-		GROUP BY c.id`, channelID).Scan(&subs, &newest)
+		GROUP BY c.id`, channelID, now.Add(-90*24*time.Hour)).Scan(&s.Subscribers, &s.Relevance, &newest, &s.Uploads90)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	var last time.Time
 	if newest != nil {
-		last = *newest
+		s.Newest = *newest
 	}
+	sc := ScoreChannel(s, now)
 	err = registry.List(ctx, q, nil, channelID, registry.Input{Input: channelID, Kind: registry.Core,
-		Tier: TierFor(subs, last, now), AddedBy: "discovery"})
+		Tier: sc.Tier, AddedBy: "discovery"})
+	if err == nil {
+		_, err = q.Exec(ctx, `UPDATE channels SET score = $2 WHERE id = $1`, channelID, sc.Total)
+	}
 	return err == nil, err
 }
 
 // TierFor assigns a core channel's tier by size and activity (plan §6.1):
 // A large (≥ 1M subscribers), B medium (≥ 100K), C small and active, D
-// dormant (nothing uploaded in 180 days).
+// dormant (nothing uploaded in 180 days). It is Classify's first guess; the
+// channel score (ScoreChannel) gives the tier a channel is listed with.
 func TierFor(subscribers int64, newestUpload, now time.Time) policy.Tier {
 	if !newestUpload.IsZero() && now.Sub(newestUpload) > 180*24*time.Hour {
 		return policy.D
@@ -692,12 +698,16 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	}
 	var recent []string
 	var newest time.Time
+	uploads90 := 0
 	if tab, ok := ch.Channel.Tabs["videos"]; ok {
 		if tr, err := r.Fetch.Tab(ctx, id, tab.Params, time.Time{}, 1, &cost); err == nil {
 			for _, it := range tr.Items {
 				recent = append(recent, it.Title)
 				if it.Published.OK && it.Published.At.After(newest) {
 					newest = it.Published.At
+				}
+				if it.Published.OK && r.now().Sub(it.Published.At) <= 90*24*time.Hour {
+					uploads90++
 				}
 			}
 		}
@@ -745,6 +755,12 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 		WHERE channel_id = $1`, id, score, nonNilStrings(rules), nonNilStrings(kwIDs)); err != nil {
 		return time.Time{}, err
 	}
+	// A core channel's tier comes from its channel score (the owner, 20
+	// December).
+	sc := ScoreChannel(Signals{Subscribers: subs, Relevance: &score, Newest: newest, Uploads90: uploads90}, r.now())
+	if d.List && d.Kind == registry.Core {
+		d.Tier = sc.Tier
+	}
 	if !d.List {
 		if err := r.decide(ctx, id, `UPDATE candidates SET status = 'no_match', checked_at = now(), decision = $2 WHERE channel_id = $1`,
 			id, d.Why); err != nil {
@@ -754,7 +770,8 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	}
 	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: "discovery", Reason: d.Why})
 	if err == nil {
-		_, err = r.Pool.Exec(ctx, `UPDATE channels SET relevance_score = $2 WHERE id = $1 AND added_by = 'discovery'`, id, score)
+		_, err = r.Pool.Exec(ctx, `UPDATE channels SET relevance_score = $2, score = CASE WHEN kind = 'core' THEN $3::real END
+			WHERE id = $1 AND added_by = 'discovery'`, id, score, sc.Total)
 	}
 	if errors.Is(err, registry.ErrSuppressed) {
 		return time.Time{}, nil
@@ -783,42 +800,58 @@ func (r *Runner) decide(ctx context.Context, id, sql string, args ...any) error 
 	})
 }
 
-// RecomputeTiers re-assigns the tier of every listed core channel whose
-// tier was not set by hand (weekly, plan §6.1). It returns how many moved.
+// RecomputeTiers scores every listed core channel and re-assigns the tier
+// of those whose tier was not set by hand (weekly, plan §6.1; the channel
+// score, the owner, 20 December). It returns how many moved.
 func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, error) {
-	rows, err := q.Query(ctx, `SELECT c.id, c.tier, COALESCE(c.subscribers_min, 0), max(v.published_at)
+	rows, err := q.Query(ctx, `SELECT c.id, c.tier, c.tier_manual, COALESCE(c.subscribers_min, 0), c.relevance_score, c.score,
+			max(v.published_at), count(v.id) FILTER (WHERE v.published_at > $1)
 		FROM channels c LEFT JOIN videos v ON v.channel_id = c.id
-		WHERE c.status = 'listed' AND c.kind = 'core' AND NOT c.tier_manual
-		GROUP BY c.id`)
+		WHERE c.status = 'listed' AND c.kind = 'core'
+		GROUP BY c.id`, now.Add(-90*24*time.Hour))
 	if err != nil {
 		return 0, err
 	}
 	type row struct {
-		id, tier string
-		subs     int64
-		newest   *time.Time
+		id, tier  string
+		manual    bool
+		subs      int64
+		relevance *float64
+		score     *float64
+		newest    *time.Time
+		uploads   int
 	}
 	var all []row
 	for rows.Next() {
 		var x row
-		if err := rows.Scan(&x.id, &x.tier, &x.subs, &x.newest); err != nil {
+		if err := rows.Scan(&x.id, &x.tier, &x.manual, &x.subs, &x.relevance, &x.score, &x.newest, &x.uploads); err != nil {
 			rows.Close()
 			return 0, err
 		}
 		all = append(all, x)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
 	moved := 0
 	for _, x := range all {
-		var newest time.Time
+		s := Signals{Subscribers: x.subs, Relevance: x.relevance, Uploads90: x.uploads}
 		if x.newest != nil {
-			newest = *x.newest
+			s.Newest = *x.newest
 		}
-		t := TierFor(x.subs, newest, now)
-		if string(t) == x.tier {
+		sc := ScoreChannel(s, now)
+		// Only a score that changed is written (a weekly rewrite of every
+		// row would cost WAL for nothing).
+		if x.score == nil || math.Abs(*x.score-sc.Total) >= 0.01 {
+			if _, err := q.Exec(ctx, `UPDATE channels SET score = $2 WHERE id = $1`, x.id, sc.Total); err != nil {
+				return moved, err
+			}
+		}
+		if x.manual || string(sc.Tier) == x.tier {
 			continue
 		}
-		if _, err := q.Exec(ctx, `UPDATE channels SET tier = $2 WHERE id = $1`, x.id, string(t)); err != nil {
+		if _, err := q.Exec(ctx, `UPDATE channels SET tier = $2 WHERE id = $1`, x.id, string(sc.Tier)); err != nil {
 			return moved, err
 		}
 		moved++

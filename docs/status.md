@@ -289,6 +289,10 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- The channel score (the owner, 20 December): reach, Iraq relevance and activity give a 0-1 score and the tier (A ≥ 0.80,
+  B ≥ 0.72, C below, D after 180 days without an upload), at admission and in the weekly tiers task; tiers set by hand
+  stay. Migration `0027` adds `channels.score`; `ytcollect channels list` gains a SCORE column. `yt.channel.v1` is
+  unchanged. Runbook §28.
 - The Iraq filter (the owner, 20 December): candidates get a relevance (rules `region-IQ`, `phone-964`, `dialect-iq`,
   `lang-ckb`, `recent-matching`, matched keyword IDs, and a score) in `discovery.candidate.v1`. Migration `0026` adds
   `candidates.relevance_score`, `relevance_rules`, `relevance_keywords`, `channels.relevance_score`, and ranks a

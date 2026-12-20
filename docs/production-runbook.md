@@ -989,3 +989,19 @@ The owner, 20 December: discovery made more complete, and "All types of discover
   can't read the privacy key: the suppression check needs it, and sending events never waits on it.
 - **Erasure:** erasing a channel deletes the handed-in inputs that resolved to it; the audit checks them.
 
+## 24. Linked and mentioned YouTube channels
+
+The owner, 20 December: discovery made more complete, all of it on.
+
+- **Links:** YouTube channels that a channel's About links and description point to (`youtube.com/channel/…`, `/@…`,
+  `/c/…`, `/user/…`), and those in a commenter's profile, become candidates (source `link`, the contract's PROFILE_LINK).
+- **Mentions:** channels a video's title or description mentions, by address or as a bare "@handle" (YouTube links those),
+  become candidates (source `mention`, the contract's MENTION). A bare handle right after another platform's name
+  ("Instagram @name") is not taken as YouTube's. A video's text is read for this when it is new or changed, not at every
+  refresh.
+- **How:** a channel ID goes straight to the candidate check (P3); a handle or address is resolved first (job `handin`,
+  one request, P3), as with the other collectors' hand-ins (§23). The channel itself, listed channels and erased ones are
+  left out. There is no daily limit (D-008).
+- **Frequent commenters:** every commenter's profile is read in spare time (enrichment), the most active on Iraq-relevant
+  content first, and a commenter with uploads of their own goes to the candidate check, as before.
+

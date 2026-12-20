@@ -72,8 +72,10 @@ func candidateSource(sources []string) discoveryv1.Source {
 		return discoveryv1.Source_SOURCE_OFFICIAL_API_SEARCH
 	case "commenter":
 		return discoveryv1.Source_SOURCE_COMMENTER
-	case "handoff":
+	case "handoff", "link":
 		return discoveryv1.Source_SOURCE_PROFILE_LINK
+	case "mention":
+		return discoveryv1.Source_SOURCE_MENTION
 	}
 	return discoveryv1.Source_SOURCE_RELATED
 }

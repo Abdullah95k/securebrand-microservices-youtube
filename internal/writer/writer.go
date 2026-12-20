@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fill"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/found"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
@@ -206,6 +207,16 @@ func (w *Writer) Channel(ctx context.Context, c Channel) ([]string, error) {
 		}
 		return ev.Write(ctx, tx, outbox.Channels, c.ID)
 	})
+	if err == nil {
+		// YouTube channels its About links and description point to become
+		// candidates (the owner, 20 December).
+		urls := make([]string, 0, len(c.Links))
+		for _, l := range c.Links {
+			urls = append(urls, l.URL)
+		}
+		ids, inputs := xlinks.YouTube(urls, c.Description, c.ID, false)
+		err = w.found(ctx, ids, inputs, found.SourceLink)
+	}
 	return changed, err
 }
 
@@ -456,6 +467,7 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 		liveViewers = nullCount(v.Watch.LiveViewers)
 	}
 	ev := outbox.New(ctx, now)
+	textNew := false // the title or description is new or changed: its mentions are read
 	err := pgx.BeginFunc(ctx, w.Pool, func(tx pgx.Tx) error {
 		var old struct {
 			title, desc, cat *string
@@ -464,6 +476,10 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 		}
 		err := tx.QueryRow(ctx, `SELECT title, description, category, tags FROM videos WHERE id = $1 FOR UPDATE`, v.ID).
 			Scan(&old.title, &old.desc, &old.cat, &old.tags)
+		defer func() {
+			textNew = !old.exists || old.title == nil && title != "" || old.desc == nil && desc != "" ||
+				old.title != nil && *old.title != title && title != "" || old.desc != nil && *old.desc != desc && desc != ""
+		}()
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			if w.Media {
@@ -541,7 +557,30 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 		}
 		return ev.Write(ctx, tx, outbox.Videos, v.ID)
 	})
+	if err == nil && textNew {
+		// Channels mentioned in it become candidates (the owner, 20
+		// December: discovery made more complete).
+		ids, inputs := xlinks.YouTube(nil, title+"\n"+desc, v.ChannelID, true)
+		err = w.found(ctx, ids, inputs, found.SourceMention)
+	}
 	return out, err
+}
+
+// found hands channels that a page links to or mentions to discovery's
+// candidate check: IDs at once, handles and addresses once resolved.
+func (w *Writer) found(ctx context.Context, ids, inputs []string, source string) error {
+	now := w.now()
+	for _, id := range ids {
+		if _, err := found.Channel(ctx, w.Pool, w.Sup, id, source, nil, now); err != nil {
+			return err
+		}
+	}
+	for _, in := range inputs {
+		if err := found.Input(ctx, w.Pool, in, found.Own, "", source, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func tagsOrNil(has bool, t []string) []string {

@@ -251,14 +251,14 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	minStretch := fs.Float64("min-stretch", 1, "refresh tiers C, D and M at least this many times less often (1: only as the capacity planner needs; at most 8)")
 	fbURL := fs.String("fb-url", "", "the Facebook collector's API address: send it the Facebook links of listed channels (D-065; empty: off)")
 	fbKeyFile := fs.String("fb-key-file", "/etc/yts-fb-discovery/key", "the file holding the Facebook collector's API key (with -fb-url)")
-	fbDaily := fs.Int("fb-daily", fbdisc.DefaultDaily, "most new Facebook links sent a day (UTC)")
+	fbDaily := fs.Int("fb-daily", fbdisc.DefaultDaily, "most new Facebook links sent a day (UTC); -1: no daily limit")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	var fb *fbdisc.Sender
 	if *fbURL != "" {
-		if *fbDaily <= 0 {
-			return fmt.Errorf("scheduler: -fb-daily must be at least 1")
+		if *fbDaily == 0 || *fbDaily < -1 {
+			return fmt.Errorf("scheduler: -fb-daily must be at least 1, or -1 for no daily limit")
 		}
 		key, err := secrets.ReadFile(*fbKeyFile)
 		if err != nil || key == "" {

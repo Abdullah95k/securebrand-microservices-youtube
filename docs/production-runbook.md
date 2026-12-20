@@ -1084,3 +1084,51 @@ channels and dormant ones move down".
   ones move down, so the total should stay close to the tiers by size. Watch `yt_freshness_debt_hours` after the first
   weekly run.
 
+## 29. Every discovery route
+
+The owner, 20 December: "Lets make the discovery more complete by doing all your suggestions" and "All types of discovery
+should always be on". The limits stay: logged out only, no fake accounts, no CAPTCHA or bot-check workarounds, the existing
+rate limits and proxy budgets.
+
+| Route | Candidate source | On | Needs | Runbook |
+|---|---|---|---|---|
+| Website search, keywords and their variants | `web_search` | always | nothing | §25 |
+| Official API search | `api_search` | with a key | `youtube_api_key` in the `yts` secret | §3, §25 |
+| Hashtag pages | `hashtag_search` | always | nothing | §25 |
+| Trending in Iraq | `trending` | always; the API part with a key | the key, for the API part | §26 |
+| Suggested videos | `suggested` | always; 500 new a day | nothing (`worker.suggestedDaily: -1` removes the limit) | §20 |
+| Commenters' channels | `commenter` | always | nothing | §24 |
+| Links and mentions on listed channels and videos | `link`, `mention` | always | nothing | §24 |
+| Links to other platforms, sent to their collectors | (out, in `discovery.candidate.v1`) | always | the relay and Kafka | §22 |
+| The other collectors' YouTube finds | `handoff` | with the relay | the relay, and read access to `discovery.candidate.v1` for group `yts-discovery` | §23 |
+| Facebook hand-off to fbs | (out, fbs's API) | `scheduler.fbDiscovery` | fbs's address and API key Secret | D-065 |
+| Push notifications (new uploads of listed channels) | — | `websub` | a public https address, `websub_secret`, the Ingress | §12, below |
+
+Every candidate gets the same check, the Iraq filter (§27) and the channel score (§28).
+
+**Is each route working?** The scheduler's metrics show it:
+
+- `yt_discovery_new_24h{source}`: new candidates in the last 24 hours, by the route that found them first;
+- `yt_discovery_candidates_by_source{source}`: all candidates, by every route that found them;
+- `yt_fb_candidates{result}`: the Facebook hand-off.
+
+A route at 0 for days, while collection runs, needs a look. Its jobs are in `yt_queue_failing{kind}` (`search`,
+`trending`, `candidate`, `handin`).
+
+**Push notifications on the new server (D-090: k3s with Traefik).** Once a public https hostname points at the cluster:
+
+- in the `yts` secret, add `websub_secret` (`openssl rand -hex 32`);
+- in the values, set `websub.enabled: true`, `websub.callback: https://HOST/websub`, `websub.ingress.enabled: true`, and
+  `networkPolicy.ingressNamespace: kube-system`. Set `websub.ingress.tlsSecret` too, unless Traefik's default certificate
+  covers the hostname.
+
+The chart then adds an Ingress for that host and the exact path `/websub` only. The receiver's `/healthz` and `/readyz` stay
+inside the cluster.
+
+**No daily limits.** The owner's "no caps in production" (D-008) would set `worker.suggestedDaily: -1` and
+`scheduler.fbDiscovery.dailyLimit: -1`. Both stay at their limits (500 and 200) until the master confirms. Without a limit:
+
+- suggested videos still count only Iraq-relevant titles from channels yts doesn't know, and make no extra request;
+- each candidate's check is paced like any other job;
+- the Facebook hand-off sends at most 1,000 links a run, and still pauses when fbs asks it to.
+

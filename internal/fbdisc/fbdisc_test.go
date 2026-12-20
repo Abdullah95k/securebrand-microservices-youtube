@@ -142,3 +142,24 @@ func TestRunSendsEachLinkOnce(t *testing.T) {
 		t.Errorf("%d links left unsent", n)
 	}
 }
+
+// No daily limit (-1, the owner's "no caps in production"): every new link
+// goes in one run, still once each.
+func TestRunWithoutDailyLimit(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO channels (id, status, links, description) VALUES ($1, 'listed', '[]'::jsonb, $2)`,
+		"UCfakeFBLISTED0000000003", "facebook.com/fakeOne facebook.com/fakeTwo facebook.com/fakeThree"); err != nil {
+		t.Fatal(err)
+	}
+	fbs := &fakeFBS{}
+	srv := httptest.NewServer(fbs)
+	defer srv.Close()
+	s := &fbdisc.Sender{Pool: pool, URL: srv.URL + "/", Key: "fake-key", Daily: -1}
+	if st, err := s.Run(ctx); err != nil || st.Sent != 3 || len(fbs.got) != 3 {
+		t.Fatalf("%+v %v; want all 3 sent", st, err)
+	}
+	if st, err := s.Run(ctx); err != nil || st.Sent != 0 {
+		t.Fatalf("nothing is sent twice: %+v %v", st, err)
+	}
+}

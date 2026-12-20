@@ -215,6 +215,27 @@ func TestSuggestedVideosFeedDiscovery(t *testing.T) {
 	}
 }
 
+// No daily limit (-1, the owner's "no caps in production", 20 December):
+// every Iraq-relevant suggestion from an unknown channel becomes a candidate.
+func TestSuggestedVideosWithoutDailyLimit(t *testing.T) {
+	ch := fakeChannel()
+	ch.Videos[0].Suggested = []fakeyt.FakeSuggestion{
+		{VideoID: "fakeSG1", Title: "أخبار بغداد العاجلة", ChannelID: "UCfakeSUGGESTED000000001", ChannelName: "a"},
+		{VideoID: "fakeSG2", Title: "cooking show", ChannelID: "UCfakeSUGGESTED000000002", ChannelName: "b"},
+		{VideoID: "fakeSG4", Title: "أخبار البصرة", ChannelID: "UCfakeSUGGESTED000000004", ChannelName: "d"},
+	}
+	r := newRig(t, []fakeyt.FakeChannel{ch})
+	r.svc.SuggestedDaily = -1
+	ctx := context.Background()
+	if err := registry.AddInput(ctx, r.pool, registry.Input{Input: "@fakecollect", Tier: policy.A}); err != nil {
+		t.Fatal(err)
+	}
+	r.work(t, 3*time.Second)
+	if n := r.count(t, `SELECT count(*) FROM candidates WHERE 'suggested' = ANY(sources)`); n != 2 {
+		t.Fatalf("%d candidates from suggestions; want 2 (both relevant ones)", n)
+	}
+}
+
 func TestUnknownHandleAndErasedChannel(t *testing.T) {
 	r := newRig(t, []fakeyt.FakeChannel{fakeChannel()})
 	ctx := context.Background()

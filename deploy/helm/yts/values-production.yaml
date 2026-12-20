@@ -28,6 +28,20 @@ storage:
     fromPlatformCredentials: true
     bucketKey: S3_BUCKET_RAW
 
+# Discovery (the owner, 20 December: "All types of discovery should always
+# be on"). Built in and always on, needing nothing here: website search
+# (keywords and their variants), hashtag pages, trending in Iraq, suggested
+# videos, commenters' channels, links and mentions on listed channels and
+# videos, links to other platforms, the Iraq filter and the channel score.
+# The routes that need something (runbook §29):
+#   - official API search and API trending: youtube_api_key in the yts secret;
+#   - links to other platforms going out, and the other collectors'
+#     candidates coming in: the relay (Kafka), with read access to
+#     discovery.candidate.v1 for group yts-discovery;
+#   - push notifications: websub below, once the public address exists;
+#   - the Facebook hand-off: scheduler.fbDiscovery, once fbs's address and
+#     key exist.
+
 worker:
   replicas: 1
   # Phase 0 (E1): every page type clean down to 1 s per IP except the
@@ -49,7 +63,15 @@ worker:
   # Commenters' avatars are held: D-061 covers listed channels only, and
   # keeping commenters' pictures was never decided (7 November question).
   mediaHold: [author_avatar]
+  # Suggested videos' new candidates a day. The owner's "no caps in
+  # production" (D-008) would make this -1 (no daily limit); it stays 500
+  # until the master confirms (runbook §29).
+  suggestedDaily: 500
 
+# Push notifications: on once the public address exists. Then: enabled:
+# true, callback: https://HOST/websub, ingress.enabled: true (k3s's own
+# Traefik, D-090), networkPolicy.ingressNamespace: kube-system, and
+# websub_secret in the yts secret (runbook §29).
 websub:
   enabled: false
 

@@ -126,7 +126,7 @@ func exportCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	since := fs.Duration("since", 24*time.Hour, "comments first seen in this window")
 	outPath := fs.String("out", "", "output file (default: standard output)")
-	pseudo := fs.Bool("pseudonymize", false, "replace author identities with keyed hashes")
+	pseudo := fs.Bool("pseudonymize", false, "also add each author's keyed hash (author_key); names and IDs are kept (the owner, 20 December)")
 	relevantOnly := fs.Bool("relevant", false, "only comments on Iraq-relevant videos and posts")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -139,7 +139,11 @@ func exportCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	if err != nil {
 		return err
 	}
-	pseudonymize := *pseudo || ret.PseudonymizeExports
+	// The owner, 20 December: "Show the names and all information of all
+	// accounts/pages not just codes". Authors keep their IDs and names; a
+	// keyed hash is only added beside them when asked, for anything that
+	// still joins on it.
+	withKey := *pseudo || ret.PseudonymizeExports
 	var w io.Writer = os.Stdout
 	if *outPath != "" {
 		f, err := os.OpenFile(*outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
@@ -189,15 +193,15 @@ func exportCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 			&rec.Text, &rec.Published, &rec.Likes, &rec.Replies, &rec.Pinned, &rec.Hearted, &rec.Edited, &rec.Deleted, &rec.FirstSeen); err != nil {
 			return err
 		}
-		if pseudonymize && rec.AuthorID != "" {
-			rec.AuthorKey, rec.AuthorID, rec.Author = s.Keyer.AuthorKey(rec.AuthorID), "", ""
+		if withKey && rec.AuthorID != "" {
+			rec.AuthorKey = s.Keyer.AuthorKey(rec.AuthorID)
 		}
 		if err := enc.Encode(rec); err != nil {
 			return err
 		}
 		n++
 	}
-	log.Info("export done", "comments", n, "pseudonymized", pseudonymize)
+	log.Info("export done", "comments", n, "author_key", withKey)
 	return rows.Err()
 }
 

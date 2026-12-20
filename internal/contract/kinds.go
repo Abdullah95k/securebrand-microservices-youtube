@@ -321,6 +321,10 @@ func commentAuthor(c commentRow) *contentv1.Author {
 	}
 	a := &contentv1.Author{Account: ref}
 	if b := c.AuthorBadges; b != nil {
+		// What the comment showed, on the reference itself too (the owner,
+		// 20 December: all information of all accounts).
+		verified := b.Verified
+		ref.Verified = &verified
 		if b.Verified {
 			a.Badges = append(a.Badges, &contentv1.Badge{Kind: "verified"})
 		}

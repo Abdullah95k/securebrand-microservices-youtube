@@ -356,8 +356,10 @@ API. "Collector" means yts works it out.
       backfill of about 875 requests per core channel.
 13. **Privacy.**
     - **Personal data:** comment text, commenter IDs, names, pictures and badges, commenter profiles, and the channels of individuals.
-    - **Pseudonymization:** keyed hashes (HMAC-SHA256) are used for the suppression list and, optionally, for exports and webhook payloads
-      (`pseudonymize_exports`, off).
+    - **Identities are shown** (the owner, 20 December: "Show the names and all information of all accounts/pages not just codes"):
+      commenters' IDs, handles, names, pictures and verification go out as they are, in events and exports. Keyed hashes
+      (HMAC-SHA256) are still used for the suppression list; exports add an author's hash beside the ID and name only on request
+      (`-pseudonymize` or `pseudonymize_exports`), never in their place.
     - **Erasure:**
       - by author, channel, video, comment or post, with a suppression list;
       - built and tested, never used;

@@ -85,8 +85,9 @@ func (k *Keyer) Key(kind, id string) []byte {
 	return m.Sum(nil)
 }
 
-// AuthorKey is the pseudonym of an author in exports and webhook payloads:
-// unique-author counts still work, names do not leave.
+// AuthorKey is an author's keyed hash, added to exports on request beside
+// the author's ID and name (no longer in their place, since 20 December),
+// for anything that still counts or joins authors by it.
 func (k *Keyer) AuthorKey(authorID string) string {
 	return hex.EncodeToString(k.Key(Author, authorID))
 }
@@ -201,8 +202,11 @@ type Retention struct {
 	// RedactDeletedComments blanks the text and author of comments their
 	// authors deleted, instead of keeping them marked deleted.
 	RedactDeletedComments bool `json:"redact_deleted_comments"`
-	// PseudonymizeExports replaces author names with AuthorKey in exports
-	// and webhook payloads.
+	// PseudonymizeExports adds each author's AuthorKey to exports, beside
+	// the author's ID and name. Until 20 December it replaced them; the
+	// owner then ruled: "Show the names and all information of all
+	// accounts/pages not just codes". The name is kept so stored settings
+	// still load.
 	PseudonymizeExports bool `json:"pseudonymize_exports"`
 }
 

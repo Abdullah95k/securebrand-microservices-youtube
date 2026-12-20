@@ -61,9 +61,10 @@ worker:
   # The owner, D-061 (13 November): "youtube thumbnails turned on" (it
   # replaces D-052's "Not now for thumbnails"). Listed channels' avatars and
   # banners are collected for analysis (D-050; D-061: "yes i need them").
-  # Commenters' avatars are held: D-061 covers listed channels only, and
-  # keeping commenters' pictures was never decided (7 November question).
-  mediaHold: [author_avatar]
+  # Commenters' avatars (the master, 20 December): every commenter keeps the
+  # picture URL; the image is downloaded only when their channel is a
+  # candidate or listed, so nothing is held.
+  mediaHold: []
   # Suggested videos' new candidates: no daily limit (the owner: no caps in
   # production, D-008, D-092; the master confirmed 20 December). The polite
   # pacing and backoff stay.

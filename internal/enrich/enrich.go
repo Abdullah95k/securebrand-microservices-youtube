@@ -145,11 +145,6 @@ func (e *Enricher) enrich(ctx context.Context, j queue.Job) (time.Time, error) {
 			}
 		}
 	}
-	if e.Media && ch.Channel.AvatarURL != "" {
-		if err := media.Queue(ctx, e.Pool, media.AuthorAvatar, id, now); err != nil {
-			return time.Time{}, err
-		}
-	}
 	// A commenter with uploads of their own may be an Iraq channel.
 	_, hasVideos := ch.Channel.Tabs["videos"]
 	if vids.OK && vids.Min > 0 || hasVideos {
@@ -170,6 +165,19 @@ func (e *Enricher) enrich(ctx context.Context, j queue.Job) (time.Time, error) {
 				return time.Time{}, err
 			}
 			if _, err := queue.Ensure(ctx, e.Pool, queue.KindCandidate, id, id, queue.P3, now); err != nil {
+				return time.Time{}, err
+			}
+		}
+	}
+	// The commenter's avatar image, only when their channel is a candidate
+	// or listed (the master, 20 December); the URL is kept for everyone.
+	if e.Media && ch.Channel.AvatarURL != "" {
+		wanted, err := media.AuthorAvatarWanted(ctx, e.Pool, id)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if wanted {
+			if err := media.Queue(ctx, e.Pool, media.AuthorAvatar, id, now); err != nil {
 				return time.Time{}, err
 			}
 		}

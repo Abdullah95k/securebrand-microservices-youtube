@@ -119,6 +119,53 @@ func TestHeldKindIsNotDownloaded(t *testing.T) {
 	}
 }
 
+// Commenters' avatars (the master, 20 December): every commenter keeps the
+// picture URL; the image is downloaded only when their channel is a
+// discovery candidate not ruled out, or listed.
+func TestCommenterAvatarOnlyForCandidates(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	const (
+		someone  = "UCfakeMEDIAcommenter0001"
+		ruledOut = "UCfakeMEDIAcommenter0002"
+	)
+	if _, err := pool.Exec(ctx, `INSERT INTO authors (id, last_seen, avatar_url) VALUES
+		($1, now(), 'https://yt3.ggpht.com/fakecommenter1=s88'), ($2, now(), 'https://yt3.ggpht.com/fakecommenter2=s88')`,
+		someone, ruledOut); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO candidates (channel_id, status) VALUES ($1, 'no_match')`, ruledOut); err != nil {
+		t.Fatal(err)
+	}
+	img := &images{ct: "image/jpeg", files: map[string]string{
+		"https://yt3.ggpht.com/fakecommenter1=s88": "commenter-one",
+		"https://yt3.ggpht.com/fakecommenter2=s88": "commenter-two",
+	}}
+	svc := &media.Service{Pool: pool, Images: img, Store: media.FileStore{Dir: t.TempDir()}, Log: quiet, Now: func() time.Time { return now }}
+	run := func(id string) {
+		t.Helper()
+		if _, err := svc.Handlers()[queue.KindMedia](ctx, queue.Job{Kind: queue.KindMedia, EntityID: "author_avatar:" + id, Attempts: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(someone)
+	run(ruledOut)
+	if len(img.calls) != 0 || count(t, pool, `SELECT count(*) FROM media WHERE kind = 'author_avatar'`) != 0 {
+		t.Fatalf("a commenter whose channel is not a candidate, or was ruled out, is not downloaded: %d requests", len(img.calls))
+	}
+	if ok, err := media.AuthorAvatarWanted(ctx, pool, someone); err != nil || ok {
+		t.Errorf("wanted %v (err %v) for a plain commenter", ok, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO candidates (channel_id) VALUES ($1)`, someone); err != nil {
+		t.Fatal(err)
+	}
+	run(someone)
+	if len(img.calls) != 1 || count(t, pool, `SELECT count(*) FROM media WHERE kind = 'author_avatar' AND entity_id = $1`, someone) != 1 {
+		t.Errorf("a candidate's avatar is downloaded: %d requests", len(img.calls))
+	}
+}
+
 func TestMediaJobs(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()

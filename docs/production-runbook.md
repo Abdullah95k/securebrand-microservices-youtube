@@ -858,8 +858,11 @@ stored yet. A post that shows new images is queued again; a page that shows none
 
 **Held kinds.** `worker.mediaHold` lists image kinds that are not downloaded for now. Their jobs stay queued and come back
 every 7 days, without a request, until the kind is released.
-- Production holds `author_avatar`, commenters' avatars: D-061 covers listed channels only, and keeping commenters' pictures
-  was never decided. Thumbnails were held from 12 to 13 November (D-052, "Not now for thumbnails") and released by the
+- Production holds nothing. Commenters' avatars (`author_avatar`; the master, 20 December): every commenter keeps the
+  picture URL (it comes with the comment, and goes out in `content.comment`), but the image is downloaded only when the
+  commenter's channel is a discovery candidate not ruled out, or a channel yts lists or is checking. A queued avatar of any
+  other commenter is dropped without a request. Until 20 December production held them all, as D-061 covered listed
+  channels only. Thumbnails were held from 12 to 13 November (D-052, "Not now for thumbnails") and released by the
   owner's D-061 ("youtube thumbnails turned on"). Listed channels' avatars and banners are collected and handed off (D-050).
 - To release a held kind, remove it from `worker.mediaHold`. Its queued jobs then download at their own priority (§7): a
   new video's first thumbnail at P1 (the video's first reading moves it up, with the channel, so tiers A and B go first), a

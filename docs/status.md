@@ -291,7 +291,7 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Changes to report (additions only):**
 - Every discovery route (the owner, 20 December):
   - `-suggested-daily=-1` and `-fb-daily=-1` (chart: `worker.suggestedDaily`, `scheduler.fbDiscovery.dailyLimit`) remove
-    the daily limits. Production keeps 500 and 200 until the master confirms.
+    the daily limits; production uses both (D-008, D-092, confirmed by the master on 20 December).
   - An optional `websub.ingress` (Traefik on k3s; exact callback path only).
   - New gauges `yt_discovery_new_24h{source}` and `yt_discovery_candidates_by_source{source}`.
   - The production values list what each route needs.

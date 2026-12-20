@@ -34,13 +34,14 @@ storage:
 # videos, commenters' channels, links and mentions on listed channels and
 # videos, links to other platforms, the Iraq filter and the channel score.
 # The routes that need something (runbook §29):
-#   - official API search and API trending: youtube_api_key in the yts secret;
-#   - links to other platforms going out, and the other collectors'
-#     candidates coming in: the relay (Kafka), with read access to
-#     discovery.candidate.v1 for group yts-discovery;
-#   - push notifications: websub below, once the public address exists;
-#   - the Facebook hand-off: scheduler.fbDiscovery, once fbs's address and
-#     key exist.
+#   - official API search and API trending: youtube_api_key in the yts
+#     secret (written once the owner adds it; yts runs without it);
+#   - links to other platforms going out (fbs, igs and tts read them from
+#     discovery.candidate.v1), and the other collectors' candidates coming
+#     in: the relay (Kafka; yts-kafka reads discovery.* with any group);
+#   - push notifications: websub below, off for now (polling covers it).
+# scheduler.fbDiscovery (fbs's API) stays off: fbs reads its candidates from
+# discovery.candidate.v1 (the master, 20 December).
 
 worker:
   replicas: 1
@@ -63,15 +64,21 @@ worker:
   # Commenters' avatars are held: D-061 covers listed channels only, and
   # keeping commenters' pictures was never decided (7 November question).
   mediaHold: [author_avatar]
-  # Suggested videos' new candidates a day. The owner's "no caps in
-  # production" (D-008) would make this -1 (no daily limit); it stays 500
-  # until the master confirms (runbook §29).
-  suggestedDaily: 500
+  # Suggested videos' new candidates: no daily limit (the owner: no caps in
+  # production, D-008, D-092; the master confirmed 20 December). The polite
+  # pacing and backoff stay.
+  suggestedDaily: -1
 
-# Push notifications: on once the public address exists. Then: enabled:
-# true, callback: https://HOST/websub, ingress.enabled: true (k3s's own
-# Traefik, D-090), networkPolicy.ingressNamespace: kube-system, and
-# websub_secret in the yts secret (runbook §29).
+scheduler:
+  # fbs's API, if it is ever switched on: no daily limit either.
+  fbDiscovery:
+    dailyLimit: -1
+
+# Push notifications: off for now; polling covers it (the master, 20
+# December). Later: enabled: true, callback:
+# https://portal.securebrand.io/yt/websub, with the platform's route to
+# service yts-websub port 8080 (any path), or ingress.enabled: true here;
+# websub_secret is in the yts secret (runbook §29).
 websub:
   enabled: false
 

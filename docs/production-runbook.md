@@ -1096,12 +1096,12 @@ rate limits and proxy budgets.
 | Official API search | `api_search` | with a key | `youtube_api_key` in the `yts` secret | §3, §25 |
 | Hashtag pages | `hashtag_search` | always | nothing | §25 |
 | Trending in Iraq | `trending` | always; the API part with a key | the key, for the API part | §26 |
-| Suggested videos | `suggested` | always; 500 new a day | nothing (`worker.suggestedDaily: -1` removes the limit) | §20 |
+| Suggested videos | `suggested` | always; no daily limit in production (500 by default) | nothing | §20 |
 | Commenters' channels | `commenter` | always | nothing | §24 |
 | Links and mentions on listed channels and videos | `link`, `mention` | always | nothing | §24 |
-| Links to other platforms, sent to their collectors | (out, in `discovery.candidate.v1`) | always | the relay and Kafka | §22 |
+| Links to other platforms, sent to their collectors (fbs, igs, tts read them from the topic) | (out, in `discovery.candidate.v1`) | always | the relay and Kafka | §22 |
 | The other collectors' YouTube finds | `handoff` | with the relay | the relay, and read access to `discovery.candidate.v1` for group `yts-discovery` | §23 |
-| Facebook hand-off to fbs | (out, fbs's API) | `scheduler.fbDiscovery` | fbs's address and API key Secret | D-065 |
+| Facebook hand-off to fbs's API (not needed: fbs reads the topic) | (out, fbs's API) | `scheduler.fbDiscovery`, off | fbs's address and a key | §19 |
 | Push notifications (new uploads of listed channels) | — | `websub` | a public https address, `websub_secret`, the Ingress | §12, below |
 
 Every candidate gets the same check, the Iraq filter (§27) and the channel score (§28).
@@ -1115,18 +1115,18 @@ Every candidate gets the same check, the Iraq filter (§27) and the channel scor
 A route at 0 for days, while collection runs, needs a look. Its jobs are in `yt_queue_failing{kind}` (`search`,
 `trending`, `candidate`, `handin`).
 
-**Push notifications on the new server (D-090: k3s with Traefik).** Once a public https hostname points at the cluster:
+**Push notifications on the new server (D-090: k3s with Traefik).** Off for now: polling covers new uploads (the master,
+20 December). When it goes on, the callback is `https://portal.securebrand.io/yt/websub`:
 
-- in the `yts` secret, add `websub_secret` (`openssl rand -hex 32`);
-- in the values, set `websub.enabled: true`, `websub.callback: https://HOST/websub`, `websub.ingress.enabled: true`, and
-  `networkPolicy.ingressNamespace: kube-system`. Set `websub.ingress.tlsSecret` too, unless Traefik's default certificate
-  covers the hostname.
+- the receiver is service `yts-websub`, port 8080 (`http`). It answers on any path, so the route needs no rewrite;
+- `websub_secret` is in the `yts` secret (the bootstrap writes it);
+- set `websub.enabled: true` and `websub.callback: https://portal.securebrand.io/yt/websub`. Then either the platform adds
+  the route, or `websub.ingress.enabled: true` with `networkPolicy.ingressNamespace: kube-system` adds an Ingress for that
+  host and the exact path only (`websub.ingress.tlsSecret`, or the controller's default certificate). The receiver's
+  `/healthz` and `/readyz` stay inside the cluster.
 
-The chart then adds an Ingress for that host and the exact path `/websub` only. The receiver's `/healthz` and `/readyz` stay
-inside the cluster.
-
-**No daily limits.** The owner's "no caps in production" (D-008) would set `worker.suggestedDaily: -1` and
-`scheduler.fbDiscovery.dailyLimit: -1`. Both stay at their limits (500 and 200) until the master confirms. Without a limit:
+**No daily limits** (the owner: no caps in production, D-008, D-092; the master confirmed on 20 December). Production sets
+`worker.suggestedDaily: -1` and `scheduler.fbDiscovery.dailyLimit: -1`; the defaults stay 500 and 200. Without a limit:
 
 - suggested videos still count only Iraq-relevant titles from channels yts doesn't know, and make no extra request;
 - each candidate's check is paced like any other job;

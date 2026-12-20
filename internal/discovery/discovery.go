@@ -79,6 +79,7 @@ func (r *Runner) Handlers() map[string]worker.Handler {
 		queue.KindSearch:    r.search,
 		queue.KindCandidate: r.candidate,
 		queue.KindHandIn:    r.handIn,
+		queue.KindTrending:  r.trending,
 	}
 }
 
@@ -121,6 +122,10 @@ func SyncTerms(ctx context.Context, pool *pgxpool.Pool) (added, removed int, err
 		if ok {
 			added++
 		}
+	}
+	// Trending in Iraq, hourly (the owner, 20 December).
+	if _, err := queue.Ensure(ctx, pool, queue.KindTrending, TrendingRegion, "", queue.P2, time.Now()); err != nil {
+		return added, removed, err
 	}
 	tag, err := pool.Exec(ctx, `DELETE FROM search_terms WHERE NOT (term = ANY($1))`, keep)
 	if err != nil {
@@ -347,6 +352,71 @@ func (r *Runner) webSearch(ctx context.Context, query string) ([]hit, error) {
 	return out, nil
 }
 
+// sourceOf is the candidates' (and videos') source for a search engine.
+func sourceOf(engine string) string {
+	if engine == "trending" {
+		return "trending"
+	}
+	return engine + "_search"
+}
+
+// TrendingRegion is the region whose trending videos are read.
+const TrendingRegion = "IQ"
+
+// trending reads what is trending in Iraq: the website's trending page (the
+// client already asks as region IQ) and, with an API key, the API's
+// most-popular chart for IQ (1 unit per 50). Their channels go to the
+// candidate check, and listed channels' uploads are queued, as with search.
+// Hourly.
+func (r *Runner) trending(ctx context.Context, j queue.Job) (time.Time, error) {
+	now := r.now()
+	next := now.Add(time.Hour)
+	res, err := r.Fetch.Client.CallPrefer(ctx, innertube.Browse, map[string]any{"browseId": "FEtrending"}, "")
+	if err != nil {
+		// YouTube retired the trending page in 2025: an answer without one is
+		// expected, and the API's chart still runs.
+		r.Log.Debug("trending page unavailable", "err", err)
+	} else {
+		var hs []hit
+		for _, v := range ytparse.ParseList(res.Data, now).Videos {
+			if v.VideoID == "" || v.ChannelID == "" {
+				continue
+			}
+			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title}
+			if v.Published.OK {
+				h.published = v.Published.At
+			}
+			hs = append(hs, h)
+		}
+		if _, err := r.record(ctx, "trending", 0, hs); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if r.API == nil {
+		return next, nil
+	}
+	cap := r.QuotaCap
+	if cap <= 0 {
+		cap = DefaultQuotaCap
+	}
+	const pages = 4
+	ok, err := Reserve(ctx, r.Pool, now, pages*ytapi.CostVideosList, cap)
+	if err != nil || !ok {
+		return next, err
+	}
+	vs, err := r.API.MostPopular(ctx, j.EntityID, pages)
+	if err != nil && !errors.Is(err, ytapi.ErrQuota) {
+		r.Log.Warn("API most-popular chart failed", "err", err)
+		return next, nil
+	}
+	var hs []hit
+	for _, v := range vs {
+		hs = append(hs, hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title, published: v.PublishedAt})
+	}
+	_, err = r.record(ctx, "api", 0, hs)
+	return next, err
+}
+
 // hashtagOf is the hashtag of a one-word search term ("#بغداد" or "بغداد"
 // gives "بغداد"); "" for a phrase or a word too short to be one.
 func hashtagOf(query string) string {
@@ -421,10 +491,14 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 		if !h.published.IsZero() {
 			published = &h.published
 		}
+		var kw *int64 // none for trending
+		if keywordID != 0 {
+			kw = &keywordID
+		}
 		tag, err := r.Pool.Exec(ctx, `INSERT INTO search_hits (engine, keyword_id, video_id, channel_id, title, published_at, found_at)
 			SELECT $1, $2, $3, $4, $5, $6, $7
-			WHERE NOT EXISTS (SELECT 1 FROM search_hits WHERE engine = $1 AND video_id = $3 AND keyword_id = $2)`,
-			engine, keywordID, h.videoID, h.channelID, nz(h.title), published, r.now())
+			WHERE NOT EXISTS (SELECT 1 FROM search_hits WHERE engine = $1 AND video_id = $3 AND keyword_id IS NOT DISTINCT FROM $2)`,
+			engine, kw, h.videoID, h.channelID, nz(h.title), published, r.now())
 		if err != nil {
 			return fresh, err
 		}
@@ -441,8 +515,7 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 			if !h.published.IsZero() {
 				item.Published = ytparse.TimeEstimate{At: h.published, OK: true, Precision: 24 * time.Hour}
 			}
-			src := engine + "_search"
-			isNew, err := r.Write.ListedVia(ctx, h.channelID, item, src)
+			isNew, err := r.Write.ListedVia(ctx, h.channelID, item, sourceOf(engine))
 			if err != nil && !errors.Is(err, writer.ErrSuppressed) {
 				return fresh, err
 			}
@@ -454,7 +527,7 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 		case err == nil:
 			// Known but not listed (unlisted by you, or removed): leave it.
 		case errors.Is(err, pgx.ErrNoRows):
-			src := engine + "_search"
+			src := sourceOf(engine)
 			if err := r.decide(ctx, h.channelID, `INSERT INTO candidates (channel_id, sources) VALUES ($1, ARRAY[$2])
 				ON CONFLICT (channel_id) DO UPDATE SET hits = candidates.hits + 1, last_found = now(),
 					sources = CASE WHEN $2 = ANY(candidates.sources) THEN candidates.sources ELSE array_append(candidates.sources, $2::text) END`,

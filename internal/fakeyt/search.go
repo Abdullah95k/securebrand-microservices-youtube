@@ -143,3 +143,47 @@ func (s *Server) ServeHashtags(tags map[string][]FakeSearchHit) {
 		return browse(body)
 	})
 }
+
+// ServeTrending serves what is trending: the website's trending browse
+// (web; nil: answered 404, as for a retired page) and the official API's
+// most-popular chart for a region (api: region → videos). Call it after
+// ServeChannels and ServeHashtags; their browse answers stay for the rest.
+func (s *Server) ServeTrending(web []FakeSearchHit, api map[string][]FakeSearchHit) {
+	s.mu.Lock()
+	browse := s.handlers["browse"]
+	s.mu.Unlock()
+	s.Handle("browse", func(body map[string]any) (int, any) {
+		if id, _ := body["browseId"].(string); id == "FEtrending" {
+			if web == nil {
+				return 404, M{"error": M{"code": 404}}
+			}
+			var items A
+			for _, h := range web {
+				items = append(items, M{"videoRenderer": M{
+					"videoId": h.VideoID, "title": M{"runs": A{M{"text": h.Title}}},
+					"ownerText":         M{"runs": A{M{"text": "Channel", "navigationEndpoint": M{"browseEndpoint": M{"browseId": h.ChannelID}}}}},
+					"publishedTimeText": M{"simpleText": h.Ago}, "viewCountText": M{"simpleText": "1,000 views"},
+				}})
+			}
+			return 200, M{"contents": M{"twoColumnBrowseResultsRenderer": M{"tabs": A{M{"tabRenderer": M{"content": M{
+				"sectionListRenderer": M{"contents": A{M{"itemSectionRenderer": M{"contents": A{M{"shelfRenderer": M{
+					"content": M{"expandedShelfContentsRenderer": M{"items": items}}}}}}}}}}}}}}}}
+		}
+		if browse == nil {
+			return 404, M{"error": M{"code": 404}}
+		}
+		return browse(body)
+	})
+	s.Handle("api:videos", func(q map[string]any) (int, any) {
+		if chart, _ := q["chart"].(string); chart != "mostPopular" {
+			return 400, M{"error": M{"code": 400}}
+		}
+		region, _ := q["regionCode"].(string)
+		var items A
+		for _, h := range api[region] {
+			items = append(items, M{"id": h.VideoID, "snippet": M{"channelId": h.ChannelID, "title": h.Title,
+				"publishedAt": h.Published.UTC().Format(time.RFC3339)}})
+		}
+		return 200, M{"items": items}
+	})
+}

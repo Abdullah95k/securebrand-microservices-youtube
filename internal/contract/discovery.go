@@ -115,8 +115,12 @@ func (b *builder) candidate() ([]Message, error) {
 	}
 	day := 86400
 	for _, e := range c.Evidence {
-		ev := &discoveryv1.Evidence{Keyword: deref(e.Keyword), Via: e.Engine + "_search"}
-		if (e.Engine == "web" || e.Engine == "hashtag") && e.VideoID != nil {
+		via := e.Engine + "_search"
+		if e.Engine == "trending" {
+			via = "trending_iq"
+		}
+		ev := &discoveryv1.Evidence{Keyword: deref(e.Keyword), Via: via}
+		if (e.Engine == "web" || e.Engine == "hashtag" || e.Engine == "trending") && e.VideoID != nil {
 			ev.ContentId, ev.Url = postID(*e.VideoID), videoURL(*e.VideoID, "video")
 			ev.ContentTime = estimate(e.PublishedAt, &day, nil)
 		}

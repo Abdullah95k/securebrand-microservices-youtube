@@ -112,6 +112,9 @@ type Suppressor struct {
 	mu  sync.RWMutex
 	set map[string]string // kind + "\x00" + key → the replacement ("" for none)
 	at  time.Time
+	// reps counts the entries with a replacement (accounts erased under
+	// D-098), so Erasing costs nothing on the hot path.
+	reps int
 }
 
 // NewSuppressor returns an empty suppressor; call Refresh before use.
@@ -128,7 +131,7 @@ func (s *Suppressor) Refresh(ctx context.Context, q db.Querier) error {
 		return err
 	}
 	defer rows.Close()
-	set := map[string]string{}
+	set, reps := map[string]string{}, 0
 	for rows.Next() {
 		var kind, replacement string
 		var key []byte
@@ -136,14 +139,25 @@ func (s *Suppressor) Refresh(ctx context.Context, q db.Querier) error {
 			return err
 		}
 		set[setKey(kind, key)] = replacement
+		if replacement != "" {
+			reps++
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.set, s.at = set, time.Now()
+	s.set, s.at, s.reps = set, time.Now(), reps
 	s.mu.Unlock()
 	return nil
+}
+
+// Erasing reports whether any account erased under D-098 is on the list
+// (an entry with a replacement). Until one is, nothing needs rewriting.
+func (s *Suppressor) Erasing() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.reps > 0
 }
 
 // RefreshedAt is when the list was last loaded.
@@ -220,6 +234,9 @@ func (s *Suppressor) AddAccount(ctx context.Context, q db.Querier, id, replaceme
 			return "", err
 		}
 		s.mu.Lock()
+		if s.set[setKey(kind, key)] == "" {
+			s.reps++
+		}
 		s.set[setKey(kind, key)] = inForce
 		s.mu.Unlock()
 	}

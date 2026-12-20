@@ -1,9 +1,11 @@
 package erasure_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +22,9 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/xlinks"
 )
@@ -279,8 +284,8 @@ func TestPersonalErasure(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM event_outbox WHERE kind <> 'tombstone'`); n != before {
 		t.Errorf("a replay added %d events", n-before)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE request_id = $1 AND step = 'videos' AND rows = 0`, id); n != 1 {
-		t.Error("a replay finds nothing more to change")
+	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE request_id = $1 AND step = 'videos' AND rows > 0`, id); n != 1 {
+		t.Error("only the first pass changes the videos: the second pass and a replay find nothing more")
 	}
 	if n := count(t, pool, `SELECT count(*) FROM comments WHERE channel_id = $1`, rep); n != 4 {
 		t.Error("a replay keeps the content")
@@ -402,11 +407,104 @@ func TestOldRequestsAreNotCarriedOut(t *testing.T) {
 		RETURNING id`, ch).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	runJob(t, s, id)
+	if next, err := s.Handlers()[erasure.KindErasure](context.Background(), queue.Job{Kind: erasure.KindErasure, EntityID: itoa(id)}); err != nil || !next.IsZero() {
+		t.Fatalf("next %v, err %v", next, err)
+	}
 	if n := count(t, pool, `SELECT count(*) FROM erasure_requests WHERE id = $1 AND status = 'failed' AND error LIKE 'replaced by D-098%'`, id); n != 1 {
 		t.Error("an old request must be marked failed, replaced by D-098")
 	}
 	if n := count(t, pool, `SELECT count(*) FROM videos`); n != 1 {
 		t.Error("an old request deletes nothing")
+	}
+}
+
+// The owner's D-098 follow-up (20 December): "Run each request a second
+// time about 10 minutes after the first, after every replica's
+// suppression list has refreshed … Then drop the plain id once the second
+// pass is done." What a replica stored between the passes, its list not
+// refreshed yet, is erased by the second; the raw files naming the
+// account are rewritten by the first.
+func TestSecondPass(t *testing.T) {
+	pool := dbtest.New(t)
+	seed(t, pool)
+	ctx := context.Background()
+	s := service(t, pool)
+
+	// A raw file naming the account, read (indexed) before the request.
+	raw := media.FileStore{Dir: t.TempDir()}
+	const key = "yts/keep/2026/12/18/next/090000-fake.json.gz"
+	body := `{"contents":{"twoColumnWatchNextResults":{"results":{"results":{"contents":[
+ {"videoPrimaryInfoRenderer":{"title":{"runs":[{"text":"the video's title"}]}}},
+ {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"title":{"runs":[{"text":"Fake Owner","navigationEndpoint":{"browseEndpoint":{"browseId":"` + ch + `"}}}]},
+   "subscriberCountText":{"simpleText":"5 subscribers"}}}}}]}}}}}`
+	data, err := rawstore.Encode(rawstore.Record{V: 1, At: time.Now(), Endpoint: "next", URL: "https://www.youtube.com/youtubei/v1/next", Status: 200, Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Put(ctx, key, "application/gzip", data); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := (&rawscrub.Scrubber{Pool: pool, Store: raw, Keyer: s.Keyer, Sup: s.Sup, Log: quiet}).Run(ctx); err != nil || r.Read != 1 {
+		t.Fatalf("indexing the raw file: %+v, %v", r, err)
+	}
+	s.Raw = raw
+
+	c := consumer(s, erasure.ModeApply)
+	process(t, c, record(t, request(ch)), erasure.Accepted)
+	id := requestID(t, pool)
+	firstPass(t, s, id)
+	if n := count(t, pool, `SELECT count(*) FROM erasure_requests WHERE id = $1 AND status <> 'done' AND target = $2
+		AND first_pass_at IS NOT NULL`, id, ch); n != 1 {
+		t.Fatal("after the first pass the request waits for the second, the account's ID kept for it")
+	}
+	got, err := raw.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := rawstore.Decode(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rec.Body, ch) || strings.Contains(rec.Body, "Fake Owner") || strings.Contains(rec.Body, "5 subscribers") ||
+		!strings.Contains(rec.Body, "the video's title") || !strings.Contains(rec.Body, rep) {
+		t.Errorf("the raw file keeps the video, under the replacement, without the profile:\n%s", rec.Body)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE request_id = $1 AND step = 'raw files rewritten' AND rows = 1`, id); n != 1 {
+		t.Error("the audit log counts the raw files rewritten")
+	}
+
+	// A replica whose list was not refreshed yet stores the account's
+	// profile and a named comment.
+	for _, sql := range []string{
+		`INSERT INTO channel_snapshots (channel_id, taken_at, subscribers_min) VALUES ($1, now(), 7)`,
+		`INSERT INTO authors (id, handle, display_name) VALUES ($1, '@fakeowner', 'Fake Owner')`,
+		`INSERT INTO comments (id, parent_kind, parent_id, channel_id, author_id, author_handle, author_name, text, text_hash, first_seen, last_seen)
+			VALUES ('fakeEc6', 'video', 'fakeEv1', '` + rep + `', $1, '@fakeowner', 'Fake Owner', 'between the passes', '\x00', now(), now())`,
+	} {
+		if _, err := pool.Exec(ctx, sql, ch); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	secondPass(t, s, id)
+	if n := count(t, pool, `SELECT count(*) FROM comments WHERE id = 'fakeEc6' AND author_id = $1 AND author_name IS NULL
+		AND author_handle IS NULL AND text = 'between the passes'`, rep); n != 1 {
+		t.Error("the second pass keeps the comment as written, under the replacement, without the name")
+	}
+	if l := left(t, pool, ch); len(l) != 0 {
+		t.Errorf("after the second pass the account's ID is still stored in %v", l)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM erasure_requests WHERE id = $1 AND status = 'done' AND target IS NULL`, id); n != 1 {
+		t.Error("the plain ID is dropped once the second pass is done")
+	}
+
+	// A replay changes nothing.
+	before := count(t, pool, `SELECT count(*) FROM event_outbox WHERE kind <> 'tombstone'`)
+	process(t, c, record(t, request(ch)), erasure.Accepted)
+	runJob(t, s, id)
+	if n := count(t, pool, `SELECT count(*) FROM event_outbox WHERE kind <> 'tombstone'`); n != before {
+		t.Errorf("a replay added %d events", n-before)
+	}
+	if again, err := raw.Get(ctx, key); err != nil || !bytes.Equal(again, got) {
+		t.Errorf("a replay rewrote the raw file again (%v)", err)
 	}
 }

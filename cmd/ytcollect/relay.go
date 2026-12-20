@@ -159,20 +159,7 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 		if err := sup.Refresh(ctx, pool); err != nil {
 			return fmt.Errorf("suppression list: %w", err)
 		}
-		leads = append(leads, func(ctx context.Context) {
-			t := time.NewTicker(10 * time.Minute)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					if err := sup.Refresh(ctx, pool); err != nil && ctx.Err() == nil {
-						log.Warn("refreshing the suppression list failed", "err", err)
-					}
-				}
-			}
-		})
+		leads = append(leads, func(ctx context.Context) { refreshSuppression(ctx, pool, sup, log) })
 		if *handIn {
 			copts, err := cfg.ConsumerOptions(*handInGroup, handin.Topic)
 			if err != nil {
@@ -189,7 +176,13 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 			if err != nil {
 				return err
 			}
-			c := &erasure.Consumer{Service: &erasure.Service{Pool: pool, Keyer: keyer, Sup: sup, Log: log}, Mode: *erasureMode,
+			// The raw bucket, to count in record mode the raw files a request
+			// would rewrite (the worker rewrites them).
+			raw, err := openRawBucket()
+			if err != nil {
+				log.Warn("raw files are not counted for erasure requests", "err", err)
+			}
+			c := &erasure.Consumer{Service: &erasure.Service{Pool: pool, Keyer: keyer, Sup: sup, Log: log, Raw: raw}, Mode: *erasureMode,
 				Options: conformance.Options{Production: true, Canary: *canary}, Log: log, Metrics: reg}
 			leads = append(leads, func(ctx context.Context) {
 				c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })

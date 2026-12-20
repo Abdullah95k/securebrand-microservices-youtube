@@ -183,13 +183,15 @@ it reads, gzipped, with the parser version. Images are left out: they are media.
 
 - Under `yts/keep/`, kept forever: every failure (a block, an error page, an answer that isn't JSON, a page the parsers couldn't
   read) and a random 1% of the rest (`-raw-sample`).
-- Under `yts/30d/`: everything else. Give the bucket a rule that deletes objects under `yts/30d/` after 30 days; yts itself never
-  deletes raw files. `-raw-30d=false` writes only the `keep/` part.
+- Under `yts/30d/`: everything else. Give the bucket a rule that deletes objects under `yts/30d/` after 30 days. yts deletes no
+  raw file for age; it rewrites or deletes only the `keep/` files naming an erased account (section 8). `-raw-30d=false` writes
+  only the `keep/` part.
 - Each answer's reference (`raw_ref`, such as `s3://BUCKET/yts/keep/2026/11/06/browse/….json.gz`) goes into `parse_failures`, and
   later into each event's provenance.
 - The traffic is about the same as the proxy traffic (`yt_raw_bytes_total` counts it).
 
-1. Create a private bucket for raw responses, separate from the media bucket, and give it the 30-day rule above.
+1. Create a private bucket for raw responses, separate from the media bucket, and give it the 30-day rule above. Its key needs to
+   write, read, list and delete objects under `yts/`: erasures rewrite the files naming an erased account (section 8).
 2. Create its settings file, in the same format as `storage.json` (your endpoint, region and bucket):
 
 ```bash
@@ -541,7 +543,24 @@ What an erasure does:
   again, and what it writes later (a comment on a video yts follows) is stored under the replacement. Its own channel is no longer
   checked; its videos and posts already followed are.
 - Removes or rewrites the archive files within an hour (the account's profile lines go; its content lines get the replacement).
+- **Rewrites the raw files** under `yts/keep/` in the raw bucket (section 4) that name the account, the same way: the profile parts
+  go (header, About panel, name, handle, picture, badges, subscriber count), the ID becomes the replacement where it appears (in
+  the page tokens that encode it, the ID is emptied), and the videos, posts and comments in the file stay with the text as written.
+  A file that holds nothing but the account's profile (its About panel, say) is deleted. New raw files naming the account are
+  stored rewritten from the moment the worker's list has the account (within a minute). Files under `yts/30d/` are not rewritten:
+  they go within 30 days.
 - Tells webhook receivers that take `erasure` events.
+
+**Two passes.** A worker erases a request at once, then again 10 minutes later: by then every replica's suppression list has
+reloaded (the worker, the relay and the push receiver reload it every minute), so what a replica stored in between is erased too.
+The account's plain ID stays on the request until the second pass is done, then it is cleared. Neither pass relies on the daily
+privacy audit, which production may pause (`scheduler.pauseTasks`).
+
+**Raw files.** The scheduler's `raw scrub` task (every 10 minutes, at most 1,000 files a run, `-raw-scrub-budget`) reads each file
+under `yts/keep/` once and records, by keyed hash, the accounts it names (tables `raw_files` and `raw_accounts`, no plain IDs). An
+erasure finds the files already read through those tables and rewrites them in its first pass; files not read yet are rewritten by
+the task when it reads them. The first runs after an upgrade read the files kept so far, 1,000 every 10 minutes. The log line
+`raw files scrubbed` gives counts only (read, rewritten, deleted, unreadable).
 
 The relay's mode (chart value `relay.erasure.mode`) decides what a request does:
 
@@ -568,12 +587,12 @@ The relay's metric `yt_erasure_records_total{result}` counts what it read: `acce
 person's accounts come in records of their own), `tombstone` (ignored: an erasure is never undone) and `invalid`.
 `yt_erasure_mode{mode}` shows the mode in force. Nothing logged names an account.
 
-The daily privacy audit erases again anything that comes back (after a restore, for example). Entries made before D-098 keep their
-old effect: everything about them is deleted.
+When it runs, the daily privacy audit also erases again anything that comes back (after a restore, for example). Entries made
+before D-098 keep their old effect: everything about them is deleted (raw files are not rewritten for them).
 
-**Not covered yet:** raw responses in the raw bucket (section 4), when one is configured. A raw file is the page as YouTube sent
-it, so it can hold the erased person's profile. Erasure doesn't edit or delete raw files. Those under `yts/30d/` go by the bucket's
-30-day rule; those under `yts/keep/` (failures and a 1% sample) stay. A step for them was proposed to the master with D-098.
+**Limits of the raw rewrite.** A part of a raw file is linked to the account by its ID, its handle, or a name or picture found
+next to them in the same file. A part that shows only the account's picture or name, with nothing else of it anywhere in the same
+file, can't be linked and stays. Playlists derived from the channel (`UU…`) become `UU` plus the replacement.
 
 ## 9. Backups
 

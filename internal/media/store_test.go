@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -132,5 +133,56 @@ func TestPrefix(t *testing.T) {
 	}
 	if st, err := Open(Config{Type: "dir", Dir: dir, Prefix: "yts/"}); err != nil || st.(FileStore).Prefix != "yts/" {
 		t.Errorf("Open with prefix: %v", err)
+	}
+}
+
+// Listing keys in order, after a key, under a prefix (the raw scrub).
+func TestList(t *testing.T) {
+	ctx := context.Background()
+	keys := []string{"yts/keep/2026/12/20/next/a.json.gz", "yts/keep/2026/12/20/browse/b.json.gz",
+		"yts/keep/2026/12/21/player/c.json.gz", "yts/30d/2026/12/20/next/d.json.gz"}
+	f := FileStore{Dir: t.TempDir(), Prefix: "p/"}
+	for _, k := range keys {
+		if err := f.Put(ctx, k, "", []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := f.List(ctx, "yts/keep/", "yts/keep/2026/12/20/browse/b.json.gz", 10)
+	if err != nil || strings.Join(got, ",") != "yts/keep/2026/12/20/next/a.json.gz,yts/keep/2026/12/21/player/c.json.gz" {
+		t.Errorf("file list %v %v", got, err)
+	}
+	if got, _ := f.List(ctx, "yts/keep/", "", 1); len(got) != 1 || got[0] != "yts/keep/2026/12/20/browse/b.json.gz" {
+		t.Errorf("first key %v", got)
+	}
+	if got, err := f.List(ctx, "nothing/", "", 5); err != nil || len(got) != 0 {
+		t.Errorf("an empty prefix lists nothing: %v %v", got, err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/raw" || q.Get("list-type") != "2" || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var b strings.Builder
+		b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">`)
+		n := 0
+		sorted := append([]string(nil), keys...)
+		sort.Strings(sorted)
+		for _, k := range sorted {
+			k = "p/" + k
+			if strings.HasPrefix(k, q.Get("prefix")) && k > q.Get("start-after") && n < 1 {
+				b.WriteString("<Contents><Key>" + k + "</Key><Size>1</Size></Contents>")
+				n++
+			}
+		}
+		b.WriteString("</ListBucketResult>")
+		_, _ = w.Write([]byte(b.String()))
+	}))
+	defer srv.Close()
+	s := &S3Store{Endpoint: srv.URL, Region: "test-1", Bucket: "raw", AccessKey: "testkey", SecretKey: "testsecret", Prefix: "p/"}
+	got, err = s.List(ctx, "yts/keep/", "yts/keep/2026/12/20/browse/b.json.gz", 1)
+	if err != nil || strings.Join(got, ",") != "yts/keep/2026/12/20/next/a.json.gz" {
+		t.Errorf("S3 list %v %v", got, err)
 	}
 }

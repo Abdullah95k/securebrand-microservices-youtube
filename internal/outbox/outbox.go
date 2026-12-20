@@ -318,8 +318,11 @@ func (e *Events) Coverage(ctx context.Context, q db.Querier, from, to time.Time)
 // empty record keyed by the account on each topic keyed by accounts, so a
 // compacted copy forgets it.
 func (e *Events) Tombstone(ctx context.Context, q db.Querier, accountID string) error {
+	// One waiting tombstone is enough (an erasure runs twice).
 	_, err := q.Exec(ctx, `INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
-		VALUES ($1, $2, $2, $3, '{}'::jsonb, '{}'::jsonb)`, KindTombstone, accountID, e.at)
+		SELECT $1, $2, $2, $3, '{}'::jsonb, '{}'::jsonb
+		WHERE NOT EXISTS (SELECT 1 FROM event_outbox WHERE kind = $1 AND entity_id = $2 AND published_at IS NULL)`,
+		KindTombstone, accountID, e.at)
 	if err != nil {
 		return fmt.Errorf("outbox: tombstone: %w", err)
 	}

@@ -5,6 +5,8 @@ import (
 
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 )
 
 // channel: content.account, a monitored channel.
@@ -304,7 +306,12 @@ func (b *builder) comment() ([]Message, error) {
 // commentAuthor is the commenter as the comment showed them.
 func commentAuthor(c commentRow) *contentv1.Author {
 	ref := &contentv1.AccountRef{Type: contentv1.AccountType_ACCOUNT_TYPE_CHANNEL, PictureUrl: deref(c.AuthorAvatarURL)}
-	if c.AuthorID != nil && *c.AuthorID != "" {
+	switch {
+	case c.AuthorID != nil && privacy.IsReplacement(*c.AuthorID):
+		// An erased account (D-098): its replacement only, never a link
+		// or a name.
+		ref.Id = accountID(*c.AuthorID)
+	case c.AuthorID != nil && *c.AuthorID != "":
 		ref.Id, ref.NativeId, ref.Url = accountID(*c.AuthorID), *c.AuthorID, channelURL(*c.AuthorID)
 	}
 	name := deref(c.AuthorHandle)

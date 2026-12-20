@@ -517,3 +517,40 @@ func TestWithoutTransactionsKeepsOrder(t *testing.T) {
 		t.Errorf("last deliveries out of order: %v", p.delivered)
 	}
 }
+
+// An erased account's tombstone (D-098): an empty record keyed by the
+// account on each topic of accounts, then deleted from the outbox, as it
+// names the account.
+func TestTombstones(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	const gone = "UCfakeRELAYERASED0000001"
+	if err := outbox.New(ctx, time.Now()).Tombstone(ctx, pool, gone); err != nil {
+		t.Fatal(err)
+	}
+	c, cl := kafka(t)
+	sent, messages, refused := drain(t, newRelay(pool, cl, metrics.New()))
+	if sent != 1 || messages != len(relay.TombstoneTopics) || refused != 0 {
+		t.Fatalf("sent %d, messages %d, refused %d", sent, messages, refused)
+	}
+	recs := consume(t, c, messages)
+	topics := map[string]bool{}
+	for _, rec := range recs {
+		topics[rec.Topic] = true
+		if rec.Value != nil || string(rec.Key) != "yt:account:"+gone {
+			t.Errorf("%s: key %q, value %q; want an empty record keyed by the account", rec.Topic, rec.Key, rec.Value)
+		}
+		if !strings.HasPrefix(rec.Topic, "yt.") != (header(rec, "sb-contract") == contracts.Version) {
+			t.Errorf("%s record: sb-contract %q", rec.Topic, header(rec, "sb-contract"))
+		}
+	}
+	for _, tp := range relay.TombstoneTopics {
+		if !topics[tp] {
+			t.Errorf("no tombstone on %s", tp)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM event_outbox`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d events left (%v): a sent tombstone is deleted", n, err)
+	}
+}

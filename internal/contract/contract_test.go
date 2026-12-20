@@ -453,6 +453,22 @@ func TestCommentAuthorIdentity(t *testing.T) {
 	if ref.Verified != nil || ref.GetDisplayName() != "Fake Name" {
 		t.Errorf("comment author without badges %v", ref)
 	}
+	// An erased account's comment (D-098), on an erased account's video:
+	// the replacement only, with no link, and it passes the checks.
+	msgs, err = m.Map(row("comment", "fakeKC5", "fakeKV7", `{"id":"fakeKC5","parent_kind":"video","parent_id":"fakeKV7",
+		"channel_id":"erased:fakeOWNER","author_id":"erased:fakeAUTHOR","text":"synthetic","text_hash":"AA=="}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := msgs[0].Msg.(*contentv1.Comment)
+	ref = c.GetAuthor().GetAccount()
+	if ref.GetId() != "yt:account:erased:fakeAUTHOR" || ref.GetNativeId() != "" || ref.GetUrl() != "" || ref.GetHandle() != "" ||
+		ref.GetDisplayName() != "" {
+		t.Errorf("an erased author %v; want the replacement only", ref)
+	}
+	if c.GetAccountId() != "yt:account:erased:fakeOWNER" {
+		t.Errorf("an erased owner %q; want the replacement", c.GetAccountId())
+	}
 }
 
 // Accounts on the other collectors' platforms seen on YouTube go out as

@@ -54,6 +54,20 @@ func (w *Writer) suppressed(kind, id string) bool {
 	return w.Sup != nil && w.Sup.Suppressed(kind, id)
 }
 
+// owner is the channel to store content under: the channel itself, or
+// for an account erased under D-098 its replacement (its videos, posts and
+// playlists are kept without its personal data). ok is false for a
+// channel erased before D-098: its content is not stored.
+func (w *Writer) owner(channelID string) (id string, ok bool) {
+	if !w.suppressed(privacy.Channel, channelID) {
+		return channelID, true
+	}
+	if r := w.Sup.ReplacementOf(privacy.Channel, channelID); r != "" {
+		return r, true
+	}
+	return "", false
+}
+
 // Match runs the keyword matcher on texts.
 func (w *Writer) Match(texts ...string) (bool, []string) {
 	if w.KW == nil {
@@ -281,7 +295,8 @@ func (w *Writer) ListedVia(ctx context.Context, channelID string, it ytparse.Vid
 	if it.VideoID == "" {
 		return false, errors.New("writer: video without an ID")
 	}
-	if w.suppressed(privacy.Video, it.VideoID) || w.suppressed(privacy.Channel, channelID) {
+	channelID, ok := w.owner(channelID)
+	if !ok || w.suppressed(privacy.Video, it.VideoID) {
 		return false, ErrSuppressed
 	}
 	kind, live := kindOf(it.Kind)
@@ -392,9 +407,11 @@ func parsePublish(s string) (time.Time, time.Duration, bool) {
 // edited fields, and flags it relevant when its text matches the keywords.
 func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 	var out VideoOutcome
-	if w.suppressed(privacy.Video, v.ID) || w.suppressed(privacy.Channel, v.ChannelID) {
+	owner, ok := w.owner(v.ChannelID)
+	if !ok || w.suppressed(privacy.Video, v.ID) {
 		return out, ErrSuppressed
 	}
+	v.ChannelID = owner
 	now := w.now()
 	w.Fill.Observe("watch", "title", v.Watch.Title != "")
 	w.Fill.Observe("watch", "views", v.Watch.Views.OK)

@@ -323,3 +323,44 @@ func TestCapFlagsPartial(t *testing.T) {
 		t.Error("a capped video is flagged partial")
 	}
 }
+
+// An account erased under D-098 that comments again: the comment is kept,
+// as written, under the account's replacement, without its name, picture
+// or badges, and nothing about the account is stored or queued.
+func TestErasedAccountsCommentIsKeptUnderItsReplacement(t *testing.T) {
+	r := newRig(t)
+	r.eng.Media = true
+	const gone, rep = "UCfakeERASEDACCOUNT00001", "erased:fakeC0mm3nt5"
+	if _, err := r.eng.Sup.AddAccount(context.Background(), r.pool, gone, rep, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs := fakeComments(2)
+	cs[1].Author = gone
+	cs[1].Replies = []fakeyt.FakeComment{{ID: "fakeR9", Text: "a reply to the erased account", Author: author(7), Ago: "1 minute ago", Likes: "0"}}
+	r.serve(cs)
+	r.run(t, queue.KindComments)
+	if n := r.count(t, `SELECT count(*) FROM comments WHERE id = 'fakeC01' AND author_id = $1 AND text = 'comment 1'
+		AND author_handle IS NULL AND author_name IS NULL AND author_avatar_url IS NULL AND author_badges IS NULL`, rep); n != 1 {
+		t.Fatal("the erased account's comment must be stored under its replacement, without its name or picture")
+	}
+	if n := r.count(t, `SELECT count(*) FROM comments WHERE id = 'fakeR9' AND thread_id = 'fakeC01'`); n != 1 {
+		t.Error("the replies to it are kept")
+	}
+	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE kind = 'comment' AND entity_id = 'fakeC01' AND payload->>'author_id' = $1`, rep); n != 1 {
+		t.Error("its event carries the replacement")
+	}
+	for _, sql := range []string{
+		`SELECT count(*) FROM comments WHERE author_id = $1`,
+		`SELECT count(*) FROM authors WHERE id IN ($1, $2)`,
+		`SELECT count(*) FROM author_badges WHERE author_id IN ($1, $2)`,
+		`SELECT count(*) FROM schedule WHERE entity_id IN ($1, $2, 'author_avatar:' || $1, 'author_avatar:' || $2)`,
+		`SELECT count(*) FROM event_outbox WHERE strpos(payload::text, $1) > 0 OR entity_id IN ($1, $2)`,
+	} {
+		if n := r.count(t, sql+` AND $2 <> ''`, gone, rep); n != 0 {
+			t.Errorf("%s: %d, want nothing stored about the erased account", sql, n)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM comments WHERE author_id = $1`, author(0)); n != 1 {
+		t.Error("other commenters are stored as before")
+	}
+}

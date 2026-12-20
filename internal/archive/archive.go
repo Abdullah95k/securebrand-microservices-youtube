@@ -238,22 +238,53 @@ func (a *Archiver) Run(ctx context.Context) ([]Result, error) {
 
 var newline = []byte{'\n'}
 
-type lineIDs struct {
-	IDs map[string]string `json:"ids"`
+// personalTables hold what describes a person (a channel's profile over
+// time, a commenter's About panel): an erased account's lines go.
+var personalTables = map[string]bool{"channel_snapshots": true, "author_profiles": true}
+
+// scrubbed is one line with the suppression list applied.
+type scrubbed struct {
+	line    []byte
+	ids     map[string]string
+	keep    bool // false: the line goes
+	changed bool // an erased account's ID was replaced
 }
 
-// erased reports whether a line belongs to anything on the suppression list.
-func (a *Archiver) erased(line []byte) (bool, error) {
-	var l lineIDs
+// scrub applies the suppression list to a line of table: a line of a
+// personal table about an erased account goes; in the others an account
+// erased under D-098 is replaced by its replacement and the line stays (the
+// archived rows themselves hold no account ID, only the line's IDs do).
+// Lines of anything else on the list (entries made before D-098) go.
+func (a *Archiver) scrub(table string, line []byte) (scrubbed, error) {
+	var l struct {
+		Row json.RawMessage   `json:"row"`
+		IDs map[string]string `json:"ids"`
+	}
 	if err := json.Unmarshal(line, &l); err != nil {
-		return false, fmt.Errorf("archive: a line is not JSON: %w", err)
+		return scrubbed{}, fmt.Errorf("archive: a line is not JSON: %w", err)
 	}
+	out := scrubbed{line: line, ids: l.IDs, keep: true}
 	for kind, id := range l.IDs {
-		if a.Sup.Suppressed(kind, id) {
-			return true, nil
+		if !a.Sup.Suppressed(kind, id) {
+			continue
 		}
+		r := ""
+		if kind == privacy.Author || kind == privacy.Channel {
+			r = a.Sup.ReplacementOf(kind, id)
+		}
+		if r == "" || personalTables[table] {
+			return scrubbed{}, nil
+		}
+		l.IDs[kind], out.changed = r, true
 	}
-	return false, nil
+	if out.changed {
+		b, err := json.Marshal(l)
+		if err != nil {
+			return scrubbed{}, err
+		}
+		out.line = b
+	}
+	return out, nil
 }
 
 type part struct {
@@ -364,19 +395,19 @@ func (a *Archiver) Month(ctx context.Context, table string, m time.Time) (Result
 			if err := rows.Scan(&line); err != nil {
 				return err
 			}
-			gone, err := a.erased([]byte(line))
+			sc, err := a.scrub(name, []byte(line))
 			if err != nil {
 				return err
 			}
-			if gone {
+			if !sc.keep {
 				res.Skipped++
 				continue
 			}
-			if _, err := p.gz.Write([]byte(line + "\n")); err != nil {
+			if _, err := p.gz.Write(append(sc.line, '\n')); err != nil {
 				return err
 			}
 			p.rows++
-			p.raw += len(line) + 1
+			p.raw += len(sc.line) + 1
 			res.Rows++
 			if p.rows >= int64(partRows) || p.raw >= partBytes {
 				if err := flush(); err != nil {
@@ -530,8 +561,9 @@ func (a *Archiver) parts(ctx context.Context, where string, args ...any) ([]Part
 func (a *Archiver) List(ctx context.Context) ([]Part, error) { return a.parts(ctx, "true") }
 
 // Scrub applies erasures made after a part was written: parts holding rows
-// of items now on the suppression list are rewritten without them. It
-// returns the rows removed.
+// of items now on the suppression list are rewritten without them, or with
+// an account erased under D-098 replaced (see scrub). It returns the rows
+// removed or changed.
 func (a *Archiver) Scrub(ctx context.Context) (int64, error) {
 	var latest *time.Time
 	if err := a.Pool.QueryRow(ctx, `SELECT max(created_at) FROM suppression_list`).Scan(&latest); err != nil || latest == nil {
@@ -553,18 +585,21 @@ func (a *Archiver) Scrub(ctx context.Context) (int64, error) {
 	for _, p := range todo {
 		var keep bytes.Buffer
 		zw := gzip.NewWriter(&keep)
-		var dropped, kept int64
+		var dropped, replaced, kept int64
 		_, sum, err := a.read(ctx, p.Key, func(line []byte) error {
-			gone, err := a.erased(line)
+			sc, err := a.scrub(p.Table, line)
 			if err != nil {
 				return err
 			}
-			if gone {
+			if !sc.keep {
 				dropped++
 				return nil
 			}
 			kept++
-			if _, err := zw.Write(line); err != nil {
+			if sc.changed {
+				replaced++
+			}
+			if _, err := zw.Write(sc.line); err != nil {
 				return err
 			}
 			_, err = zw.Write(newline)
@@ -576,7 +611,7 @@ func (a *Archiver) Scrub(ctx context.Context) (int64, error) {
 		if sum != p.SHA256 {
 			return total, fmt.Errorf("archive: %s does not match its checksum; not rewritten", p.Key)
 		}
-		if dropped > 0 {
+		if dropped > 0 || replaced > 0 {
 			if err := zw.Close(); err != nil {
 				return total, err
 			}
@@ -595,7 +630,11 @@ func (a *Archiver) Scrub(ctx context.Context) (int64, error) {
 			}
 			_, _ = a.Pool.Exec(ctx, `INSERT INTO erasure_audit (request_id, step, rows) VALUES (0, $1, $2)`,
 				"archive "+p.Table+" "+p.Month.Format("2006-01"), dropped)
-			total += dropped
+			if replaced > 0 {
+				_, _ = a.Pool.Exec(ctx, `INSERT INTO erasure_audit (request_id, step, rows) VALUES (0, $1, $2)`,
+					"archive "+p.Table+" "+p.Month.Format("2006-01")+" replaced", replaced)
+			}
+			total += dropped + replaced
 		}
 		if _, err := a.Pool.Exec(ctx, `UPDATE archive_index SET scrubbed_at = $4 WHERE table_name = $1 AND month = $2 AND part = $3`,
 			p.Table, p.Month, p.Part, start); err != nil {
@@ -603,7 +642,7 @@ func (a *Archiver) Scrub(ctx context.Context) (int64, error) {
 		}
 	}
 	if total > 0 {
-		a.Log.Info("erased rows removed from the archive", "rows", total)
+		a.Log.Info("erasures applied to the archive (rows removed, or an erased account replaced)", "rows", total)
 	}
 	return total, nil
 }
@@ -617,7 +656,8 @@ type Query struct {
 }
 
 // Search writes the matching archived lines to out and returns how many.
-// Rows of erased items are never shown, even before the scrub has run.
+// Erasures apply even before the scrub has run: rows of erased items are
+// never shown, and an account erased under D-098 shows as its replacement.
 func (a *Archiver) Search(ctx context.Context, q Query, out io.Writer) (int64, error) {
 	if column(q.Table) == "" {
 		return 0, fmt.Errorf("archive: %s is not an archived table (%s)", q.Table, strings.Join(Tables(), ", "))
@@ -641,25 +681,20 @@ func (a *Archiver) Search(ctx context.Context, q Query, out io.Writer) (int64, e
 	var found int64
 	for _, p := range parts {
 		_, _, err := a.read(ctx, p.Key, func(line []byte) error {
-			var l lineIDs
-			if err := json.Unmarshal(line, &l); err != nil {
+			sc, err := a.scrub(p.Table, line)
+			if err != nil || !sc.keep {
 				return err
 			}
 			for k, v := range q.IDs {
-				if l.IDs[k] != v {
-					return nil
-				}
-			}
-			for kind, id := range l.IDs {
-				if a.Sup.Suppressed(kind, id) {
+				if sc.ids[k] != v {
 					return nil
 				}
 			}
 			found++
-			if _, err := out.Write(line); err != nil {
+			if _, err := out.Write(sc.line); err != nil {
 				return err
 			}
-			_, err := out.Write(newline)
+			_, err = out.Write(newline)
 			return err
 		})
 		if err != nil {
@@ -707,11 +742,11 @@ func (a *Archiver) Restore(ctx context.Context, table string, m time.Time, until
 			return err
 		}
 		_, _, err := a.read(ctx, p.Key, func(line []byte) error {
-			gone, err := a.erased(line)
-			if err != nil || gone {
+			sc, err := a.scrub(table, line)
+			if err != nil || !sc.keep {
 				return err
 			}
-			batch.Queue(insert, string(line))
+			batch.Queue(insert, string(sc.line))
 			restored++
 			if batch.Len() >= 1000 {
 				return send()

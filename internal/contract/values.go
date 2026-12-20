@@ -15,7 +15,10 @@ import (
 const Platform = "yt"
 
 // IDs: "<platform>:<kind>:<native id>".
-func accountID(id string) string  { return Platform + ":account:" + id }
+func accountID(id string) string { return Platform + ":account:" + id }
+
+// AccountID is an account's contract ID ("yt:account:<native id>").
+func AccountID(id string) string  { return accountID(id) }
 func postID(id string) string     { return Platform + ":post:" + id }
 func commentID(id string) string  { return Platform + ":comment:" + id }
 func playlistID(id string) string { return Platform + ":playlist:" + id }

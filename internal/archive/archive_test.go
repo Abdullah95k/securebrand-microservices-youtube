@@ -199,3 +199,96 @@ func TestArchiveCycle(t *testing.T) {
 		t.Error("a part that does not match its checksum must stop the scrub")
 	}
 }
+
+// An account erased under D-098 (the owner: "not delete the posts and their
+// data just delete the personal information"): its profile lines leave the
+// archive, and the lines of its content stay with the replacement.
+func TestArchiveKeepsAnErasedAccountsContent(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
+	if err := db.EnsurePartitions(ctx, pool, now, 1); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool,
+		`INSERT INTO videos (id, channel_id, kind, title) VALUES ('fakeAv1', '`+ch+`', 'video', 't')`,
+		`INSERT INTO comments (id, parent_kind, parent_id, channel_id, author_id, text, text_hash, first_seen, last_seen) VALUES
+			('fakeAc1', 'video', 'fakeAv1', '`+ch+`', '`+authorX+`', 'x', '\x00', now(), now()),
+			('fakeAc2', 'video', 'fakeAv1', '`+ch+`', '`+authorY+`', 'y', '\x00', now(), now()),
+			('fakeAc3', 'video', 'fakeAv1', '`+ch+`', '`+authorY+`', 'y2', '\x00', now(), now())`,
+		`INSERT INTO channel_snapshots (channel_id, taken_at, subscribers_min) VALUES
+			('`+ch+`', '2025-06-15T00:00:00Z', 100), ('`+ch+`', '2025-06-16T00:00:00Z', 101)`,
+		`INSERT INTO video_snapshots (video_id, taken_at, views) VALUES ('fakeAv1', '2025-06-10T00:00:00Z', 5)`,
+		`INSERT INTO comment_versions (comment_id, version, seen_at, text) VALUES
+			('fakeAc1', 1, '2025-06-20T00:00:00Z', 'x says'), ('fakeAc2', 1, '2025-06-21T00:00:00Z', 'y says'),
+			('fakeAc3', 1, '2025-06-22T00:00:00Z', 'y again')`,
+		`INSERT INTO author_profiles (author_id, fetched_at, display_name) VALUES ('`+authorY+`', '2025-06-05T00:00:00Z', 'Y')`,
+	)
+	k, _ := privacy.NewKeyer([]byte("test-secret-0123456789abcdef-0123456789"))
+	sup := privacy.NewSuppressor(k)
+	a := &archive.Archiver{Pool: pool, Store: media.FileStore{Dir: t.TempDir()}, Sup: privacy.NewSuppressor(k), Log: quiet,
+		Now: func() time.Time { return now }}
+	if _, err := a.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	search := func(table, kind, id string) (int64, string) {
+		t.Helper()
+		var out bytes.Buffer
+		n, err := a.Search(ctx, archive.Query{Table: table, IDs: map[string]string{kind: id}}, &out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n, out.String()
+	}
+
+	// The commenter Y is erased: Y's About panel goes, Y's comments stay.
+	const repY, repCh = "erased:fakeARCHY", "erased:fakeARCHC"
+	if _, err := sup.AddAccount(ctx, pool, authorY, repY, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Erasures apply to a search even before the scrub.
+	if n, out := search("comment_versions", "author", repY); n != 2 || !strings.Contains(out, `"y says"`) || strings.Contains(out, authorY) {
+		t.Errorf("before the scrub, Y's comments show under the replacement: %d %s", n, out)
+	}
+	changed, err := a.Scrub(ctx)
+	if err != nil || changed != 3 {
+		t.Fatalf("scrub changed %d rows (want Y's profile removed and 2 comments replaced): %v", changed, err)
+	}
+	if n, _ := search("author_profiles", "author", authorY); n != 0 {
+		t.Error("the erased commenter's profile must leave the archive")
+	}
+	if n, _ := search("comment_versions", "author", authorY); n != 0 {
+		t.Error("the erased commenter's ID must leave the archive")
+	}
+	if n, out := search("comment_versions", "author", repY); n != 2 || !strings.Contains(out, `"y again"`) {
+		t.Errorf("Y's comments stay, as written, under the replacement: %d %s", n, out)
+	}
+
+	// The channel is erased: its snapshots go, its video's numbers and the
+	// comments on it stay under its replacement.
+	if _, err := sup.AddAccount(ctx, pool, ch, repCh, nil); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := a.Scrub(ctx); err != nil || changed != 6 {
+		t.Fatalf("scrub changed %d rows (want 2 snapshots removed, 1 video and 3 comment lines replaced): %v", changed, err)
+	}
+	if n, _ := search("channel_snapshots", "channel", ch); n != 0 {
+		t.Error("the erased channel's snapshots must leave the archive")
+	}
+	if n, _ := search("video_snapshots", "channel", repCh); n != 1 {
+		t.Error("the video's numbers stay under the replacement")
+	}
+	if n, _ := search("comment_versions", "channel", repCh); n != 3 {
+		t.Error("the comments on the video stay under the replacement")
+	}
+	if again, err := a.Scrub(ctx); err != nil || again != 0 {
+		t.Errorf("a second scrub finds nothing: %d %v", again, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE step = 'archive comment_versions 2025-06 replaced'`); n != 2 {
+		t.Errorf("%d audit rows for replaced comment lines, want one per scrub", n)
+	}
+	june := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
+	if n, err := a.Restore(ctx, "comment_versions", june, now.Add(24*time.Hour)); err != nil || n != 3 {
+		t.Fatalf("restore: %d %v; want the 3 comment versions", n, err)
+	}
+}

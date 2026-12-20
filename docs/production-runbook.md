@@ -522,31 +522,58 @@ docker compose restart alertmanager
 
 ## 8. Erasure requests
 
-1. Record the request (an author, channel, video, comment or post, by ID, URL or `@handle`). A worker carries it out within a
-   minute:
+Since the owner's D-098 (20 December) erasure requests come from the client service on the Kafka topic `lifecycle.erasure.v1`
+(contracts v1.8.0). The relay reads them with the consumer group `yts-erasure`. `ytcollect erase` is retired. A request names a
+YouTube account and a replacement ID (`yt:account:erased:<random>`, the same in every service).
 
-```bash
-ytc erase -kind author -by "ticket 17" @someone
-```
+What an erasure does:
 
-2. Check its status:
+- **Deletes what describes the person:** the channel's and the commenter's profile with its history (snapshots, changes, About
+  panels), profile pictures and banners (files, rows and acknowledgements), badges, the links and accounts found on their page,
+  their discovery candidate and its score, and their profile events still in the outbox.
+- **Keeps their content:** videos, posts, playlists, comments, replies, media and their numbers, with the text as written. The
+  account's ID in them is replaced by the replacement (the owner of a video, post, playlist or image; the author of a comment; the
+  owner of the post a comment is on). A comment's author name, handle, picture and badges are cleared.
+- **Publishes the kept records again** with the replacement and a newer version, and sends a tombstone (an empty record) for the
+  account on `content.account.v1`, `content.account_snapshot.v1`, `yt.channel.v1`, `yt.channel_snapshot.v1` and
+  `yt.author_profile.v1`.
+- **Keeps it in force:** the account's keyed hash goes on the suppression list with its replacement. Its profile is never stored
+  again, and what it writes later (a comment on a video yts follows) is stored under the replacement. Its own channel is no longer
+  checked; its videos and posts already followed are.
+- Removes or rewrites the archive files within an hour (the account's profile lines go; its content lines get the replacement).
+- Tells webhook receivers that take `erasure` events.
+
+The relay's mode (chart value `relay.erasure.mode`) decides what a request does:
+
+- `record` (the start): the request is kept and what it would change is counted, nothing is erased;
+- `apply`: the account is suppressed at once and a worker erases it within a minute. Requests kept while recording are carried
+  out when the relay starts in this mode;
+- `off`: the topic is not read; requests wait in Kafka.
+
+The owner switches `record` to `apply` in gitops. Running a request again (a replay of the topic) changes nothing more.
+
+1. List the requests and their state (`recorded`, `pending`, `done`; the request column shows the order reference `D-098/…`):
 
 ```bash
 ytc erasures
 ```
 
-What an erasure does:
+2. See what each step changed (row counts only; in `record` mode the steps start with `would:`):
 
-- it goes on the suppression list first, so nothing about the target is collected again;
-- it deletes the stored data, images and pending webhook events;
-- it removes the data from the archive files within an hour;
-- it tells webhook receivers that take `erasure` events.
+```bash
+docker compose exec postgres psql -U ytcollect -c "SELECT request_id, step, rows FROM erasure_audit ORDER BY id DESC LIMIT 60"
+```
 
-The daily privacy audit erases again anything that comes back.
+The relay's metric `yt_erasure_records_total{result}` counts what it read: `accepted`, `recorded`, `not_youtube`, `person` (a
+person's accounts come in records of their own), `tombstone` (ignored: an erasure is never undone) and `invalid`.
+`yt_erasure_mode{mode}` shows the mode in force. Nothing logged names an account.
 
-**Not covered:** raw responses in the raw bucket (section 4). A raw file is the page as YouTube sent it, so it can hold the erased
-person's data. Erasure doesn't edit or delete raw files. Under the owner's decisions the privacy tools stay off; if erasure is ever
-switched on, raw files need their own step first.
+The daily privacy audit erases again anything that comes back (after a restore, for example). Entries made before D-098 keep their
+old effect: everything about them is deleted.
+
+**Not covered yet:** raw responses in the raw bucket (section 4), when one is configured. A raw file is the page as YouTube sent
+it, so it can hold the erased person's profile. Erasure doesn't edit or delete raw files. Those under `yts/30d/` go by the bucket's
+30-day rule; those under `yts/keep/` (failures and a 1% sample) stay. A step for them was proposed to the master with D-098.
 
 ## 9. Backups
 

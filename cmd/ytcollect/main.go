@@ -59,7 +59,7 @@ Usage: ytcollect <command> [flags]
   proxies    the proxy IPs' health; release a quarantined IP
   report     measured cost per channel per day and in total, projected to 1,000 and 10,000 channels with the IPs needed
   outbox     events waiting for Kafka; "outbox check" maps them to the platform contract and lists any it refuses
-  erase      record an erasure request (author, channel, video, comment or post); a worker carries it out
+  erase      retired (D-098): erasure requests come from the client service on lifecycle.erasure.v1
   erasures   list erasure requests and their status
   privacy-audit  check that nothing erased is in the database (the scheduler runs it daily)
   suppression    export the suppression list (keyed hashes), or import a copy after restoring a backup

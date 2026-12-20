@@ -1198,3 +1198,21 @@ sends. Collectors order their checks by the score and drop nothing.
   never change the candidate event yts sends. An older score than the one kept changes nothing. A tombstone removes it.
 - Erasing a channel removes its score. The daily privacy audit checks the table.
 - Metric: `yt_candidate_scores{band}`.
+
+**Analysis's discovered keywords** (`analysis.discovered_keywords.v1`, contracts v1.7.0, same consumer group; the owner's
+D-094). Analysis finds extra search terms next to the tracked brands (hashtags, phrases, rising terms, entity names), keeps
+those a model accepts, at most 20 per group, and lets a person pin one. yts treats them like variants, at lower trust than
+the owner's list:
+
+- Each message replaces one term (keyed by its shared ID; an older version changes nothing). It joins the keyword of its
+  group (the list's, or a new one labelled with the group), and a match on it reports the term's own shared ID.
+- A spelling a keyword already has (the list's, the seed's, yours, or a variant) stays that keyword's: a discovered term
+  never makes an ambiguous keyword count on its own. A term analysis marks ambiguous counts only beside another keyword
+  and is never searched.
+- Searches: after the list's terms (rank 3 in the queue, not 2), best score first, on the website only and every 6 hours,
+  whatever the group's priority. They never use the official API's quota.
+- A term stops at its `expires_at` unless pinned, even if no tombstone comes; a tombstone (expired, blocked, or out of the
+  group's top 20) stops it at once. The matchers and the search rotation follow within minutes.
+- Switching the group's keyword off (`ytcollect keywords set -active=false`) switches its discovered terms off too.
+- Kept in their own table (`discovered_keywords`); `ytcollect keywords list` shows the active ones with the rest.
+- Metric: `yt_discovered_keywords{state}` (`plain`, `ambiguous`, `expired`). The relay logs counts per batch, never a term.

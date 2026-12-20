@@ -289,6 +289,12 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Analysis's discovered keywords (D-094, REQ-027; contracts v1.7.0): the relay reads
+  `analysis.discovered_keywords.v1` (same group `yts-analysis`). Each term is matched and searched like a variant at
+  lower trust: a spelling the list already has stays the list's, ambiguous terms count only beside another keyword,
+  searches come after the list's (best score first, website only, every 6 hours), and a term stops at its expiry unless
+  pinned, or at a tombstone. Schema: new table `discovered_keywords`, new column `search_terms.discovered`, new index
+  `analysis_variants_normalized`. Metric `yt_discovered_keywords{state}`. Runbook §30.
 - Analysis's candidate scores: the relay reads `analysis.candidate_score.v1` (same group `yts-analysis`). A waiting
   candidate check moves by its band: high first, low last, the rest in turn. Nothing is dropped, and yts's own check
   still decides. Schema: new table `candidate_scores` and function `score_rank`; the queue's rank triggers take the score

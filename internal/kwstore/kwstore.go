@@ -241,16 +241,30 @@ func List(ctx context.Context, q db.Querier) ([]Keyword, error) {
 }
 
 // allVariants is every keyword's spellings: its own (seed, admin and the
-// lists) and analysis's (analysis_variants), each normalized form once per
-// keyword. A spelling the keyword already has wins; among analysis's, one
-// that some set calls unambiguous is unambiguous.
-const allVariants = `SELECT keyword_id, variant, normalized, lang, false AS ambiguous FROM keyword_variants
+// lists), analysis's variants (analysis_variants) and analysis's discovered
+// keywords still active (discovered_keywords), each normalized form once
+// per keyword. A spelling the keyword already has wins; among analysis's,
+// one that some set calls unambiguous is unambiguous. A discovered term
+// gives way to any keyword's own spelling or variant: the owner's list is
+// trusted more. discovered and score (the discovered term's, else NULL)
+// order the searches.
+const allVariants = `SELECT keyword_id, variant, normalized, lang, false AS ambiguous, false AS discovered, NULL::real AS score
+	FROM keyword_variants
 	UNION ALL
-	SELECT keyword_id, variant, normalized, lang, ambiguous FROM (
+	SELECT keyword_id, variant, normalized, lang, ambiguous, false, NULL::real FROM (
 		SELECT DISTINCT ON (a.keyword_id, a.normalized) a.keyword_id, a.variant, a.normalized, a.lang, a.ambiguous
 		FROM analysis_variants a
 		WHERE NOT EXISTS (SELECT 1 FROM keyword_variants kv WHERE kv.keyword_id = a.keyword_id AND kv.normalized = a.normalized)
-		ORDER BY a.keyword_id, a.normalized, a.ambiguous, a.from_keyword_id) av`
+		ORDER BY a.keyword_id, a.normalized, a.ambiguous, a.from_keyword_id) av
+	UNION ALL
+	SELECT keyword_id, variant, normalized, lang, ambiguous, true, score FROM (
+		SELECT DISTINCT ON (d.yts_keyword, d.normalized) d.yts_keyword AS keyword_id, d.spelling AS variant, d.normalized, d.lang,
+			d.ambiguous, d.score
+		FROM discovered_keywords d
+		WHERE (d.pinned OR d.expires_at IS NULL OR d.expires_at > now())
+		  AND NOT EXISTS (SELECT 1 FROM keyword_variants kv WHERE kv.normalized = d.normalized)
+		  AND NOT EXISTS (SELECT 1 FROM analysis_variants a WHERE a.normalized = d.normalized)
+		ORDER BY d.yts_keyword, d.normalized, d.ambiguous, d.score DESC NULLS LAST, d.keyword_id) dk`
 
 // MatchID is the keyword ID the matcher reports: the seed ID for seed
 // keywords (stable across databases), "kw-<id>" for yours.
@@ -486,12 +500,16 @@ func (l *Live) Matcher() *Matcher {
 // Refresh rebuilds the matcher if the keywords changed since the last call.
 // It reports whether it rebuilt.
 func (l *Live) Refresh(ctx context.Context, q db.Querier) (bool, error) {
-	var count int64
+	var count, expired int64
 	var last *time.Time
-	if err := q.QueryRow(ctx, `SELECT count(*), max(updated_at) FROM keywords`).Scan(&count, &last); err != nil {
+	// A discovered keyword that expires without a tombstone changes no
+	// keyword, so the expired ones are counted too.
+	if err := q.QueryRow(ctx, `SELECT count(*), max(updated_at),
+			(SELECT count(*) FROM discovered_keywords WHERE NOT pinned AND expires_at <= now())
+		FROM keywords`).Scan(&count, &last, &expired); err != nil {
 		return false, err
 	}
-	version := strconv.FormatInt(count, 10)
+	version := strconv.FormatInt(count, 10) + "/" + strconv.FormatInt(expired, 10)
 	if last != nil {
 		version += "@" + last.UTC().Format(time.RFC3339Nano)
 	}
@@ -534,24 +552,31 @@ type SearchTerm struct {
 	Term       string // as searched
 	Normalized string
 	Priority   int
+	// Discovered is a term from analysis's discovered keywords: searched
+	// after the list's, at the base rate and on the website only.
+	Discovered bool
+	Score      float32 // a discovered term's score, else 0
 }
 
 // SearchTerms lists the spellings of active, searched keywords, each
 // normalized form once; the search runner rotates through them. Ambiguous
 // keywords and analysis's ambiguous spellings are left out: alone they would
-// mostly find unrelated videos.
+// mostly find unrelated videos. The list's terms come first (in spelling
+// order), then analysis's discovered keywords, best score first.
 func SearchTerms(ctx context.Context, q db.Querier) ([]SearchTerm, error) {
 	rows, err := q.Query(ctx, `WITH v AS (`+allVariants+`)
-		SELECT DISTINCT ON (v.normalized) k.id, v.variant, v.normalized, k.priority
-		FROM keywords k JOIN v ON v.keyword_id = k.id
-		WHERE k.active AND k.searched AND NOT k.ambiguous AND NOT v.ambiguous AND (k.expires_at IS NULL OR k.expires_at > now())
-		ORDER BY v.normalized, k.priority DESC, k.id`)
+		SELECT id, variant, normalized, priority, discovered, score FROM (
+			SELECT DISTINCT ON (v.normalized) k.id, v.variant, v.normalized, k.priority, v.discovered, COALESCE(v.score, 0) AS score
+			FROM keywords k JOIN v ON v.keyword_id = k.id
+			WHERE k.active AND k.searched AND NOT k.ambiguous AND NOT v.ambiguous AND (k.expires_at IS NULL OR k.expires_at > now())
+			ORDER BY v.normalized, v.discovered, k.priority DESC, v.score DESC NULLS LAST, k.id) t
+		ORDER BY discovered, score DESC, normalized`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SearchTerm, error) {
 		var t SearchTerm
-		err := r.Scan(&t.KeywordID, &t.Term, &t.Normalized, &t.Priority)
+		err := r.Scan(&t.KeywordID, &t.Term, &t.Normalized, &t.Priority, &t.Discovered, &t.Score)
 		return t, err
 	})
 }
@@ -686,9 +711,15 @@ func ImportList(ctx context.Context, q db.Querier, r io.Reader) (ListResult, err
 // listKeyword finds the keyword of a list group, or adds it, labelled with
 // the group's first term.
 func listKeyword(ctx context.Context, q db.Querier, group, term string) (id int64, isNew bool, err error) {
+	return groupKeyword(ctx, q, group, term, "from the shared keyword list")
+}
+
+// groupKeyword finds the keyword of a list group, or adds it with label and
+// note. The shared list finds it again by its group.
+func groupKeyword(ctx context.Context, q db.Querier, group, label, note string) (id int64, isNew bool, err error) {
 	err = q.QueryRow(ctx, `INSERT INTO keywords (label, kind, source, grp, list_group, note)
-		VALUES ($1, 'term', 'list', $2, $2, 'from the shared keyword list')
-		ON CONFLICT (list_group) DO NOTHING RETURNING id`, term, group).Scan(&id)
+		VALUES ($1, 'term', 'list', $2, $2, $3)
+		ON CONFLICT (list_group) DO NOTHING RETURNING id`, label, group, note).Scan(&id)
 	if err == nil {
 		return id, true, nil
 	}

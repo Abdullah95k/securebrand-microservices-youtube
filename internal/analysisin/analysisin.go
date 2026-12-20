@@ -1,5 +1,5 @@
 // Package analysisin reads what analysis publishes for the collectors
-// (contracts v1.3.0 to v1.5.0), while the relay holds the lease:
+// (contracts v1.3.0 to v1.7.0), while the relay holds the lease:
 //
 //   - analysis.keyword_variants.v1: its variants of each keyword on the
 //     shared list (Iraqi dialect spellings, Arabizi, nicknames,
@@ -7,7 +7,11 @@
 //     owner, 20 December: expanded variants);
 //   - analysis.candidate_score.v1: its score of yts's discovery candidates,
 //     which orders the candidate checks still waiting (high first, low
-//     last); nothing is dropped.
+//     last); nothing is dropped;
+//   - analysis.discovered_keywords.v1 (contracts v1.7.0): extra search
+//     terms it finds next to the tracked brands (the owner, D-094 and
+//     REQ-027), matched and searched like variants at lower trust than the
+//     owner's list, until they expire or a tombstone stops them.
 //
 // Nothing is logged that names a keyword: the list says who is monitored.
 package analysisin
@@ -41,7 +45,9 @@ const DefaultGroup = "yts-analysis"
 const TopicCandidateScore = "analysis.candidate_score.v1"
 
 // Topics are the topics the consumer reads.
-func Topics() []string { return []string{TopicKeywordVariants, TopicCandidateScore} }
+func Topics() []string {
+	return []string{TopicKeywordVariants, TopicCandidateScore, TopicDiscoveredKeywords}
+}
 
 // Consumer takes analysis's messages into yts.
 type Consumer struct {
@@ -53,8 +59,8 @@ type Consumer struct {
 type Result string
 
 const (
-	Applied Result = "applied" // a keyword's variants replaced, or a candidate's score kept
-	Dropped Result = "dropped" // a tombstone: a keyword's variants, or a candidate's score, removed
+	Applied Result = "applied" // a keyword's variants replaced, a candidate's score or a discovered keyword kept
+	Dropped Result = "dropped" // a tombstone: a keyword's variants, a candidate's score or a discovered keyword removed
 	Older   Result = "older"   // older than what is kept: nothing changed
 	Skipped Result = "skipped" // another platform's candidate, or one yts doesn't have
 	Invalid Result = "invalid" // not a usable message: skipped
@@ -67,6 +73,8 @@ func (c *Consumer) Process(ctx context.Context, r *kgo.Record) (Result, error) {
 		return c.variants(ctx, r)
 	case TopicCandidateScore:
 		return c.score(ctx, r)
+	case TopicDiscoveredKeywords:
+		return c.discovered(ctx, r)
 	}
 	return Invalid, nil
 }
@@ -156,7 +164,7 @@ func (c *Consumer) Consume(ctx context.Context, cl *kgo.Client) error {
 			return procErr
 		}
 		if n := counts[Applied] + counts[Dropped] + counts[Invalid]; n > 0 {
-			c.Log.Info("read from analysis (keyword variants, candidate scores)", "applied", counts[Applied], "dropped", counts[Dropped],
+			c.Log.Info("read from analysis (keyword variants, candidate scores, discovered keywords)", "applied", counts[Applied], "dropped", counts[Dropped],
 				"older", counts[Older], "skipped", counts[Skipped], "invalid", counts[Invalid])
 		}
 		if err := cl.CommitUncommittedOffsets(ctx); err != nil && ctx.Err() == nil {

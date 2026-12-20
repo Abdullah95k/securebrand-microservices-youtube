@@ -101,8 +101,10 @@ func Reserve(ctx context.Context, q db.Querier, now time.Time, units, ceiling in
 }
 
 // SyncTerms makes the search rotation match the keywords: a new keyword's
-// spellings get search jobs at once, a removed one's jobs go. It returns
-// how many terms were added and removed.
+// spellings get search jobs at once, a removed one's jobs go. Analysis's
+// discovered keywords wait behind the list's terms (rank 3, not 2), and get
+// their jobs in score order. It returns how many terms were added and
+// removed.
 func SyncTerms(ctx context.Context, pool *pgxpool.Pool) (added, removed int, err error) {
 	terms, err := kwstore.SearchTerms(ctx, pool)
 	if err != nil {
@@ -111,18 +113,25 @@ func SyncTerms(ctx context.Context, pool *pgxpool.Pool) (added, removed int, err
 	keep := make([]string, 0, len(terms))
 	for _, t := range terms {
 		keep = append(keep, t.Normalized)
-		tag, err := pool.Exec(ctx, `INSERT INTO search_terms (term, query, keyword_id) VALUES ($1, $2, $3)
-			ON CONFLICT (term) DO UPDATE SET query = EXCLUDED.query, keyword_id = EXCLUDED.keyword_id`, t.Normalized, t.Term, t.KeywordID)
-		if err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO search_terms (term, query, keyword_id, discovered) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (term) DO UPDATE SET query = EXCLUDED.query, keyword_id = EXCLUDED.keyword_id, discovered = EXCLUDED.discovered`,
+			t.Normalized, t.Term, t.KeywordID, t.Discovered); err != nil {
 			return added, removed, err
 		}
-		_ = tag
 		ok, err := queue.Ensure(ctx, pool, queue.KindSearch, t.Normalized, "", queue.P2, time.Now())
 		if err != nil {
 			return added, removed, err
 		}
 		if ok {
 			added++
+		}
+		rank := 2
+		if t.Discovered {
+			rank = 3
+		}
+		if _, err := pool.Exec(ctx, `UPDATE schedule SET tier_rank = $3 WHERE kind = $1 AND entity_id = $2 AND tier_rank <> $3`,
+			queue.KindSearch, t.Normalized, rank); err != nil {
+			return added, removed, err
 		}
 	}
 	// Trending in Iraq, hourly (the owner, 20 December).
@@ -227,7 +236,9 @@ func (r *Runner) search(ctx context.Context, j queue.Job) (time.Time, error) {
 	var keywordID int64
 	var prio int
 	var lastAPI, lastWeb *time.Time
-	err := r.Pool.QueryRow(ctx, `SELECT t.query, t.keyword_id, k.priority, t.last_api, t.last_web
+	// A discovered keyword's term is searched at the base rate, on the
+	// website only, whatever its group's priority.
+	err := r.Pool.QueryRow(ctx, `SELECT t.query, t.keyword_id, CASE WHEN t.discovered THEN 0 ELSE k.priority END, t.last_api, t.last_web
 		FROM search_terms t JOIN keywords k ON k.id = t.keyword_id WHERE t.term = $1`, j.EntityID).
 		Scan(&query, &keywordID, &prio, &lastAPI, &lastWeb)
 	if errors.Is(err, pgx.ErrNoRows) {

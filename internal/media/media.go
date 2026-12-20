@@ -29,7 +29,7 @@ const (
 	Thumb        = "thumb"         // a video's thumbnail
 	Avatar       = "avatar"        // a listed channel's avatar
 	Banner       = "banner"        // a listed channel's banner
-	AuthorAvatar = "author_avatar" // an enriched commenter's avatar, when their channel is a candidate or listed
+	AuthorAvatar = "author_avatar" // a commenter's (or reply author's) channel avatar (D-097: every commenter)
 	PostImage    = "post_image"    // a community post's attached image (fix 21); one job for all of a post's images
 )
 
@@ -158,11 +158,8 @@ func (s *Service) source(ctx context.Context, kind, id string) (src, channelID s
 		err = s.Pool.QueryRow(ctx, `SELECT banner_url FROM channels WHERE id = $1`, id).Scan(&u)
 		channelID = id
 	case AuthorAvatar:
-		// Only a commenter whose channel is a candidate or listed (the
-		// master, 20 December): every commenter keeps the picture URL; the
-		// image itself is fetched for those few, so the extra fetches stay
-		// proportional.
-		err = s.Pool.QueryRow(ctx, `SELECT avatar_url FROM authors WHERE id = $1 AND `+authorAvatarWanted, id).Scan(&u)
+		// Every commenter's (the owner, D-097).
+		err = s.Pool.QueryRow(ctx, `SELECT avatar_url FROM authors WHERE id = $1`, id).Scan(&u)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", firstSeen, false, nil
@@ -177,20 +174,6 @@ func (s *Service) source(ctx context.Context, kind, id string) (src, channelID s
 		src = "https:" + src
 	}
 	return src, channelID, firstSeen, src != "", nil
-}
-
-// authorAvatarWanted (with the author ID as $1) holds when a commenter's
-// avatar is downloaded: their channel is a discovery candidate not ruled
-// out, or a channel yts lists or is checking.
-const authorAvatarWanted = `(EXISTS (SELECT 1 FROM candidates WHERE channel_id = $1 AND status <> 'no_match')
-	OR EXISTS (SELECT 1 FROM channels WHERE id = $1 AND status IN ('listed', 'candidate')))`
-
-// AuthorAvatarWanted reports whether a commenter's avatar is downloaded
-// (see authorAvatarWanted).
-func AuthorAvatarWanted(ctx context.Context, q db.Querier, authorID string) (bool, error) {
-	var ok bool
-	err := q.QueryRow(ctx, `SELECT `+authorAvatarWanted, authorID).Scan(&ok)
-	return ok, err
 }
 
 func privacyKind(kind string) string {
@@ -228,6 +211,9 @@ func (s *Service) fetch(ctx context.Context, j queue.Job) (time.Time, error) {
 		return time.Time{}, err
 	}
 	now := s.now()
+	if kind == AuthorAvatar {
+		return s.fetchAuthorAvatar(ctx, id, src, now)
+	}
 	next := time.Time{} // avatars and banners: done until the writer sees a new URL
 	if kind == Thumb && now.Before(firstSeen.Add(ThumbRecheck)) {
 		next = firstSeen.Add(ThumbRecheck)
@@ -258,6 +244,36 @@ func (s *Service) fetch(ctx context.Context, j queue.Job) (time.Time, error) {
 		}
 	}
 	return next, nil
+}
+
+// fetchAuthorAvatar downloads a commenter's profile picture (the owner,
+// D-097) at AuthorAvatarPx, unless the newest one stored is the same
+// picture (the same AvatarKey: another size or image host doesn't count as
+// a change). It then remembers the picture it looked at, found or not, so
+// the commenter's next comment doesn't ask again (QueueAuthorAvatars). The
+// job is then done; a new picture queues it again.
+func (s *Service) fetchAuthorAvatar(ctx context.Context, id, src string, now time.Time) (time.Time, error) {
+	key := AvatarKey(src)
+	if key == "" {
+		return time.Time{}, nil
+	}
+	var latest string
+	err := s.Pool.QueryRow(ctx, `SELECT source_url FROM media WHERE kind = $1 AND entity_id = $2
+		ORDER BY last_seen DESC LIMIT 1`, AuthorAvatar, id).Scan(&latest)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, err
+	}
+	found := true
+	if err != nil || AvatarKey(latest) != key {
+		if found, err = s.download(ctx, AuthorAvatar, id, "", AvatarSized(src, AuthorAvatarPx), now); err != nil {
+			return time.Time{}, err
+		}
+	}
+	_, err = s.Pool.Exec(ctx, `INSERT INTO author_avatar_checks (author_id, avatar_key, found, checked_at)
+		SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM authors WHERE id = $1)
+		ON CONFLICT (author_id) DO UPDATE SET avatar_key = EXCLUDED.avatar_key, found = EXCLUDED.found, checked_at = EXCLUDED.checked_at`,
+		id, key, found, now)
+	return time.Time{}, err
 }
 
 // fetchPost downloads a community post's images (fix 21): each one not
@@ -362,9 +378,9 @@ func (s *Service) download(ctx context.Context, kind, id, channelID, src string,
 // HandoffKinds are the images announced to analysis and deleted once it is
 // done, by default (the owner: thumbnails, kept until analysed; on 11
 // November, channel avatars and banners too; on 13 November, "all platforms
-// media", so community post images too: fix 21). Commenters' avatars are
-// kept unless listed (the relay's -media-kinds).
-var HandoffKinds = []string{Thumb, Avatar, Banner, PostImage}
+// media", so community post images too: fix 21; D-097, commenters'
+// profile pictures, sent as monitored channels' are).
+var HandoffKinds = []string{Thumb, Avatar, Banner, PostImage, AuthorAvatar}
 
 // ParseHold reads a comma-separated list of image kinds held from
 // download (the worker's -media-hold); empty holds none.

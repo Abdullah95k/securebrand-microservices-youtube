@@ -841,10 +841,23 @@ The start-up log line "relay starting" says `transactions=false`.
 ## 17. The media hand-off
 
 yts downloads video thumbnails, channel avatars and banners, community post images (`post_image`, fix 21) and commenters'
-avatars. The contract's rule for media files (R5) is that a file is kept until analysis is done with it, and at least 24 hours.
-The relay does this, once storage and Kafka are both there, for the kinds in `relay.media.kinds`: thumbnails, channel avatars
-and banners (the owner, 11 November) and post images (13 November, "all platforms media") by default. Add `author_avatar` to
-hand off commenters' avatars too; kinds not listed are kept.
+profile pictures (`author_avatar`, D-097). The contract's rule for media files (R5) is that a file is kept until analysis is
+done with it, and at least 24 hours. The relay does this, once storage and Kafka are both there, for the kinds in
+`relay.media.kinds`: thumbnails, channel avatars and banners (the owner, 11 November), post images (13 November, "all platforms
+media") and commenters' profile pictures (20 December, D-097) by default; kinds not listed are kept.
+
+**Commenters' profile pictures (the owner, D-097).** Every commenter's and reply author's picture is downloaded once, and again
+only when it changes, and goes out on `content.media.v1` with role `PROFILE_PICTURE`, owned by the commenter's channel
+(`yt:account:<channel>`), as monitored channels' pictures do (D-061).
+- When: each comment read queues its commenters' pictures in spare time (P4); so does a commenter's enrichment. A picture
+  is queued only when its path differs from the last one yts looked at (table `author_avatar_checks`). The path is compared
+  without the image host and the size options, so the same picture at another size, or from the channel page's host, is not
+  a change. A picture the image host says doesn't exist is remembered too, and not asked for again until the path changes.
+- Size: 176 px, the smallest YouTube offers (48, 88, 176, 900) that is at least 100 px; faces need no more.
+- Exits and pacing: the same client, proxy pool and pacing as comments; one request per new picture.
+- Metrics: `yt_commenter_avatars{state}` (`stored`: commenters with a picture; `missing`: the image host had none;
+  `waiting`: queued) and `yt_commenter_avatars_24h` (new pictures in the last 24 hours). Counts only.
+- Erasure deletes a commenter's pictures and their check row with the rest.
 
 A post's images are one job: the Posts tab gives their addresses (the largest size of each), and the job downloads each one not
 stored yet. A post that shows new images is queued again; a page that shows none keeps the stored addresses.
@@ -858,12 +871,11 @@ stored yet. A post that shows new images is queued again; a page that shows none
 
 **Held kinds.** `worker.mediaHold` lists image kinds that are not downloaded for now. Their jobs stay queued and come back
 every 7 days, without a request, until the kind is released.
-- Production holds nothing. Commenters' avatars (`author_avatar`; the master, 20 December): every commenter keeps the
-  picture URL (it comes with the comment, and goes out in `content.comment`), but the image is downloaded only when the
-  commenter's channel is a discovery candidate not ruled out, or a channel yts lists or is checking. A queued avatar of any
-  other commenter is dropped without a request. Until 20 December production held them all, as D-061 covered listed
-  channels only. Thumbnails were held from 12 to 13 November (D-052, "Not now for thumbnails") and released by the
+- Production holds nothing. Commenters' profile pictures (`author_avatar`) are downloaded for every commenter since the
+  owner's D-097 (20 December; above). Before it they were held, then (earlier on 20 December) downloaded only for candidate
+  or listed channels. Thumbnails were held from 12 to 13 November (D-052, "Not now for thumbnails") and released by the
   owner's D-061 ("youtube thumbnails turned on"). Listed channels' avatars and banners are collected and handed off (D-050).
+  An override that still holds `author_avatar` (the old shared server's `worker.mediaHold={thumb,author_avatar}`) stops D-097.
 - To release a held kind, remove it from `worker.mediaHold`. Its queued jobs then download at their own priority (§7): a
   new video's first thumbnail at P1 (the video's first reading moves it up, with the channel, so tiers A and B go first), a
   backfilled video's at P3, the recheck a week on at P3, a listed channel's new or changed avatar or banner at P2, and the

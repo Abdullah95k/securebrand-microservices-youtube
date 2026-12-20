@@ -380,8 +380,9 @@ func commentMutations(cm FakeComment, level, replies int) A {
 	return A{
 		M{"payload": M{"commentEntityPayload": M{
 			"properties": M{"commentId": cm.ID, "content": M{"content": cm.Text}, "publishedTime": cm.Ago, "replyLevel": level},
-			"author":     M{"channelId": cm.Author, "displayName": "@" + strings.ToLower(cm.Author[len(cm.Author)-6:])},
-			"toolbar":    M{"likeCountNotliked": cm.Likes, "replyCount": rc, "heartActiveTooltip": "liked by the creator"},
+			"author": M{"channelId": cm.Author, "displayName": "@" + strings.ToLower(cm.Author[len(cm.Author)-6:]),
+				"avatarThumbnailUrl": "https://yt3.ggpht.com/fakeavatar-" + cm.Author + "=s88-c-k-c0x00ffffff-no-rj"},
+			"toolbar": M{"likeCountNotliked": cm.Likes, "replyCount": rc, "heartActiveTooltip": "liked by the creator"},
 		}}},
 		M{"payload": M{"engagementToolbarStateEntityPayload": M{"key": "ts_" + cm.ID, "heartState": heart}}},
 	}

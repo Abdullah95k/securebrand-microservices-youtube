@@ -164,7 +164,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	for k, h := range rss.Handlers() {
 		handlers[k] = h
 	}
-	eng := &comments.Engine{Pool: pool, Client: fetch.Client, Sup: sup, Log: log, Cap: *commentCap, Stretch: stretch.Value, Fill: rec}
+	eng := &comments.Engine{Pool: pool, Client: fetch.Client, Sup: sup, Log: log, Cap: *commentCap, Stretch: stretch.Value, Fill: rec,
+		Media: store != nil}
 	for k, h := range eng.Handlers() {
 		handlers[k] = h
 	}

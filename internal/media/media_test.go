@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,50 +120,127 @@ func TestHeldKindIsNotDownloaded(t *testing.T) {
 	}
 }
 
-// Commenters' avatars (the master, 20 December): every commenter keeps the
-// picture URL; the image is downloaded only when their channel is a
-// discovery candidate not ruled out, or listed.
-func TestCommenterAvatarOnlyForCandidates(t *testing.T) {
+// Commenters' profile pictures (the owner, D-097): every commenter's is
+// downloaded once, at AuthorAvatarPx, and again only when the picture
+// changes (another size or image host is not a change); a missing one is
+// remembered, so the next comment doesn't ask again.
+func TestCommenterAvatars(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 	const (
-		someone  = "UCfakeMEDIAcommenter0001"
-		ruledOut = "UCfakeMEDIAcommenter0002"
+		one     = "UCfakeMEDIAcommenter0001"
+		missing = "UCfakeMEDIAcommenter0002"
+		bare    = "UCfakeMEDIAcommenter0003"
 	)
 	if _, err := pool.Exec(ctx, `INSERT INTO authors (id, last_seen, avatar_url) VALUES
-		($1, now(), 'https://yt3.ggpht.com/fakecommenter1=s88'), ($2, now(), 'https://yt3.ggpht.com/fakecommenter2=s88')`,
-		someone, ruledOut); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO candidates (channel_id, status) VALUES ($1, 'no_match')`, ruledOut); err != nil {
+		($1, now(), 'https://yt3.ggpht.com/fakecommenter1=s88-c-k-c0x00ffffff-no-rj'),
+		($2, now(), 'https://yt3.ggpht.com/fakecommenter2=s88-c-k-c0x00ffffff-no-rj'), ($3, now(), NULL)`,
+		one, missing, bare); err != nil {
 		t.Fatal(err)
 	}
 	img := &images{ct: "image/jpeg", files: map[string]string{
-		"https://yt3.ggpht.com/fakecommenter1=s88": "commenter-one",
-		"https://yt3.ggpht.com/fakecommenter2=s88": "commenter-two",
+		"https://yt3.ggpht.com/fakecommenter1=s176-c-k-c0x00ffffff-no-rj":    "commenter-one",
+		"https://yt3.ggpht.com/fakecommenter1new=s176-c-k-c0x00ffffff-no-rj": "commenter-one-new",
 	}}
-	svc := &media.Service{Pool: pool, Images: img, Store: media.FileStore{Dir: t.TempDir()}, Log: quiet, Now: func() time.Time { return now }}
-	run := func(id string) {
+	clock := now
+	svc := &media.Service{Pool: pool, Images: img, Store: media.FileStore{Dir: t.TempDir()}, Log: quiet, Now: func() time.Time { return clock }}
+	queued := func() int {
 		t.Helper()
-		if _, err := svc.Handlers()[queue.KindMedia](ctx, queue.Job{Kind: queue.KindMedia, EntityID: "author_avatar:" + id, Attempts: 1}); err != nil {
+		n, err := media.QueueAuthorAvatars(ctx, pool, []string{one, missing, bare, "UCfakeMEDIAnobody000001"}, clock)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return n
 	}
-	run(someone)
-	run(ruledOut)
-	if len(img.calls) != 0 || count(t, pool, `SELECT count(*) FROM media WHERE kind = 'author_avatar'`) != 0 {
-		t.Fatalf("a commenter whose channel is not a candidate, or was ruled out, is not downloaded: %d requests", len(img.calls))
+	run := func(id string) {
+		t.Helper()
+		next, err := svc.Handlers()[queue.KindMedia](ctx, queue.Job{Kind: queue.KindMedia, EntityID: "author_avatar:" + id, Attempts: 1})
+		if err != nil || !next.IsZero() {
+			t.Fatalf("%s: next %v, err %v", id, next, err)
+		}
 	}
-	if ok, err := media.AuthorAvatarWanted(ctx, pool, someone); err != nil || ok {
-		t.Errorf("wanted %v (err %v) for a plain commenter", ok, err)
+
+	if n := queued(); n != 2 {
+		t.Fatalf("queued %d, want the two commenters with a picture", n)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO candidates (channel_id) VALUES ($1)`, someone); err != nil {
+	if n := count(t, pool, `SELECT count(*) FROM schedule WHERE kind = 'media' AND entity_id LIKE 'author_avatar:%' AND priority = 4`); n != 2 {
+		t.Errorf("%d jobs, want 2 in spare time (P4)", n)
+	}
+	run(one)
+	run(missing)
+	if strings.Join(img.calls, " ") != "https://yt3.ggpht.com/fakecommenter1=s176-c-k-c0x00ffffff-no-rj https://yt3.ggpht.com/fakecommenter2=s176-c-k-c0x00ffffff-no-rj" {
+		t.Errorf("each picture is asked for once, at %d px: %v", media.AuthorAvatarPx, img.calls)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM media WHERE kind = 'author_avatar' AND entity_id = $1`, one); n != 1 {
+		t.Error("the commenter's picture is stored")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM event_outbox WHERE kind = 'media' AND entity_id LIKE 'author_avatar:' || $1 || ':%'`, one); n != 1 {
+		t.Error("and goes out as media (content.media)")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM author_avatar_checks WHERE author_id = $1 AND NOT found`, missing); n != 1 {
+		t.Error("a missing picture is remembered")
+	}
+
+	// Nothing new: nothing queued, even for the missing one.
+	if n := queued(); n != 0 {
+		t.Errorf("queued %d again", n)
+	}
+	// The same picture at another size, from another image host (the
+	// channel page's), is not a change.
+	if _, err := pool.Exec(ctx, `UPDATE authors SET avatar_url = 'https://yt3.googleusercontent.com/fakecommenter1=s900-c-k-c0x00ffffff-no-rj'
+		WHERE id = $1`, one); err != nil {
 		t.Fatal(err)
 	}
-	run(someone)
-	if len(img.calls) != 1 || count(t, pool, `SELECT count(*) FROM media WHERE kind = 'author_avatar' AND entity_id = $1`, someone) != 1 {
-		t.Errorf("a candidate's avatar is downloaded: %d requests", len(img.calls))
+	if n := queued(); n != 0 {
+		t.Errorf("another size of the same picture queued %d", n)
+	}
+	// A new picture is.
+	if _, err := pool.Exec(ctx, `UPDATE authors SET avatar_url = 'https://yt3.ggpht.com/fakecommenter1new=s88-c-k-c0x00ffffff-no-rj'
+		WHERE id = $1`, one); err != nil {
+		t.Fatal(err)
+	}
+	clock = now.Add(time.Hour)
+	if n := queued(); n != 1 {
+		t.Fatalf("a new picture queued %d, want 1", n)
+	}
+	run(one)
+	if n := count(t, pool, `SELECT count(*) FROM media WHERE kind = 'author_avatar' AND entity_id = $1`, one); n != 2 || len(img.calls) != 3 {
+		t.Errorf("the new picture is stored beside the old: %d rows, %d requests", n, len(img.calls))
+	}
+	// A job for a picture already stored makes no request.
+	if _, err := pool.Exec(ctx, `DELETE FROM author_avatar_checks`); err != nil {
+		t.Fatal(err)
+	}
+	run(one)
+	if len(img.calls) != 3 || count(t, pool, `SELECT count(*) FROM author_avatar_checks WHERE author_id = $1 AND found`, one) != 1 {
+		t.Errorf("an already stored picture is not asked for again: %d requests", len(img.calls))
+	}
+}
+
+func TestAvatarKeyAndSize(t *testing.T) {
+	for _, c := range []struct{ in, key, sized string }{
+		{"https://yt3.ggpht.com/ytc/AIdro_fake1=s88-c-k-c0x00ffffff-no-rj", "/ytc/AIdro_fake1",
+			"https://yt3.ggpht.com/ytc/AIdro_fake1=s176-c-k-c0x00ffffff-no-rj"},
+		{"https://yt3.googleusercontent.com/ytc/AIdro_fake1=s900-c-k-c0x00ffffff-no-rj", "/ytc/AIdro_fake1",
+			"https://yt3.googleusercontent.com/ytc/AIdro_fake1=s176-c-k-c0x00ffffff-no-rj"},
+		{"//yt3.ggpht.com/fake-Pic_2=s48", "/fake-Pic_2", "https://yt3.ggpht.com/fake-Pic_2=s176"},
+		{"https://yt3.ggpht.com/-fakeA/AAAAAAAAAAI/AAAAAAAAAAA/fakeB/s88-c-k-no-mo-rj-c0xffffff/photo.jpg",
+			"/-fakeA/AAAAAAAAAAI/AAAAAAAAAAA/fakeB/photo.jpg",
+			"https://yt3.ggpht.com/-fakeA/AAAAAAAAAAI/AAAAAAAAAAA/fakeB/s176-c-k-no-mo-rj-c0xffffff/photo.jpg"},
+		{"https://yt3.ggpht.com/fakeplain", "/fakeplain", "https://yt3.ggpht.com/fakeplain"},
+		{"", "", ""},
+		{"not a url", "", "not a url"},
+	} {
+		if got := media.AvatarKey(c.in); got != c.key {
+			t.Errorf("AvatarKey(%q) = %q, want %q", c.in, got, c.key)
+		}
+		if got := media.AvatarSized(c.in, media.AuthorAvatarPx); got != c.sized {
+			t.Errorf("AvatarSized(%q) = %q, want %q", c.in, got, c.sized)
+		}
+	}
+	if !slices.Contains(media.HandoffKinds, media.AuthorAvatar) {
+		t.Error("commenters' pictures are handed to analysis like channels' (D-097)")
 	}
 }
 

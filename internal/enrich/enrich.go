@@ -169,17 +169,11 @@ func (e *Enricher) enrich(ctx context.Context, j queue.Job) (time.Time, error) {
 			}
 		}
 	}
-	// The commenter's avatar image, only when their channel is a candidate
-	// or listed (the master, 20 December); the URL is kept for everyone.
+	// The commenter's profile picture, if it is new or changed (the owner,
+	// D-097: every commenter's).
 	if e.Media && ch.Channel.AvatarURL != "" {
-		wanted, err := media.AuthorAvatarWanted(ctx, e.Pool, id)
-		if err != nil {
+		if _, err := media.QueueAuthorAvatars(ctx, e.Pool, []string{id}, now); err != nil {
 			return time.Time{}, err
-		}
-		if wanted {
-			if err := media.Queue(ctx, e.Pool, media.AuthorAvatar, id, now); err != nil {
-				return time.Time{}, err
-			}
 		}
 	}
 	return next, nil

@@ -206,6 +206,7 @@ func (s *Service) Erase(ctx context.Context, reqID int64, kind, id string) error
 			{"media acknowledgements", `DELETE FROM media_acks WHERE (kind, entity_id, sha256) IN (
 				SELECT kind, entity_id, sha256 FROM media WHERE kind = 'author_avatar' AND entity_id = $1)`},
 			{"media", `DELETE FROM media WHERE kind = 'author_avatar' AND entity_id = $1`},
+			{"profile picture checks", `DELETE FROM author_avatar_checks WHERE author_id = $1`},
 			{"jobs", `DELETE FROM schedule WHERE kind = 'enrich' AND entity_id = $1
 				OR kind = 'media' AND entity_id = 'author_avatar:' || $1`},
 			{"author", `DELETE FROM authors WHERE id = $1`},
@@ -373,6 +374,7 @@ func (s *Service) Audit(ctx context.Context) (AuditResult, error) {
 		{privacy.Channel, `SELECT entity_id FROM media WHERE kind IN ('avatar', 'banner')
 			UNION SELECT channel_id FROM media WHERE channel_id IS NOT NULL`},
 		{privacy.Author, `SELECT entity_id FROM media WHERE kind = 'author_avatar'`},
+		{privacy.Author, `SELECT author_id FROM author_avatar_checks`},
 		{privacy.Post, `SELECT entity_id FROM media WHERE kind = 'post_image'`},
 		{privacy.Channel, `SELECT channel_id FROM fb_candidates`},
 		{privacy.Channel, `SELECT channel_id FROM candidate_scores`},

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/analysisin"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/contract"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/handin"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/handoff"
@@ -48,6 +49,8 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	mediaConsumers := fs.String("media-consumers", strings.Join(contract.DefaultConsumers, ","), "the consumers that must acknowledge each image, comma-separated")
 	handIn := fs.Bool("discovery-handin", true, "take the candidates the other collectors found on YouTube (discovery.candidate.v1 aimed at yt) into the candidate check")
 	handInGroup := fs.String("discovery-group", handin.DefaultGroup, "the Kafka consumer group that reads the other collectors' candidates")
+	analysisIn := fs.Bool("analysis-in", true, "take analysis's keyword variants (analysis.keyword_variants.v1) into the keywords")
+	analysisGroup := fs.String("analysis-group", analysisin.DefaultGroup, "the Kafka consumer group that reads analysis's topics")
 	mediaKinds := fs.String("media-kinds", strings.Join(media.HandoffKinds, ","), "the images handed off and deleted once analysed, comma-separated: thumb, avatar, banner, post_image, author_avatar")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -107,6 +110,8 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 		Keywords: func() contract.KeywordIDs { return live.Matcher() }, MediaConsumers: consumers}
 	r := &relay.Relay{Pool: pool, Producer: client, Batch: *batch, Idle: *idle, Log: log, Metrics: reg, Content: mapper,
 		NoTransactions: !*transactions}
+	// What only the relay holding the lease runs, side by side.
+	var leads []func(context.Context)
 	var store media.Store
 	if *handOff {
 		if store, err = openStorage(log); err != nil {
@@ -125,7 +130,7 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 			return err
 		}
 		// Only the relay holding the lease hands images off.
-		r.Lead = func(ctx context.Context) { h.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) }) }
+		leads = append(leads, func(ctx context.Context) { h.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) }) })
 		log.Info("media hand-off on", "kinds", kinds, "consumers", consumers, "keep", *mediaKeep, "group", *mediaGroup)
 	}
 
@@ -151,35 +156,57 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 			return err
 		}
 		c := &handin.Consumer{Pool: pool, Sup: sup, Log: log}
-		mediaLead := r.Lead
-		r.Lead = func(ctx context.Context) {
-			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				t := time.NewTicker(10 * time.Minute)
-				defer t.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-t.C:
-						if err := sup.Refresh(ctx, pool); err != nil && ctx.Err() == nil {
-							log.Warn("refreshing the suppression list failed", "err", err)
-						}
+		leads = append(leads, func(ctx context.Context) {
+			t := time.NewTicker(10 * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					if err := sup.Refresh(ctx, pool); err != nil && ctx.Err() == nil {
+						log.Warn("refreshing the suppression list failed", "err", err)
 					}
 				}
-			}()
-			if mediaLead != nil {
-				wg.Add(1)
-				go func() { defer wg.Done(); mediaLead(ctx) }()
 			}
+		}, func(ctx context.Context) {
 			c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
-			wg.Wait()
-		}
+		})
 		log.Info("candidates from the other collectors on", "group", *handInGroup)
 	}
 
+	// Analysis's keyword variants (the owner, 20 December: expanded
+	// variants; contracts v1.3.0 to v1.5.0), read while this relay holds
+	// the lease.
+	if *analysisIn {
+		copts, err := cfg.ConsumerOptions(*analysisGroup, analysisin.Topics()...)
+		if err != nil {
+			return err
+		}
+		c := &analysisin.Consumer{Pool: pool, Log: log}
+		leads = append(leads, func(ctx context.Context) {
+			c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
+		})
+		log.Info("analysis's keyword variants on", "group", *analysisGroup)
+	}
+	r.Lead = runAll(leads)
+
 	log.Info("relay starting", "brokers", len(cfg.Brokers), "tls", cfg.TLS, "batch", *batch, "canary", *canary, "transactions", *transactions)
 	return r.Run(ctx)
+}
+
+// runAll runs every function side by side until all return; nil when there
+// are none (the relay then only sends).
+func runAll(fns []func(context.Context)) func(context.Context) {
+	if len(fns) == 0 {
+		return nil
+	}
+	return func(ctx context.Context) {
+		var wg sync.WaitGroup
+		for _, f := range fns {
+			wg.Add(1)
+			go func() { defer wg.Done(); f(ctx) }()
+		}
+		wg.Wait()
+	}
 }

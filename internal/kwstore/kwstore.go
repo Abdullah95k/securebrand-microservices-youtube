@@ -120,7 +120,11 @@ type Keyword struct {
 	// VariantLangs are the languages each variant covers ("ar,ckb,en" for a
 	// seed keyword), in Variants' order; "" when not stated.
 	VariantLangs []string
-	ExpiresAt    *time.Time
+	// VariantAmbiguous marks, in Variants' order, analysis's spellings that
+	// are also a common word or another name: such a spelling counts only
+	// beside another keyword, like an ambiguous keyword.
+	VariantAmbiguous []bool
+	ExpiresAt        *time.Time
 }
 
 // New is a keyword you add.
@@ -217,11 +221,13 @@ func Remove(ctx context.Context, q db.Querier, id int64) error {
 
 // List returns every keyword with its spellings.
 func List(ctx context.Context, q db.Querier) ([]Keyword, error) {
-	rows, err := q.Query(ctx, `SELECT k.id, k.label, k.kind, k.ambiguous, k.active, k.searched, k.source,
+	rows, err := q.Query(ctx, `WITH v AS (`+allVariants+`)
+		SELECT k.id, k.label, k.kind, k.ambiguous, k.active, k.searched, k.source,
 			COALESCE(k.grp, ''), COALESCE(k.note, ''),
 			COALESCE(array_agg(v.variant ORDER BY v.variant) FILTER (WHERE v.variant IS NOT NULL), '{}'),
-			COALESCE(array_agg(COALESCE(v.lang, '') ORDER BY v.variant) FILTER (WHERE v.variant IS NOT NULL), '{}'), k.expires_at
-		FROM keywords k LEFT JOIN keyword_variants v ON v.keyword_id = k.id
+			COALESCE(array_agg(COALESCE(v.lang, '') ORDER BY v.variant) FILTER (WHERE v.variant IS NOT NULL), '{}'),
+			COALESCE(array_agg(v.ambiguous ORDER BY v.variant) FILTER (WHERE v.variant IS NOT NULL), '{}'), k.expires_at
+		FROM keywords k LEFT JOIN v ON v.keyword_id = k.id
 		GROUP BY k.id ORDER BY k.source DESC, k.kind, k.label`)
 	if err != nil {
 		return nil, err
@@ -229,10 +235,22 @@ func List(ctx context.Context, q db.Querier) ([]Keyword, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Keyword, error) {
 		var k Keyword
 		err := r.Scan(&k.ID, &k.Label, &k.Kind, &k.Ambiguous, &k.Active, &k.Searched, &k.Source, &k.Group, &k.Note, &k.Variants,
-			&k.VariantLangs, &k.ExpiresAt)
+			&k.VariantLangs, &k.VariantAmbiguous, &k.ExpiresAt)
 		return k, err
 	})
 }
+
+// allVariants is every keyword's spellings: its own (seed, admin and the
+// lists) and analysis's (analysis_variants), each normalized form once per
+// keyword. A spelling the keyword already has wins; among analysis's, one
+// that some set calls unambiguous is unambiguous.
+const allVariants = `SELECT keyword_id, variant, normalized, lang, false AS ambiguous FROM keyword_variants
+	UNION ALL
+	SELECT keyword_id, variant, normalized, lang, ambiguous FROM (
+		SELECT DISTINCT ON (a.keyword_id, a.normalized) a.keyword_id, a.variant, a.normalized, a.lang, a.ambiguous
+		FROM analysis_variants a
+		WHERE NOT EXISTS (SELECT 1 FROM keyword_variants kv WHERE kv.keyword_id = a.keyword_id AND kv.normalized = a.normalized)
+		ORDER BY a.keyword_id, a.normalized, a.ambiguous, a.from_keyword_id) av`
 
 // MatchID is the keyword ID the matcher reports: the seed ID for seed
 // keywords (stable across databases), "kw-<id>" for yours.
@@ -259,6 +277,20 @@ type contractInfo struct {
 	langs map[string]string // variant → the languages it covers
 }
 
+// ambiguousSuffix marks, inside the matcher, the ambiguous spellings of a
+// keyword whose other spellings are not: they match as a keyword of their
+// own, reported under the keyword's ID.
+const ambiguousSuffix = "#ambiguous"
+
+// reported is the keyword ID a hit is reported under, and whether the hit
+// counts only beside another keyword.
+func (mt *Matcher) reported(hitID string) (id string, ambiguous bool) {
+	if id, ok := strings.CutSuffix(hitID, ambiguousSuffix); ok {
+		return id, true
+	}
+	return hitID, mt.ambiguous[hitID]
+}
+
 // NewMatcher builds a matcher from active keywords.
 func NewMatcher(kws []Keyword) *Matcher {
 	var in []keywords.Keyword
@@ -268,7 +300,18 @@ func NewMatcher(kws []Keyword) *Matcher {
 			continue
 		}
 		id := MatchID(k)
-		in = append(in, keywords.Keyword{ID: id, Kind: k.Kind, Variants: k.Variants, Ambiguous: k.Ambiguous})
+		var plain, amb []string
+		for i, v := range k.Variants {
+			if i < len(k.VariantAmbiguous) && k.VariantAmbiguous[i] && !k.Ambiguous {
+				amb = append(amb, v)
+			} else {
+				plain = append(plain, v)
+			}
+		}
+		in = append(in, keywords.Keyword{ID: id, Kind: k.Kind, Variants: plain, Ambiguous: k.Ambiguous})
+		if len(amb) > 0 {
+			in = append(in, keywords.Keyword{ID: id + ambiguousSuffix, Kind: k.Kind, Variants: amb, Ambiguous: true})
+		}
 		mt.ambiguous[id] = k.Ambiguous
 		mt.labels[id] = k.Label
 		ci := contractInfo{group: contractGroup(k.Group, k.Kind), langs: map[string]string{}}
@@ -290,10 +333,13 @@ func (mt *Matcher) Match(text string) (relevant bool, ids []string) {
 		return false, nil
 	}
 	seen := map[string]bool{}
+	strong := false // a spelling that counts on its own matched
 	for _, h := range mt.m.Match(text) {
-		if !seen[h.KeywordID] {
-			seen[h.KeywordID] = true
-			ids = append(ids, h.KeywordID)
+		id, amb := mt.reported(h.KeywordID)
+		strong = strong || !amb
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
 		}
 	}
 	// Kurdish-language text (Sorani, Badini) is relevant on its own (D28).
@@ -303,12 +349,7 @@ func (mt *Matcher) Match(text string) (relevant bool, ids []string) {
 		return true, ids
 	}
 	sort.Strings(ids)
-	for _, id := range ids {
-		if !mt.ambiguous[id] {
-			return true, ids
-		}
-	}
-	return len(ids) >= 2, ids
+	return strong || len(ids) >= 2, ids
 }
 
 // ContractIDs returns the platform contract's keyword IDs (REQ-021,
@@ -327,8 +368,9 @@ func (mt *Matcher) ContractIDs(text string, matched []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, h := range mt.m.Match(text) {
-		ci, ok := mt.contract[h.KeywordID]
-		if !ok || !want[h.KeywordID] {
+		kid, _ := mt.reported(h.KeywordID)
+		ci, ok := mt.contract[kid]
+		if !ok || !want[kid] {
 			continue
 		}
 		id := contracts.KeywordID(ci.group, VariantLanguage(h.Variant, ci.langs[h.Variant]), h.Variant)
@@ -496,11 +538,13 @@ type SearchTerm struct {
 
 // SearchTerms lists the spellings of active, searched keywords, each
 // normalized form once; the search runner rotates through them. Ambiguous
-// keywords are left out: alone they would mostly find unrelated videos.
+// keywords and analysis's ambiguous spellings are left out: alone they would
+// mostly find unrelated videos.
 func SearchTerms(ctx context.Context, q db.Querier) ([]SearchTerm, error) {
-	rows, err := q.Query(ctx, `SELECT DISTINCT ON (v.normalized) k.id, v.variant, v.normalized, k.priority
-		FROM keywords k JOIN keyword_variants v ON v.keyword_id = k.id
-		WHERE k.active AND k.searched AND NOT k.ambiguous AND (k.expires_at IS NULL OR k.expires_at > now())
+	rows, err := q.Query(ctx, `WITH v AS (`+allVariants+`)
+		SELECT DISTINCT ON (v.normalized) k.id, v.variant, v.normalized, k.priority
+		FROM keywords k JOIN v ON v.keyword_id = k.id
+		WHERE k.active AND k.searched AND NOT k.ambiguous AND NOT v.ambiguous AND (k.expires_at IS NULL OR k.expires_at > now())
 		ORDER BY v.normalized, k.priority DESC, k.id`)
 	if err != nil {
 		return nil, err

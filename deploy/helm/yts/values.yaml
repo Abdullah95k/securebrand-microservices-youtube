@@ -226,6 +226,15 @@ relay:
   discovery:
     handIn: true
     group: yts-discovery
+  # Analysis's keyword variants (analysis.keyword_variants.v1: Iraqi dialect
+  # spellings, Arabizi, nicknames, misspellings, Kurdish, hashtags of each
+  # keyword on the shared list) join yts's keywords: matched and searched;
+  # an ambiguous one counts only beside another keyword. Needs read access
+  # to the topic for the group (the master granted it, 20 December).
+  # Runbook §30.
+  analysis:
+    enabled: true
+    group: yts-analysis
   extraArgs: []
   goMemLimit: 200MiB
   resources:

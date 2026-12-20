@@ -52,6 +52,8 @@ spec:
             - -media-consumers={{ join "," .Values.relay.media.consumers }}
             - -discovery-handin={{ .Values.relay.discovery.handIn }}
             - -discovery-group={{ .Values.relay.discovery.group }}
+            - -analysis-in={{ .Values.relay.analysis.enabled }}
+            - -analysis-group={{ .Values.relay.analysis.group }}
             {{- range .Values.relay.extraArgs }}
             - {{ . | quote }}
             {{- end }}

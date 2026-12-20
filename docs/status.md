@@ -289,6 +289,10 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Linked and mentioned channels (the owner, 20 December): YouTube channels linked from channels' About panels,
+  descriptions and commenters' profiles (source `link`), and mentioned in video titles and descriptions (source
+  `mention`), become candidates; handles are resolved by the `handin` job. New candidate source values only; no schema
+  change. Runbook §24.
 - Candidates from the other collectors (the owner, 20 December): the relay reads `discovery.candidate.v1` aimed at yt (new
   consumer group `yts-discovery`; needs read access) and hands them to the candidate check. Migration `0023` adds
   `candidates.handoff_by`, `handoff_from`, `handoff_source` and the table `candidate_inputs` (yts's own); new job kind

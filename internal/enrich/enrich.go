@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/found"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
@@ -124,6 +125,25 @@ func (e *Enricher) enrich(ctx context.Context, j queue.Job) (time.Time, error) {
 	})
 	if err != nil {
 		return time.Time{}, err
+	}
+	// YouTube channels the commenter's links and description point to
+	// become candidates (the owner, 20 December).
+	{
+		urls := make([]string, 0, len(ch.About.Links))
+		for _, l := range ch.About.Links {
+			urls = append(urls, l.URL)
+		}
+		ids, inputs := xlinks.YouTube(urls, desc, id, false)
+		for _, cid := range ids {
+			if _, err := found.Channel(ctx, e.Pool, e.Sup, cid, found.SourceLink, nil, now); err != nil {
+				return time.Time{}, err
+			}
+		}
+		for _, in := range inputs {
+			if err := found.Input(ctx, e.Pool, in, found.Own, "", found.SourceLink, now); err != nil {
+				return time.Time{}, err
+			}
+		}
 	}
 	if e.Media && ch.Channel.AvatarURL != "" {
 		if err := media.Queue(ctx, e.Pool, media.AuthorAvatar, id, now); err != nil {

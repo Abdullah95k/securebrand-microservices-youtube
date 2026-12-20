@@ -83,3 +83,30 @@ func TestRecordOnce(t *testing.T) {
 		t.Errorf("events %q, want %q (once each, from the first channel)", got, want)
 	}
 }
+
+func TestYouTube(t *testing.T) {
+	const self = "UCfakeSELF00000000000001"
+	links := []string{
+		"https://www.youtube.com/channel/UCfakeLINKED000000000001",
+		"youtube.com/@fakelinked",
+		"https://m.youtube.com/c/FakeCustom",
+		"https://www.youtube.com/channel/" + self, // the channel itself
+		"https://www.instagram.com/fake/",
+	}
+	ids, inputs := xlinks.YouTube(links, "", self, false)
+	if !slices.Equal(ids, []string{"UCfakeLINKED000000000001"}) ||
+		!slices.Equal(inputs, []string{"@fakelinked", "https://www.youtube.com/c/FakeCustom"}) {
+		t.Errorf("links: %q %q", ids, inputs)
+	}
+	// A video description: bare handles count, except another platform's.
+	desc := "With @fakeguest and @FakeLinked again. Instagram: @fakeinsta, تيك توك @faketok, mail me at fake@example.invalid. " +
+		"(@fakesecond) and youtube.com/@fakethird."
+	_, inputs = xlinks.YouTube(nil, desc, self, true)
+	if !slices.Equal(inputs, []string{"@fakethird", "@fakeguest", "@FakeLinked", "@fakesecond"}) {
+		t.Errorf("description: %q", inputs)
+	}
+	// Without bare, a channel description's "@name" is not taken as YouTube's.
+	if _, inputs := xlinks.YouTube(nil, "Follow @fakeguest", self, false); len(inputs) != 0 {
+		t.Errorf("bare off: %q", inputs)
+	}
+}

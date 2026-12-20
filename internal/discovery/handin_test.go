@@ -7,7 +7,9 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/discovery"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/found"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
 )
 
@@ -85,5 +87,31 @@ func TestHandIn(t *testing.T) {
 	if n := count(`SELECT count(*) FROM candidate_inputs WHERE input = '@fakehandin' AND found_by = 'igs'`) +
 		count(`SELECT count(*) FROM schedule WHERE kind = 'handin' AND entity_id = '@fakehandin'`); n != 2 {
 		t.Errorf("the handle and its resolve job, once each: %d rows", n)
+	}
+}
+
+// A handle yts found itself (a mention) is resolved and becomes a candidate
+// with its own source, not a hand-off; one that can't be resolved is
+// recorded with why.
+func TestResolveOwnFind(t *testing.T) {
+	pool, r := rig(t)
+	ctx := context.Background()
+	now := time.Now()
+	for _, in := range []string{"@fakenone", "@fakegone"} {
+		if err := found.Input(ctx, pool, in, found.Own, "", found.SourceMention, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Handlers()[queue.KindHandIn](ctx, queue.Job{Kind: queue.KindHandIn, EntityID: in, Attempts: 5}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id = $1 AND sources = ARRAY['mention'] AND handoff_by IS NULL`, chNone); n != 1 {
+		t.Error("the mentioned channel is a candidate found by mention")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM candidate_inputs WHERE input = '@fakenone' AND channel_id = $1 AND resolved_at IS NOT NULL`, chNone); n != 1 {
+		t.Error("the input records what it resolved to")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM candidate_inputs WHERE input = '@fakegone' AND channel_id IS NULL AND error <> ''`); n != 1 {
+		t.Error("an unresolvable handle is recorded with why")
 	}
 }

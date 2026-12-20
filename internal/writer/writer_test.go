@@ -297,3 +297,50 @@ func TestChannelCrossPlatformLinks(t *testing.T) {
 		t.Errorf("%d candidate events, want one per account", n)
 	}
 }
+
+// YouTube channels a channel links to become candidates found by link, and
+// channels a video mentions become candidates found by mention, read only
+// when the video's text is new or changed (the owner, 20 December).
+func TestLinksAndMentionsFeedDiscovery(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	c := writer.ChannelFrom(ytparse.Channel{ID: ch, Title: "Fake title", Handle: "@fakewriter",
+		Description: "Our second channel: youtube.com/@fakesecondchannel"},
+		ytparse.About{Links: []ytparse.Link{{Title: "Partner", URL: "https://www.youtube.com/channel/UCfakeWRITERLINKED000001"}}}, true)
+	if _, err := r.w.Channel(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM candidates WHERE channel_id = 'UCfakeWRITERLINKED000001' AND sources = ARRAY['link']`); n != 1 {
+		t.Error("the linked channel is a candidate found by link")
+	}
+	if n := r.count(t, `SELECT count(*) FROM candidate_inputs WHERE input = '@fakesecondchannel' AND found_by = 'yts' AND source = 'link'`) +
+		r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'handin' AND entity_id = '@fakesecondchannel'`); n != 2 {
+		t.Error("the linked handle waits to be resolved")
+	}
+	v := writer.Video{ID: "fakeVIDment", ChannelID: ch, Watch: ytparse.WatchInfo{Title: "With @fakeguest", Description: "Instagram: @fakeinsta"}}
+	for i := 0; i < 2; i++ {
+		if _, err := r.w.Video(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM candidate_inputs WHERE source = 'mention'`); n != 1 {
+		t.Errorf("%d mentions, want only the YouTube one", n)
+	}
+	// Seen again unchanged: not read again. Changed: the new mention counts.
+	if _, err := r.pool.Exec(ctx, `DELETE FROM candidate_inputs WHERE input = '@fakeguest'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.w.Video(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM candidate_inputs WHERE input = '@fakeguest'`); n != 0 {
+		t.Error("an unchanged description is not read again")
+	}
+	v.Watch.Description = "Thanks to @fakesponsor"
+	if _, err := r.w.Video(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM candidate_inputs WHERE input IN ('@fakeguest', '@fakesponsor') AND source = 'mention'`); n != 2 {
+		t.Error("a changed description is read again")
+	}
+}

@@ -193,3 +193,53 @@ func Record(ctx context.Context, q db.Querier, ev *outbox.Events, channelID, whe
 	n, err := ev.Content(ctx, q, outbox.PlatformLinks, keys...)
 	return int(n), err
 }
+
+var (
+	ytChannel = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.|m\.)?youtube\.com/channel/(UC[A-Za-z0-9_-]{22})`)
+	ytHandle  = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.|m\.)?youtube\.com/(@[\p{L}\p{N}._-]{3,30})`)
+	ytCustom  = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.|m\.)?youtube\.com/(c|user)/([\p{L}\p{N}._-]{1,100})`)
+	// A bare "@handle" at the start or after a space or bracket (not an
+	// e-mail address).
+	bareHandle = regexp.MustCompile(`(?:^|[\s(\[«"'])(@[\p{L}\p{N}._-]{3,30})`)
+	// Another platform's name just before a bare handle: not YouTube's.
+	otherPlatform = regexp.MustCompile(`(?i)(?:instagram|insta|\big|tik\s?tok|twitter|\bx\b|snap(?:chat)?|telegram|facebook|\bfb\b|threads|انستغرام|انستقرام|إنستغرام|انستا|تيك\s?توك|تيكتوك|تويتر|سناب|تلغرام|تليجرام|فيسبوك|فيس)\s*[:：\-–]?\s*$`)
+)
+
+// YouTube lists the YouTube channels that links and text point to: channel
+// IDs from /channel/ addresses, and handles ("@name") and /c/ or /user/
+// addresses to resolve. With bare, text's bare "@handles" count too (YouTube
+// links them in video titles and descriptions), except right after another
+// platform's name ("Instagram @name"). Each once, in order; self is left
+// out.
+func YouTube(links []string, text, self string, bare bool) (ids, inputs []string) {
+	seen := map[string]bool{self: true}
+	add := func(list *[]string, v string) {
+		k := strings.ToLower(v)
+		if v != "" && !seen[k] && !seen[v] {
+			seen[k], seen[v] = true, true
+			*list = append(*list, v)
+		}
+	}
+	for _, s := range append(append([]string{}, links...), text) {
+		for _, m := range matches(ytChannel, s) {
+			add(&ids, m[1])
+		}
+		for _, m := range matches(ytHandle, s) {
+			add(&inputs, strings.TrimRight(m[1], "."))
+		}
+		for _, m := range matches(ytCustom, s) {
+			add(&inputs, "https://www.youtube.com/"+strings.ToLower(m[1])+"/"+strings.TrimRight(m[2], "."))
+		}
+	}
+	if bare {
+		for _, ix := range bareHandle.FindAllStringSubmatchIndex(text, -1) {
+			h := strings.TrimRight(text[ix[2]:ix[3]], ".")
+			before := text[max(0, ix[2]-24):ix[2]]
+			if otherPlatform.MatchString(before) || len(h) < 4 {
+				continue
+			}
+			add(&inputs, h)
+		}
+	}
+	return ids, inputs
+}

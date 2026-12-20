@@ -550,3 +550,25 @@ func TestTrendingCandidate(t *testing.T) {
 		t.Errorf("trending candidate %v", c)
 	}
 }
+
+// A checked candidate carries the Iraq filter's rules, keywords and score
+// (the owner, 20 December); a low score is marked not relevant.
+func TestCandidateRelevance(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	for _, tc := range []struct {
+		score    string
+		relevant bool
+	}{{"0.8", true}, {"0.1", false}} {
+		msgs, err := m.Map(row("candidate", "UCfakeCAND00000000000005", "UCfakeCAND00000000000005",
+			`{"channel_id":"UCfakeCAND00000000000005","first_found":"2026-12-20T09:00:00+00:00","sources":["web_search"],
+			"status":"listed","checked_at":"2026-12-20T10:00:00+00:00","decision":"core: country is Iraq","channel":{"kind":"core","status":"listed"},
+			"relevance_score":`+tc.score+`,"relevance_rules":["region-IQ","phone-964"],"relevance_keywords":[],"evidence":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := msgs[0].Msg.(*discoveryv1.Candidate).GetRelevance()
+		if r == nil || r.GetRelevant() != tc.relevant || r.Score == nil || len(r.GetMatchedRules()) != 2 || r.GetMatchedRules()[0] != "region-IQ" {
+			t.Errorf("score %s: relevance %v", tc.score, r)
+		}
+	}
+}

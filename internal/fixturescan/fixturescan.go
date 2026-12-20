@@ -87,8 +87,20 @@ var rules = []rule{
 		return allowedURLCredentials[v]
 	}},
 	{name: "email-address", re: emailRe, group: 1, allowed: allowedEmailDomain},
-	{name: "phone-number", re: intlPhoneRe},
-	{name: "phone-number", re: iraqPhoneRe, group: 1},
+	{name: "phone-number", re: intlPhoneRe, allowed: placeholderPhone},
+	{name: "phone-number", re: iraqPhoneRe, group: 1, allowed: placeholderPhone},
+}
+
+// A phone number whose last seven digits are all zeros is a placeholder
+// (+964 770 000 0000, 07700000000): tests may use it.
+func placeholderPhone(v string) bool {
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, v)
+	return strings.HasSuffix(digits, "0000000")
 }
 
 // ScanReader scans text from r and reports findings using path as the label.

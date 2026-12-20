@@ -31,6 +31,7 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/iraq"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/jsonx"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
@@ -544,6 +545,13 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 	return fresh, nil
 }
 
+func nonNilStrings(xs []string) []string {
+	if xs == nil {
+		return []string{}
+	}
+	return xs
+}
+
 func nz(s string) *string {
 	if s == "" {
 		return nil
@@ -712,6 +720,31 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 		subs = ch.Channel.Subscribers.Min
 	}
 	d := Classify(ch.About.Country, own, recent, hitTitles, match, subs, newest, r.now())
+	// The Iraq filter (the owner, 20 December): its signals and score go out
+	// with the decision, and order the crawl (low scores last).
+	ownText := ch.Channel.Title + "\n" + ch.Channel.Description + "\n" + ch.Channel.Keywords + "\n" + ch.About.Description
+	rules := iraq.Signals(ch.About.Country, append([]string{ownText}, recent...)...)
+	share := 0.0
+	if len(recent) > 0 {
+		m := 0
+		for _, t := range recent {
+			if match(t) {
+				m++
+			}
+		}
+		share = float64(m) / float64(len(recent))
+	}
+	if share*100 >= CoreSharePct {
+		rules = append(rules, iraq.RuleShare)
+	}
+	allText := strings.Join(append(append([]string{ownText}, recent...), hitTitles...), "\n")
+	_, matched := r.Write.Match(allText)
+	kwIDs := r.Write.ContractIDs(allText, matched)
+	score := iraq.Score(rules, len(kwIDs), share)
+	if _, err := r.Pool.Exec(ctx, `UPDATE candidates SET relevance_score = $2, relevance_rules = $3, relevance_keywords = $4
+		WHERE channel_id = $1`, id, score, nonNilStrings(rules), nonNilStrings(kwIDs)); err != nil {
+		return time.Time{}, err
+	}
 	if !d.List {
 		if err := r.decide(ctx, id, `UPDATE candidates SET status = 'no_match', checked_at = now(), decision = $2 WHERE channel_id = $1`,
 			id, d.Why); err != nil {
@@ -720,6 +753,9 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 		return r.now().Add(90 * 24 * time.Hour), nil // check again later (plan §5.4)
 	}
 	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: "discovery", Reason: d.Why})
+	if err == nil {
+		_, err = r.Pool.Exec(ctx, `UPDATE channels SET relevance_score = $2 WHERE id = $1 AND added_by = 'discovery'`, id, score)
+	}
 	if errors.Is(err, registry.ErrSuppressed) {
 		return time.Time{}, nil
 	}

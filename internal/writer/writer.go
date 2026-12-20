@@ -62,6 +62,15 @@ func (w *Writer) Match(texts ...string) (bool, []string) {
 	return w.KW.Matcher().Match(strings.Join(texts, "\n"))
 }
 
+// ContractIDs gives the contract's keyword IDs for what Match matched in
+// text (none without a matcher).
+func (w *Writer) ContractIDs(text string, matched []string) []string {
+	if w.KW == nil || len(matched) == 0 {
+		return nil
+	}
+	return w.KW.Matcher().ContractIDs(text, matched)
+}
+
 func count(c ytparse.Count) (*int64, *string) {
 	if !c.OK {
 		return nil, nil

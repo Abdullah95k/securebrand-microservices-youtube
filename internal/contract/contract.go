@@ -136,6 +136,8 @@ func (m *Mapper) Map(r outbox.Row) ([]Message, error) {
 		msgs, err = b.author()
 	case outbox.KindCandidate:
 		msgs, err = b.candidate()
+	case outbox.KindXCandidate:
+		msgs, err = b.xcandidate()
 	case outbox.KindCoverage:
 		msgs, err = b.coverage()
 	case outbox.KindMedia:

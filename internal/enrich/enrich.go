@@ -26,6 +26,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/xlinks"
 )
 
 // Enricher reads commenter profiles.
@@ -109,7 +110,16 @@ func (e *Enricher) enrich(ctx context.Context, j queue.Job) (time.Time, error) {
 			id, now, nz(ch.Channel.Handle), nz(ch.Channel.Title), nz(ch.Channel.AvatarURL)); err != nil {
 			return err
 		}
-		_, err := ev.Content(ctx, tx, outbox.Authors, id) // the commenter's profile (fix 12)
+		if _, err := ev.Content(ctx, tx, outbox.Authors, id); err != nil { // the commenter's profile (fix 12)
+			return err
+		}
+		// Accounts on the other collectors' platforms in the commenter's
+		// links and description go to them as candidates (owner, 20 December).
+		urls := make([]string, 0, len(ch.About.Links))
+		for _, l := range ch.About.Links {
+			urls = append(urls, l.URL)
+		}
+		_, err := xlinks.Record(ctx, tx, ev, id, xlinks.InProfile, xlinks.Find(urls, desc), now)
 		return err
 	})
 	if err != nil {

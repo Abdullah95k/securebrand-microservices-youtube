@@ -128,6 +128,42 @@ func (b *builder) candidate() ([]Message, error) {
 	return []Message{{Topic: TopicCandidate, Key: id, Msg: m}}, nil
 }
 
+// platformLinkRow is a platform_links row (package xlinks).
+type platformLinkRow struct {
+	Ref       string    `json:"ref"`
+	Platform  string    `json:"platform"`
+	Handle    *string   `json:"handle"`
+	NativeID  *string   `json:"native_id"`
+	URL       string    `json:"url"`
+	ChannelID string    `json:"channel_id"`
+	FoundIn   string    `json:"found_in"`
+	FirstSeen time.Time `json:"first_seen"`
+}
+
+// xcandidate: discovery.candidate for another collector, an account on its
+// platform seen on YouTube (the owner, 20 December: discovery made more
+// complete). The evidence is the YouTube channel it was on.
+func (b *builder) xcandidate() ([]Message, error) {
+	var r platformLinkRow
+	if err := b.decode(&r); err != nil {
+		return nil, err
+	}
+	ref := &contentv1.AccountRef{Platform: r.Platform, Handle: deref(r.Handle), NativeId: deref(r.NativeID), Url: r.URL}
+	if ref.NativeId != "" {
+		ref.Id = r.Platform + ":account:" + ref.NativeId
+	}
+	via := map[string]string{"about": "about_panel", "description": "channel_description", "profile": "commenter_profile"}[r.FoundIn]
+	m := &discoveryv1.Candidate{
+		EventId: eventID("xcandidate", r.Ref, b.row.ObservedAt.UnixMicro()), TargetPlatform: r.Platform,
+		Account: ref, FoundAt: timestamppb.New(r.FirstSeen), FoundBy: "yts", SourcePlatform: Platform,
+		Source:     discoveryv1.Source_SOURCE_PROFILE_LINK,
+		Evidence:   []*discoveryv1.Evidence{{Url: channelURL(r.ChannelID), Via: via}},
+		Provenance: b.provenance(contentv1.Acquisition_ACQUISITION_SCRAPED_LOGGED_OUT),
+		Outcome:    discoveryv1.Outcome_OUTCOME_PENDING,
+	}
+	return []Message{{Topic: TopicCandidate, Key: r.Ref, Msg: m}}, nil
+}
+
 type coverageRow struct {
 	Hour     time.Time `json:"hour"`
 	Kind     string    `json:"kind"`

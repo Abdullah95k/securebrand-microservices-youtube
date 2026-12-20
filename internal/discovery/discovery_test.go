@@ -159,8 +159,9 @@ func TestSearchFindsCandidatesAndListsThem(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND kind = 'core' AND tier = 'B' AND added_by = 'discovery'`, chCore); n != 1 {
-		t.Error("the Iraq channel is core, tier B by its 250K subscribers")
+	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND kind = 'core' AND tier = 'B' AND added_by = 'discovery'
+		AND score >= 0.72 AND score < 0.80`, chCore); n != 1 {
+		t.Error("the Iraq channel is core, tier B by its channel score (250K subscribers)")
 	}
 	// The Iraq filter: the country gives region-IQ and a score over the low
 	// mark, on the candidate and the channel (the owner, 20 December).

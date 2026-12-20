@@ -942,9 +942,8 @@ Instagram's D-055).
 - **The check that admits a candidate is unchanged** (the country on its About panel is Iraq, its own page matches the
   keywords, or any of its recent or found items match). Candidates still under check are not collected.
 - **An admitted channel is a core channel** when its country is Iraq, its own page matches, or **at least 10%** of its recent
-  uploads (the first page of its Videos tab) match; before D-076 that share was 30%. A core channel is tiered by size and
-  activity like a listed one (A from 1M subscribers, B from 100K, C below, D if nothing was uploaded in 180 days) and gets the
-  same jobs: channel page, feed and tab checks, posts, playlists, every video with its comments, and the full backfill.
+  uploads (the first page of its Videos tab) match; before D-076 that share was 30%. A core channel is tiered by its channel score
+  (§28) and gets the same jobs as a listed one: channel page, feed and tab checks, posts, playlists, every video with its comments, and the full backfill.
 - **Below 10% it is a mention channel** (tier M), as before: its Iraq-related uploads are collected in full, the rest only
   noted; no tab checks, no backfill.
 - **A mention channel moves to core once it reaches 10%.** Each feed check counts how many of the feed's latest uploads (about
@@ -1057,4 +1056,31 @@ Candidate.relevance. Low-relevance channels are kept but crawled last".
   channel keeps its score (`channels.relevance_score`).
 - **Crawled last:** within each priority, the jobs of a discovered channel scoring under 0.3 go after everyone else's,
   whatever its tier (queue rank 3). It is still collected; a better score moves it back.
+
+## 28. The channel score and tiers
+
+The owner, 20 December: "a channel score (reach, relevance, activity) and tiers, so the crawl budget goes to the best
+channels and dormant ones move down".
+
+- **The score** is 0 to 1, from three parts:
+  - **reach** (weight 0.6): subscribers on a log scale. 1K is 0.43, 100K is 0.71, 1M is 0.86, 10M is 1.
+  - **relevance** (weight 0.2): the Iraq filter's score (§27) doubled, at most 1. The country alone counts as fully Iraqi;
+    a +964 number alone counts as 0.6. A channel the owner listed, or one listed before the filter, counts as 1.
+  - **activity** (weight 0.2): how recent the newest upload is (two weeks 1, a month 0.75, three months 0.5, six months
+    0.25), averaged with how often it uploads (12 or more in 90 days is 1). It is 0.5 while no upload is known.
+- **The tier** comes from the score: A at 0.80 or more, B at 0.72 or more, C below. A channel with nothing uploaded in
+  180 days is D, whatever its score. Examples:
+  - a 150K channel uploading weekly, clearly Iraqi: A (it was B by size);
+  - a 10K channel uploading daily: B (was C);
+  - a 1M channel quiet for four months: B (was A);
+  - a 150K channel quiet for two months: C (was B).
+- **When:** at admission (discovery's check, and a mention channel made core), and weekly for every listed core channel
+  (the "tiers" task). Only a score that changed is written.
+- **Tiers set by hand stay** (`ytcollect channels set`). Their score is still kept, so you can see what it would give.
+  Mention channels stay tier M.
+- **Where to see it:** `ytcollect channels list` has a SCORE column. The score is not sent in `yt.channel.v1`; the tier is,
+  as before.
+- **What it costs:** tier A and B channels are refreshed more often (§6). Active, clearly Iraqi channels move up and quiet
+  ones move down, so the total should stay close to the tiers by size. Watch `yt_freshness_debt_hours` after the first
+  weekly run.
 

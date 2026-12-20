@@ -195,12 +195,13 @@ type Channel struct {
 	AddedBy     string
 	FirstSeen   time.Time
 	LastChecked *time.Time
+	Score       *float64 // the channel score (core channels; package discovery)
 }
 
 // Channels returns the channels with the given status ("" = all), largest
 // tiers first.
 func Channels(ctx context.Context, q db.Querier, status string) ([]Channel, error) {
-	rows, err := q.Query(ctx, `SELECT id, COALESCE(handle, ''), COALESCE(title, ''), kind, tier, status, added_by, first_seen, last_checked
+	rows, err := q.Query(ctx, `SELECT id, COALESCE(handle, ''), COALESCE(title, ''), kind, tier, status, added_by, first_seen, last_checked, score
 		FROM channels WHERE ($1 = '' OR status = $1) ORDER BY tier, id`, status)
 	if err != nil {
 		return nil, err
@@ -208,7 +209,7 @@ func Channels(ctx context.Context, q db.Querier, status string) ([]Channel, erro
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Channel, error) {
 		var c Channel
 		var tier string
-		err := r.Scan(&c.ID, &c.Handle, &c.Title, &c.Kind, &tier, &c.Status, &c.AddedBy, &c.FirstSeen, &c.LastChecked)
+		err := r.Scan(&c.ID, &c.Handle, &c.Title, &c.Kind, &tier, &c.Status, &c.AddedBy, &c.FirstSeen, &c.LastChecked, &c.Score)
 		c.Tier = policy.Tier(tier)
 		return c, err
 	})
@@ -216,7 +217,7 @@ func Channels(ctx context.Context, q db.Querier, status string) ([]Channel, erro
 
 // Get returns one channel.
 func Get(ctx context.Context, q db.Querier, id string) (Channel, error) {
-	all, err := q.Query(ctx, `SELECT id, COALESCE(handle, ''), COALESCE(title, ''), kind, tier, status, added_by, first_seen, last_checked
+	all, err := q.Query(ctx, `SELECT id, COALESCE(handle, ''), COALESCE(title, ''), kind, tier, status, added_by, first_seen, last_checked, score
 		FROM channels WHERE id = $1`, id)
 	if err != nil {
 		return Channel{}, err
@@ -224,7 +225,7 @@ func Get(ctx context.Context, q db.Querier, id string) (Channel, error) {
 	return pgx.CollectExactlyOneRow(all, func(r pgx.CollectableRow) (Channel, error) {
 		var c Channel
 		var tier string
-		err := r.Scan(&c.ID, &c.Handle, &c.Title, &c.Kind, &tier, &c.Status, &c.AddedBy, &c.FirstSeen, &c.LastChecked)
+		err := r.Scan(&c.ID, &c.Handle, &c.Title, &c.Kind, &tier, &c.Status, &c.AddedBy, &c.FirstSeen, &c.LastChecked, &c.Score)
 		c.Tier = policy.Tier(tier)
 		return c, err
 	})

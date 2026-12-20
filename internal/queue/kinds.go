@@ -19,4 +19,5 @@ const (
 	KindCandidate    = "candidate"     // a channel discovery found: is it Iraq-relevant?
 	KindSearch       = "search"        // one search term on the website (and the official API for priority keywords)
 	KindMedia        = "media"         // a thumbnail, avatar or banner ("thumb:<video>", "avatar:<channel>", …)
+	KindHandIn       = "handin"        // a handle or address another collector found: resolved, then the candidate check
 )

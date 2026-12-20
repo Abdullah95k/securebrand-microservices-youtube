@@ -30,7 +30,12 @@ type candidateRow struct {
 	Status     string     `json:"status"`
 	CheckedAt  *time.Time `json:"checked_at"`
 	Decision   *string    `json:"decision"`
-	Channel    *struct {
+	// Who handed it in (another collector), from which platform and how
+	// they found it (the contract's Source name).
+	HandoffBy     *string `json:"handoff_by"`
+	HandoffFrom   *string `json:"handoff_from"`
+	HandoffSource *string `json:"handoff_source"`
+	Channel       *struct {
 		Kind   string `json:"kind"`
 		Status string `json:"status"`
 	} `json:"channel"`
@@ -67,6 +72,8 @@ func candidateSource(sources []string) discoveryv1.Source {
 		return discoveryv1.Source_SOURCE_OFFICIAL_API_SEARCH
 	case "commenter":
 		return discoveryv1.Source_SOURCE_COMMENTER
+	case "handoff":
+		return discoveryv1.Source_SOURCE_PROFILE_LINK
 	}
 	return discoveryv1.Source_SOURCE_RELATED
 }
@@ -93,6 +100,14 @@ func (b *builder) candidate() ([]Message, error) {
 	}
 	if apiOnly {
 		m.Provenance.TermsExpireAt = timestamppb.New(c.FirstFound.Add(apiTermsAge))
+	}
+	// Handed in by another collector: the outcome says who found it, where
+	// and how (the owner, 20 December: discovery made more complete).
+	if len(c.Sources) > 0 && c.Sources[0] == "handoff" && deref(c.HandoffBy) != "" {
+		m.FoundBy, m.SourcePlatform = deref(c.HandoffBy), deref(c.HandoffFrom)
+		if v, ok := discoveryv1.Source_value[deref(c.HandoffSource)]; ok && v != 0 {
+			m.Source = discoveryv1.Source(v)
+		}
 	}
 	day := 86400
 	for _, e := range c.Evidence {

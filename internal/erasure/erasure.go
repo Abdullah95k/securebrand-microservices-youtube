@@ -251,6 +251,7 @@ func (s *Service) Erase(ctx context.Context, reqID int64, kind, id string) error
 			{"facebook links", `DELETE FROM fb_candidates WHERE channel_id = $1`},
 			{"platform links", `DELETE FROM platform_links WHERE channel_id = $1`},
 			{"channel inputs", `DELETE FROM channel_inputs WHERE channel_id = $1`},
+			{"handed-in inputs", `DELETE FROM candidate_inputs WHERE channel_id = $1`},
 			{"jobs", `DELETE FROM schedule WHERE channel_id = $1 OR entity_id = $1`},
 			{"channel", `DELETE FROM channels WHERE id = $1`},
 		}
@@ -374,6 +375,7 @@ func (s *Service) Audit(ctx context.Context) (AuditResult, error) {
 		{privacy.Post, `SELECT entity_id FROM media WHERE kind = 'post_image'`},
 		{privacy.Channel, `SELECT channel_id FROM fb_candidates`},
 		{privacy.Channel, `SELECT channel_id FROM platform_links`},
+		{privacy.Channel, `SELECT channel_id FROM candidate_inputs WHERE channel_id IS NOT NULL`},
 		{privacy.Author, `SELECT channel_id FROM platform_links WHERE found_in = 'profile'`},
 		{privacy.Video, `SELECT entity_id FROM webhook_events WHERE type = 'video.relevant'`},
 		{privacy.Post, `SELECT entity_id FROM webhook_events WHERE type = 'post.relevant'`},

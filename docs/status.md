@@ -289,6 +289,10 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Candidates from the other collectors (the owner, 20 December): the relay reads `discovery.candidate.v1` aimed at yt (new
+  consumer group `yts-discovery`; needs read access) and hands them to the candidate check. Migration `0023` adds
+  `candidates.handoff_by`, `handoff_from`, `handoff_source` and the table `candidate_inputs` (yts's own); new job kind
+  `handin`; chart values `relay.discovery.handIn` (on) and `relay.discovery.group`. Runbook §23.
 - Cross-platform hand-offs (the owner, 20 December): migration `0022` adds the table `platform_links` (yts's own). Accounts
   on Facebook, Instagram and TikTok seen in channels' About links and descriptions and in commenters' profiles go out
   once each as `discovery.candidate.v1` (target fb, ig or tt; source PROFILE_LINK). New outbox kind `xcandidate`, with no

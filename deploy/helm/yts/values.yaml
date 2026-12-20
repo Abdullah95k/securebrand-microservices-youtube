@@ -231,8 +231,12 @@ relay:
   # keyword on the shared list) join yts's keywords: matched and searched;
   # an ambiguous one counts only beside another keyword. Its candidate
   # scores (analysis.candidate_score.v1) order the waiting candidate checks:
-  # high first, low last; nothing is dropped. Needs read access to both
-  # topics for the group (the master granted it, 20 December). Runbook §30.
+  # high first, low last; nothing is dropped. Its discovered keywords
+  # (analysis.discovered_keywords.v1: extra terms found next to the tracked
+  # brands, D-094) are matched and searched like variants at lower trust:
+  # after the list's terms, best score first, until they expire. Needs read
+  # access to the three topics for the group (the master granted it, 20
+  # December). Runbook §30.
   analysis:
     enabled: true
     group: yts-analysis

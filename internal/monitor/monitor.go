@@ -93,6 +93,9 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 			`SELECT count(*) FROM analysis_variant_sets`, nil, nil},
 		{"yt_analysis_variants", "Analysis's keyword spellings, by whether they count only beside another keyword.",
 			`SELECT CASE WHEN ambiguous THEN 'ambiguous' ELSE 'plain' END, count(*) FROM analysis_variants GROUP BY 1`, nil, []string{"type"}},
+		{"yt_discovered_keywords", "Analysis's discovered keywords (analysis.discovered_keywords.v1): active and plain, active and ambiguous (counted only beside another keyword), or expired.",
+			`SELECT CASE WHEN NOT pinned AND expires_at <= now() THEN 'expired' WHEN ambiguous THEN 'ambiguous' ELSE 'plain' END, count(*)
+			FROM discovered_keywords GROUP BY 1`, nil, []string{"state"}},
 		{"yt_candidate_scores", "Discovery candidates analysis has scored (analysis.candidate_score.v1), by band.",
 			`SELECT COALESCE(band, CASE WHEN score >= 0.7 THEN 'high' WHEN score < 0.3 THEN 'low' ELSE 'medium' END), count(*)
 			FROM candidate_scores GROUP BY 1`, nil, []string{"band"}},

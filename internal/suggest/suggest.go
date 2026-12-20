@@ -181,7 +181,7 @@ func Mine(ctx context.Context, pool *pgxpool.Pool, now time.Time) ([]Term, error
 
 func knownTerms(ctx context.Context, pool *pgxpool.Pool) (map[string]bool, error) {
 	rows, err := pool.Query(ctx, `SELECT normalized FROM keyword_variants UNION SELECT normalized FROM analysis_variants
-		UNION SELECT normalized FROM keyword_suggestions WHERE status = 'rejected'`)
+		UNION SELECT normalized FROM discovered_keywords UNION SELECT normalized FROM keyword_suggestions WHERE status = 'rejected'`)
 	if err != nil {
 		return nil, err
 	}

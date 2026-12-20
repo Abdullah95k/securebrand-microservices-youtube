@@ -3,7 +3,7 @@ module github.com/Abdullah95k/securebrand-microservices-youtube
 go 1.27.5
 
 require (
-	github.com/abdullah95k/securebrand-contracts v1.5.0
+	github.com/abdullah95k/securebrand-contracts v1.7.0
 	github.com/anthropics/anthropic-sdk-go v1.82.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/twmb/franz-go v1.22.2

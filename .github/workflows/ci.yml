@@ -192,6 +192,7 @@ jobs:
           # The relay: off in the production values (the pilot has no Kafka), there when switched on.
           if grep -q 'name: yts-relay$' out/production.yaml; then echo "the relay must be off in values-production.yaml"; exit 1; fi
           grep -q 'name: yts-relay$' out/everything.yaml || { echo "relay.enabled=true rendered no relay"; exit 1; }
+          grep -q -- '-discovery-handin=true' out/everything.yaml || { echo "the relay must take the other collectors' candidates by default"; exit 1; }
           # Facebook discovery (D-065): off unless switched on; then the scheduler has its address and key file.
           if grep -q -- '-fb-url=' out/production.yaml; then echo "facebook discovery must be off in values-production.yaml"; exit 1; fi
           grep -q -- '-fb-url=https://fbs.invalid' out/everything.yaml || { echo "fbDiscovery.enabled=true gave the scheduler no -fb-url"; exit 1; }

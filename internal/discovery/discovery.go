@@ -75,6 +75,7 @@ func (r *Runner) Handlers() map[string]worker.Handler {
 	return map[string]worker.Handler{
 		queue.KindSearch:    r.search,
 		queue.KindCandidate: r.candidate,
+		queue.KindHandIn:    r.handIn,
 	}
 }
 

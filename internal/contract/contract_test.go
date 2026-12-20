@@ -490,3 +490,30 @@ func TestCrossPlatformCandidates(t *testing.T) {
 		}
 	}
 }
+
+// A candidate another collector handed in: the outcome says who found it,
+// on which platform and how (the owner, 20 December).
+func TestHandedInCandidate(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	msgs, err := m.Map(row("candidate", "UCfakeCAND00000000000002", "UCfakeCAND00000000000002",
+		`{"channel_id":"UCfakeCAND00000000000002","first_found":"2026-12-20T09:00:00+00:00","sources":["handoff"],"status":"new",
+		"handoff_by":"igs","handoff_from":"ig","handoff_source":"SOURCE_MENTION","evidence":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := msgs[0].Msg.(*discoveryv1.Candidate)
+	if c.GetTargetPlatform() != "yt" || c.GetFoundBy() != "igs" || c.GetSourcePlatform() != "ig" ||
+		c.GetSource() != discoveryv1.Source_SOURCE_MENTION || c.GetOutcome() != discoveryv1.Outcome_OUTCOME_PENDING {
+		t.Errorf("handed-in candidate %v", c)
+	}
+	// Without a known source name: a profile link.
+	msgs, err = m.Map(row("candidate", "UCfakeCAND00000000000002", "UCfakeCAND00000000000002",
+		`{"channel_id":"UCfakeCAND00000000000002","first_found":"2026-12-20T09:00:00+00:00","sources":["handoff"],"status":"new",
+		"handoff_by":"fbs","handoff_from":"fb","handoff_source":"SOURCE_NOT_A_NAME","evidence":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := msgs[0].Msg.(*discoveryv1.Candidate); c.GetSource() != discoveryv1.Source_SOURCE_PROFILE_LINK || c.GetFoundBy() != "fbs" {
+		t.Errorf("unknown source %v", c)
+	}
+}

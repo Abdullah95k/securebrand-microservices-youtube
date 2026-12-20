@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
@@ -15,11 +16,13 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/contract"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/handin"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/handoff"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ops"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/relay"
 )
 
@@ -43,6 +46,8 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	mediaKeep := fs.Duration("media-keep", handoff.DefaultKeep, "an announced image's deadline: deleted then even without every acknowledgement (at least 24h)")
 	mediaGroup := fs.String("media-group", "yts-media", "the Kafka consumer group that reads the acknowledgements")
 	mediaConsumers := fs.String("media-consumers", strings.Join(contract.DefaultConsumers, ","), "the consumers that must acknowledge each image, comma-separated")
+	handIn := fs.Bool("discovery-handin", true, "take the candidates the other collectors found on YouTube (discovery.candidate.v1 aimed at yt) into the candidate check")
+	handInGroup := fs.String("discovery-group", handin.DefaultGroup, "the Kafka consumer group that reads the other collectors' candidates")
 	mediaKinds := fs.String("media-kinds", strings.Join(media.HandoffKinds, ","), "the images handed off and deleted once analysed, comma-separated: thumb, avatar, banner, post_image, author_avatar")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -122,6 +127,57 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 		// Only the relay holding the lease hands images off.
 		r.Lead = func(ctx context.Context) { h.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) }) }
 		log.Info("media hand-off on", "kinds", kinds, "consumers", consumers, "keep", *mediaKeep, "group", *mediaGroup)
+	}
+
+	// Candidates the other collectors found on YouTube (the owner, 20
+	// December: discovery made more complete), read while this relay holds
+	// the lease, beside the media hand-off.
+	// Without the privacy key the suppression list can't be checked, so the
+	// hand-in stays off; sending events never depends on it.
+	var keyer *privacy.Keyer
+	if *handIn {
+		keyer, err = privacy.LoadKeyer(pathFromEnv(EnvPrivacyKeyFile, DefaultPrivacyKeyFile))
+		if err != nil {
+			log.Warn("candidates from the other collectors are off: the privacy key can't be read (the suppression check needs it)", "err", err)
+		}
+	}
+	if *handIn && keyer != nil {
+		sup := privacy.NewSuppressor(keyer)
+		if err := sup.Refresh(ctx, pool); err != nil {
+			return fmt.Errorf("suppression list: %w", err)
+		}
+		copts, err := cfg.ConsumerOptions(*handInGroup, handin.Topic)
+		if err != nil {
+			return err
+		}
+		c := &handin.Consumer{Pool: pool, Sup: sup, Log: log}
+		mediaLead := r.Lead
+		r.Lead = func(ctx context.Context) {
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				t := time.NewTicker(10 * time.Minute)
+				defer t.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-t.C:
+						if err := sup.Refresh(ctx, pool); err != nil && ctx.Err() == nil {
+							log.Warn("refreshing the suppression list failed", "err", err)
+						}
+					}
+				}
+			}()
+			if mediaLead != nil {
+				wg.Add(1)
+				go func() { defer wg.Done(); mediaLead(ctx) }()
+			}
+			c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
+			wg.Wait()
+		}
+		log.Info("candidates from the other collectors on", "group", *handInGroup)
 	}
 
 	log.Info("relay starting", "brokers", len(cfg.Brokers), "tls", cfg.TLS, "batch", *batch, "canary", *canary, "transactions", *transactions)

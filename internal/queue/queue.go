@@ -235,6 +235,7 @@ var maxFailures = map[string]int{
 	KindEnrich:    5,
 	KindCandidate: 6,
 	KindResolve:   6,
+	KindHandIn:    6,
 }
 
 // MaxFailures is the limit for a job kind.

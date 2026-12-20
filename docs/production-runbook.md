@@ -972,3 +972,20 @@ The owner, 20 December: "Lets make the discovery more complete by doing all your
 - **Erasure:** erasing a channel or a commenter deletes the accounts found on it and their unsent events.
 - **Facebook links to fbs (§19)** go on as before, beside this.
 
+## 23. Candidates from the other collectors
+
+The owner, 20 December: discovery made more complete, and "All types of discovery should always be on".
+
+- **What comes in:** `discovery.candidate.v1` events that fbs, igs or tks publish for YouTube (`target_platform` yt), such as a
+  channel linked from an Instagram bio. yts's relay reads them (consumer group `yts-discovery`, `relay.discovery`), while it
+  holds its lease. yts's own candidates and other platforms' are skipped.
+- **What happens:** a channel ID becomes a candidate (source `handoff`, who found it kept) and gets the usual candidate check
+  (P3). A handle or youtube.com address is first resolved (job `handin`, P3, one request), then the same. Listed and erased
+  channels are left alone. The outcome event names the collector that found it, its platform and how. There is no daily
+  limit (D-008).
+- **What it needs:** read access to `discovery.candidate.v1` for the group `yts-discovery` on the platform's Kafka. Without
+  it the relay logs "reading candidates from the other collectors failed" every 30 seconds and goes on sending as usual.
+- **To turn it off:** `relay.discovery.handIn: false`. It also stays off, with a warning in the relay's log, when the relay
+  can't read the privacy key: the suppression check needs it, and sending events never waits on it.
+- **Erasure:** erasing a channel deletes the handed-in inputs that resolved to it; the audit checks them.
+

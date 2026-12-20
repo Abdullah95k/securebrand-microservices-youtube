@@ -73,7 +73,7 @@ func (m *Meter) Totals() Totals {
 // yet, so they count as discovery; the rest have no channel.
 func PerChannel(kind string) bool {
 	switch kind {
-	case queue.KindCandidate, queue.KindSearch, queue.KindEnrich, queue.KindMedia, queue.KindResolve:
+	case queue.KindCandidate, queue.KindSearch, queue.KindEnrich, queue.KindMedia, queue.KindResolve, queue.KindHandIn:
 		return false
 	}
 	return true

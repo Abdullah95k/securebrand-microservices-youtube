@@ -199,6 +199,13 @@ relay:
     keep: 72h             # an announced image's deadline (at least 24h)
     group: yts-media      # the Kafka consumer group reading the acknowledgements
     consumers: [sb-analysis]
+  # Candidates the other collectors found on YouTube (discovery.candidate.v1
+  # aimed at yt) go to yts's candidate check (the owner, 20 December: all
+  # discovery on). Needs read access to discovery.candidate.v1 for the
+  # group. Runbook §23.
+  discovery:
+    handIn: true
+    group: yts-discovery
   extraArgs: []
   goMemLimit: 200MiB
   resources:

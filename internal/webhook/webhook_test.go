@@ -224,8 +224,15 @@ func TestOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := er.Handlers()[erasure.KindErasure](ctx, queue.Job{Kind: erasure.KindErasure, EntityID: itoa(id), Attempts: 1}); err != nil {
-		t.Fatal(err)
+	// Two passes; the erasure event comes after the second.
+	for pass := 0; pass < 2; pass++ {
+		if _, err := er.Handlers()[erasure.KindErasure](ctx, queue.Job{Kind: erasure.KindErasure, EntityID: itoa(id), Attempts: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(t, pool, `SELECT count(*) FROM webhook_events WHERE type = 'erasure'`); pass == 0 && n != 0 {
+			t.Error("the erasure event waits for the second pass")
+		}
+		_, _ = pool.Exec(ctx, `UPDATE erasure_requests SET first_pass_at = now() - interval '11 minutes' WHERE id = $1`, id)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM webhook_events WHERE entity_id = 'fakeWv1' OR channel_id = $1`, ch); n != 0 {
 		t.Error("the events naming the erased account must be gone")

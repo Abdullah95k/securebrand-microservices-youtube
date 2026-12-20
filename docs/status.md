@@ -289,6 +289,16 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Erasure follow-ups (the master, 20 December): (1) raw files under `yts/keep/` naming an erased account are rewritten
+  as the archive is: the profile parts go, the ID becomes the replacement where it appears, the videos, posts and
+  comments stay as written; a file holding nothing but the account's profile is deleted. New raw files naming one are
+  stored rewritten. The scheduler's new task `raw scrub` (every 10 minutes, `-raw-scrub-budget`, default 1,000 files)
+  reads each `keep/` file once and indexes the accounts it names by keyed hash; an erasure rewrites the files already
+  indexed at once. The raw bucket's key needs list and delete on `yts/keep/` too. (2) Each request runs twice, the
+  second pass 10 minutes after the first, and the plain ID is cleared only after it; the daily audit is not relied on.
+  The worker, relay and push receiver now reload the suppression list every minute (the relay did every 10 minutes,
+  the push receiver hourly). A request waiting for its second pass keeps one tombstone in the outbox, not two. Schema:
+  migration 0034 adds `erasure_requests.first_pass_at` and the tables `raw_files` and `raw_accounts`. Runbook §4, §8.
 - Personal-data erasure (the owner, D-098; contracts v1.8.0): the relay reads `lifecycle.erasure.v1` (group
   `yts-erasure`, YouTube accounts only). An erased account's profile and its history, profile pictures and banners,
   badges, the links and accounts found on its page and its candidate are deleted. Its videos, posts, playlists, comments

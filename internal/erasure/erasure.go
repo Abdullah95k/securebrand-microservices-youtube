@@ -3,15 +3,19 @@
 // Since the owner's D-098 (20 December) a request comes from the client
 // service on lifecycle.erasure.v1 and names a YouTube account and its
 // replacement: the account's personal data is deleted and its content is
-// kept under the replacement (personal.go, consumer.go). Each step is
-// logged in erasure_audit with row counts only (no personal data), and the
-// request's raw target is cleared once done (only its keyed hash stays).
+// kept under the replacement (personal.go, consumer.go), in the database
+// and in the raw files kept for good (rawscrub). Each request runs twice:
+// again SecondPass after the first, once every replica's suppression list
+// has refreshed, for what a replica stored meanwhile. Each step is logged
+// in erasure_audit with row counts only (no personal data), and the
+// request's raw target is cleared after the second pass (only its keyed
+// hash stays).
 //
-// A daily audit checks that nothing on the suppression list is in the
-// database, and erases again whatever came back (for example after a backup
-// was restored): personal data for an account erased under D-098,
-// everything for an entry made before it (the older delete-everything
-// erasure, kept only for those entries).
+// A daily audit (which production may pause) checks that nothing on the
+// suppression list is in the database, and erases again whatever came back
+// (for example after a backup was restored): personal data for an account
+// erased under D-098, everything for an entry made before it (the older
+// delete-everything erasure, kept only for those entries).
 //
 // Optional time-based retention and redaction of deleted comments run only
 // if switched on (they are off: everything is kept, D18, D26).
@@ -30,12 +34,19 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/webhook"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 )
 
 // KindErasure is the job that carries out a request (entity: request ID).
 const KindErasure = "erasure"
+
+// SecondPass is how long after its first pass a request runs again (the
+// master, 20 December: "Run each request a second time about 10 minutes
+// after the first, after every replica's suppression list has refreshed").
+// Every process that stores data refreshes its list at least every minute.
+const SecondPass = 10 * time.Minute
 
 // Service runs erasures.
 type Service struct {
@@ -44,6 +55,9 @@ type Service struct {
 	Sup   *privacy.Suppressor
 	Log   *slog.Logger
 	Media media.Store // stored images; nil: no storage configured
+	// Raw is the raw bucket: the files kept for good that name the
+	// account are rewritten. nil: no raw bucket configured.
+	Raw rawscrub.Store
 	// Now stamps the events of records published again; nil: time.Now.
 	Now func() time.Time
 	// Webhooks: tell the receiving systems about each erasure (an
@@ -59,8 +73,10 @@ func (s *Service) Handlers() map[string]worker.Handler {
 func (s *Service) run(ctx context.Context, j queue.Job) (time.Time, error) {
 	var kind, status string
 	var target, replacement *string
-	err := s.Pool.QueryRow(ctx, `SELECT kind, target, status, replacement FROM erasure_requests WHERE id = $1`, j.EntityID).
-		Scan(&kind, &target, &status, &replacement)
+	var since *float64 // seconds since the first pass, by the database's clock
+	err := s.Pool.QueryRow(ctx, `SELECT kind, target, status, replacement, EXTRACT(EPOCH FROM now() - first_pass_at)::float8
+		FROM erasure_requests WHERE id = $1`, j.EntityID).
+		Scan(&kind, &target, &status, &replacement, &since)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (status == "done" || status == "recorded") {
 		return time.Time{}, nil
 	}
@@ -79,9 +95,23 @@ func (s *Service) run(ctx context.Context, j queue.Job) (time.Time, error) {
 	if target == nil || replacement == nil {
 		return time.Time{}, errors.New("erasure: the request has no account or no replacement")
 	}
+	if since != nil {
+		if wait := SecondPass - time.Duration(*since*float64(time.Second)); wait > 0 {
+			return time.Now().Add(wait), nil // the second pass is not due yet
+		}
+	}
 	rep, err := s.runAccount(ctx, reqID, *target, *replacement)
 	if err != nil {
 		return time.Time{}, err
+	}
+	if since == nil {
+		// The first pass: again in SecondPass, for what a replica whose
+		// suppression list was not refreshed yet stored meanwhile.
+		if _, err := s.Pool.Exec(ctx, `UPDATE erasure_requests SET first_pass_at = now(), error = NULL WHERE id = $1`, j.EntityID); err != nil {
+			return time.Time{}, err
+		}
+		s.audit(ctx, reqID, "first pass done; second pass due", 1)
+		return time.Now().Add(SecondPass), nil
 	}
 	if s.Webhooks {
 		if err := webhook.Emit(ctx, s.Pool, webhook.Erasure, "erasure:"+j.EntityID, "",
@@ -93,6 +123,7 @@ func (s *Service) run(ctx context.Context, j queue.Job) (time.Time, error) {
 		WHERE id = $1`, j.EntityID); err != nil {
 		return time.Time{}, err
 	}
+	s.audit(ctx, reqID, "second pass done; account ID cleared", 1)
 	s.Log.Info("erasure done", "request", reqID)
 	return time.Time{}, nil
 }

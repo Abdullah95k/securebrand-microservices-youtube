@@ -32,6 +32,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/sched"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/secrets"
@@ -253,8 +254,12 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	fbURL := fs.String("fb-url", "", "the Facebook collector's API address: send it the Facebook links of listed channels (D-065; empty: off)")
 	fbKeyFile := fs.String("fb-key-file", "/etc/yts-fb-discovery/key", "the file holding the Facebook collector's API key (with -fb-url)")
 	fbDaily := fs.Int("fb-daily", fbdisc.DefaultDaily, "most new Facebook links sent a day (UTC); -1: no daily limit")
+	rawBudget := fs.Int("raw-scrub-budget", rawscrub.DefaultBudget, "most raw files the raw scrub reads every 10 minutes")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *rawBudget < 1 {
+		return fmt.Errorf("scheduler: -raw-scrub-budget must be at least 1")
 	}
 	var fb *fbdisc.Sender
 	if *fbURL != "" {
@@ -347,6 +352,9 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			_, err = a.Scrub(ctx)
 			return err
 		}},
+		// D-098 follow-up: raw files naming an erased account are rewritten,
+		// whether the daily privacy audit runs or not.
+		{Name: "raw scrub", Every: 10 * time.Minute, Run: func() error { return rawScrub(ctx, pool, log, *rawBudget) }},
 		{Name: "retention", Every: 24 * time.Hour, Run: func() error {
 			r, err := privacy.LoadRetention(ctx, pool)
 			if err != nil || r.Forever() && !r.RedactDeletedComments {

@@ -8,13 +8,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawstore"
 )
 
 func TestOpenRawStore(t *testing.T) {
 	dir := t.TempDir()
+	k, _ := privacy.NewKeyer([]byte("test-secret-0123456789abcdef-0123456789"))
+	sup := privacy.NewSuppressor(k)
 	t.Setenv(EnvRawStorageFile, filepath.Join(dir, "missing.json"))
-	if s, err := openRawStore(quietLog, 0.01, false, nil); err != nil || s != nil {
+	if s, _, err := openRawStore(quietLog, 0.01, false, nil, sup); err != nil || s != nil {
 		t.Fatalf("no settings file: store %v, err %v; want off", s, err)
 	}
 	objects := filepath.Join(dir, "objects")
@@ -23,9 +27,12 @@ func TestOpenRawStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(EnvRawStorageFile, settings)
-	s, err := openRawStore(quietLog, 1, false, nil)
+	s, objects2, err := openRawStore(quietLog, 1, false, nil, sup)
 	if err != nil || s == nil {
 		t.Fatalf("store %v, err %v", s, err)
+	}
+	if _, ok := objects2.(rawscrub.Store); !ok {
+		t.Errorf("the raw bucket (%T) can't be listed: erasures can't reach its files", objects2)
 	}
 	stop := s.Start(5 * time.Second)
 	ref := s.Capture(context.Background(), rawstore.Record{At: time.Now(), Endpoint: "browse"}, []byte(`{}`), "")
@@ -39,7 +46,7 @@ func TestOpenRawStore(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`{"type": "s3", "endpoint": "http://example.com", "region": "x", "bucket": "b"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openRawStore(quietLog, 0.01, false, nil); err == nil {
+	if _, _, err := openRawStore(quietLog, 0.01, false, nil, sup); err == nil {
 		t.Error("bad settings must stop the worker")
 	}
 }

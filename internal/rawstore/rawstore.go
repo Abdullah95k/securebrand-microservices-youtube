@@ -14,19 +14,20 @@
 // The object's reference (raw_ref) goes back with the response, into
 // parse_failures, and later into each event's provenance (fix 12).
 //
+// A response naming an account erased under D-098 is stored rewritten
+// (erase.go); one holding nothing but its profile is not stored.
+//
 // Uploads run in the background: a slow bucket never slows collection.
 // When the queue is full, a failure waits a little for room and a
 // 30-day file is dropped (and counted).
 package rawstore
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	mrand "math/rand/v2"
@@ -81,9 +82,15 @@ type Options struct {
 	Queue         int           // uploads waiting (default 256; about 50 KB each)
 	RetryWait     time.Duration // before the second and third try (default 1 s, then 2 s)
 	Log           *slog.Logger
-	// OnResult counts each object: class, then "stored", "failed" or
-	// "dropped", and its size. nil = none.
+	// OnResult counts each object: class, then "stored", "failed",
+	// "dropped" or "erased" (nothing but an erased account's profile), and
+	// its size. nil = none.
 	OnResult func(class, result string, bytes int)
+	// Erased gives an erased account's replacement ("" for any other
+	// account), and Erasing tells whether any account is erased: responses
+	// naming one are stored rewritten (the owner's D-098). nil: none.
+	Erased  func(channelID string) string
+	Erasing func() bool
 }
 
 type upload struct {
@@ -206,6 +213,10 @@ func (s *Store) Capture(ctx context.Context, rec Record, body []byte, failure st
 		return ""
 	}
 	data, err := s.encode(rec, body)
+	if errors.Is(err, errErased) {
+		s.result(class, "erased", 0)
+		return ""
+	}
 	if err != nil {
 		s.opt.Log.Warn("encoding a raw response failed", "err", err)
 		return ""
@@ -279,19 +290,28 @@ func (s *Store) encode(rec Record, body []byte) ([]byte, error) {
 	} else {
 		rec.BodyBase64 = body
 	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return nil, err
+	if s.erase(&rec) {
+		return nil, errErased
 	}
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(raw); err != nil {
-		return nil, err
+	return Encode(rec)
+}
+
+// erase rewrites a response naming an erased account; true: it held
+// nothing but the account's profile.
+func (s *Store) erase(rec *Record) (drop bool) {
+	if s.opt.Erased == nil || s.opt.Erasing != nil && !s.opt.Erasing() {
+		return false
 	}
-	if err := zw.Close(); err != nil {
-		return nil, err
+	erased := map[string]string{}
+	for _, id := range Accounts(*rec) {
+		if r := s.opt.Erased(id); r != "" {
+			erased[id] = r
+		}
 	}
-	return buf.Bytes(), nil
+	if len(erased) == 0 {
+		return false
+	}
+	return Erase(rec, erased).Drop
 }
 
 // Key names an object: the class prefix, the UTC date, the endpoint, then

@@ -20,6 +20,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/erasure"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 )
 
 func privacyService(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) (*erasure.Service, error) {
@@ -35,7 +36,69 @@ func privacyService(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	return &erasure.Service{Pool: pool, Keyer: keyer, Sup: sup, Log: log, Media: store}, nil
+	raw, err := openRawBucket()
+	if err != nil {
+		return nil, err
+	}
+	return &erasure.Service{Pool: pool, Keyer: keyer, Sup: sup, Log: log, Media: store, Raw: raw}, nil
+}
+
+// openRawBucket opens the raw bucket (YT_RAW_STORAGE_FILE) to rewrite the
+// files naming an erased account; nil when there is none.
+func openRawBucket() (rawscrub.Store, error) {
+	objects, err := media.Load(pathFromEnv(EnvRawStorageFile, DefaultRawStorageFile))
+	if errors.Is(err, media.ErrNotConfigured) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("raw bucket: %w", err)
+	}
+	rs, ok := objects.(rawscrub.Store)
+	if !ok {
+		return nil, fmt.Errorf("raw bucket: %T can't list its files", objects)
+	}
+	return rs, nil
+}
+
+// rawScrub reads the raw files not read yet and rewrites those naming an
+// account erased under D-098 (the owner's follow-up of 20 December).
+// Nothing without a raw bucket.
+func rawScrub(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, budget int) error {
+	raw, err := openRawBucket()
+	if raw == nil || err != nil {
+		return err
+	}
+	keyer, err := privacy.LoadKeyer(pathFromEnv(EnvPrivacyKeyFile, DefaultPrivacyKeyFile))
+	if err != nil {
+		return fmt.Errorf("privacy key: %w", err)
+	}
+	sup := privacy.NewSuppressor(keyer)
+	if err := sup.Refresh(ctx, pool); err != nil {
+		return err
+	}
+	res, err := (&rawscrub.Scrubber{Pool: pool, Store: raw, Keyer: keyer, Sup: sup, Log: log, Budget: budget}).Run(ctx)
+	if res != (rawscrub.Result{}) {
+		log.Info("raw files scrubbed", "read", res.Read, "rewritten", res.Rewritten, "deleted", res.Dropped, "unreadable", res.Unreadable)
+	}
+	return err
+}
+
+// refreshSuppression reloads sup every minute until ctx ends. An
+// erasure's second pass, 10 minutes after the first (erasure.SecondPass),
+// relies on every replica's list being at most that old.
+func refreshSuppression(ctx context.Context, pool *pgxpool.Pool, sup *privacy.Suppressor, log *slog.Logger) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := sup.Refresh(ctx, pool); err != nil && ctx.Err() == nil {
+				log.Warn("refreshing the suppression list failed", "err", err)
+			}
+		}
+	}
 }
 
 // storagePath is the storage settings file.

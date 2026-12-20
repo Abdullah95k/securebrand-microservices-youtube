@@ -41,6 +41,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 )
 
 // KindAccount is a request's kind for an account (D-098).
@@ -93,7 +94,7 @@ func (s *Service) Accept(ctx context.Context, sub Subject) (int64, error) {
 				event_id = EXCLUDED.event_id, order_ref = EXCLUDED.order_ref, requested_at = EXCLUDED.requested_at,
 				-- A request read again counts from now (the pending-age alert).
 				received_at = CASE WHEN erasure_requests.status = 'pending' THEN erasure_requests.received_at ELSE now() END,
-				status = 'pending', error = NULL
+				status = 'pending', error = NULL, first_pass_at = NULL
 			RETURNING id`,
 			sub.ID, s.Keyer.Key(KindAccount, sub.ID), sub.Replacement, sub.RequestRef, sub.EventID, sub.OrderRef,
 			nullTime(sub.RequestedAt)).Scan(&id); err != nil {
@@ -367,12 +368,32 @@ func (s *Service) Personal(ctx context.Context, reqID int64, subject, replacemen
 	if err != nil {
 		return nil, err
 	}
+	// The raw files kept for good that name the account (those not read
+	// yet are rewritten by the scheduler's raw scrub when it reads them).
+	var raw *rawscrub.Result
+	if s.Raw != nil {
+		sc := &rawscrub.Scrubber{Pool: s.Pool, Store: s.Raw, Keyer: s.Keyer, Sup: s.Sup, Log: s.Log}
+		r, err := sc.Account(ctx, subject, dry)
+		if err != nil {
+			return nil, fmt.Errorf("erasure: raw files: %w", err)
+		}
+		raw = &r
+		counts["raw files"], counts["raw files rewritten"], counts["raw files deleted"] = int64(r.Named), int64(r.Rewritten), int64(r.Dropped)
+	}
 	prefix := ""
 	if dry {
 		prefix = "would: "
 	}
 	if len(keys) > 0 {
 		s.audit(ctx, reqID, prefix+"media files", counts["media files"])
+	}
+	if raw != nil {
+		if dry {
+			s.audit(ctx, reqID, "would: raw files rewritten or deleted", counts["raw files"])
+		} else {
+			s.audit(ctx, reqID, "raw files rewritten", counts["raw files rewritten"])
+			s.audit(ctx, reqID, "raw files deleted (nothing but the profile)", counts["raw files deleted"])
+		}
 	}
 	for _, st := range personalSteps {
 		s.audit(ctx, reqID, prefix+st.name, counts[st.name])

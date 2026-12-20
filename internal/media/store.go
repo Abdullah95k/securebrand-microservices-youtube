@@ -12,6 +12,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,14 @@ type Store interface {
 	Put(ctx context.Context, key, contentType string, data []byte) error
 	Get(ctx context.Context, key string) ([]byte, error)
 	Delete(ctx context.Context, key string) error
+}
+
+// Lister lists keys in order (the raw scrub reads every file under
+// yts/keep/).
+type Lister interface {
+	// List returns up to max keys that start with prefix and sort after
+	// after.
+	List(ctx context.Context, prefix, after string, max int) ([]string, error)
 }
 
 func checkKey(key string) error {
@@ -95,6 +104,44 @@ func (f FileStore) Delete(_ context.Context, key string) error {
 		return nil
 	}
 	return err
+}
+
+// List returns up to max keys under prefix after after, in order.
+func (f FileStore) List(_ context.Context, prefix, after string, max int) ([]string, error) {
+	if max <= 0 {
+		return nil, nil
+	}
+	dir := prefix[:strings.LastIndex(prefix, "/")+1]
+	root := filepath.Join(f.Dir, filepath.FromSlash(f.Prefix+dir))
+	var keys []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		if d.IsDir() || strings.HasSuffix(p, ".tmp") {
+			return nil
+		}
+		rel, err := filepath.Rel(f.Dir, p)
+		if err != nil {
+			return err
+		}
+		key := strings.TrimPrefix(filepath.ToSlash(rel), f.Prefix)
+		if strings.HasPrefix(key, prefix) && key > after {
+			keys = append(keys, key)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(keys)
+	if len(keys) > max {
+		keys = keys[:max]
+	}
+	return keys, nil
 }
 
 // S3Store talks to an S3-compatible bucket with path-style URLs.
@@ -210,6 +257,65 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 		return fmt.Errorf("media: S3 DELETE: HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// List returns up to max keys under prefix after after, in order
+// (ListObjectsV2; at most 1000 a call).
+func (s *S3Store) List(ctx context.Context, prefix, after string, max int) ([]string, error) {
+	if max <= 0 {
+		return nil, nil
+	}
+	u, err := url.Parse(strings.TrimRight(s.Endpoint, "/"))
+	if err != nil || u.Host == "" {
+		return nil, errors.New("media: bad S3 endpoint")
+	}
+	if s.VirtualHost {
+		u.Host = s.Bucket + "." + u.Host
+		u.Path = "/"
+	} else {
+		u.Path = "/" + s.Bucket
+	}
+	q := [][2]string{{"list-type", "2"}, {"max-keys", fmt.Sprint(min(max, 1000))}, {"prefix", s.Prefix + prefix}}
+	if after != "" {
+		q = append(q, [2]string{"start-after", s.Prefix + after})
+	}
+	sort.Slice(q, func(i, j int) bool { return q[i][0] < q[j][0] })
+	parts := make([]string, len(q))
+	for i, kv := range q {
+		parts[i] = uriEncode(kv[0], false) + "=" + uriEncode(kv[1], false)
+	}
+	u.RawQuery = strings.Join(parts, "&")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	Sign(req, nil, s.AccessKey, s.SecretKey, s.Region, "s3", s.now())
+	resp, err := s.client().Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("media: S3 LIST: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("media: S3 LIST: HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Contents []struct {
+			Key string `xml:"Key"`
+		} `xml:"Contents"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("media: S3 LIST: %w", err)
+	}
+	keys := make([]string, 0, len(out.Contents))
+	for _, c := range out.Contents {
+		keys = append(keys, strings.TrimPrefix(c.Key, s.Prefix))
+	}
+	return keys, nil
 }
 
 func sha256Hex(b []byte) string {

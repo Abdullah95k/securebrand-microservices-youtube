@@ -98,11 +98,37 @@ func count(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 	return n
 }
 
+// runJob runs a request's two passes: the first, then, once its time is
+// moved back past SecondPass, the second.
 func runJob(t *testing.T, s *erasure.Service, id int64) {
 	t.Helper()
-	next, err := s.Handlers()[erasure.KindErasure](context.Background(), queue.Job{Kind: erasure.KindErasure, EntityID: itoa(id), Attempts: 1})
+	firstPass(t, s, id)
+	secondPass(t, s, id)
+}
+
+func firstPass(t *testing.T, s *erasure.Service, id int64) {
+	t.Helper()
+	ctx := context.Background()
+	job := queue.Job{Kind: erasure.KindErasure, EntityID: itoa(id), Attempts: 1}
+	next, err := s.Handlers()[erasure.KindErasure](ctx, job)
+	if err != nil || time.Until(next) < erasure.SecondPass-time.Minute {
+		t.Fatalf("first pass: next %v, err %v; want the second pass in %v", next, err, erasure.SecondPass)
+	}
+	if next, err := s.Handlers()[erasure.KindErasure](ctx, job); err != nil || time.Until(next) < erasure.SecondPass-time.Minute {
+		t.Fatalf("run again at once: next %v, err %v; want it to wait for the second pass", next, err)
+	}
+}
+
+func secondPass(t *testing.T, s *erasure.Service, id int64) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Pool.Exec(ctx, `UPDATE erasure_requests SET first_pass_at = first_pass_at - make_interval(secs => $2) WHERE id = $1`,
+		id, (erasure.SecondPass + time.Minute).Seconds()); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.Handlers()[erasure.KindErasure](ctx, queue.Job{Kind: erasure.KindErasure, EntityID: itoa(id), Attempts: 1})
 	if err != nil || !next.IsZero() {
-		t.Fatalf("erasure job: next %v, err %v", next, err)
+		t.Fatalf("second pass: next %v, err %v", next, err)
 	}
 }
 

@@ -31,6 +31,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/phase0"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/secrets"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/version"
@@ -129,7 +130,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		return fmt.Errorf("-raw-sample must be between 0 and 1, not %v", *rawSample)
 	}
 	reg := metrics.New()
-	raw, err := openRawStore(log, *rawSample, !*raw30d, monitor.Raw(reg))
+	raw, rawObjects, err := openRawStore(log, *rawSample, !*raw30d, monitor.Raw(reg), sup)
 	if err != nil {
 		return err
 	}
@@ -185,6 +186,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		handlers[k] = h
 	}
 	er := &erasure.Service{Pool: pool, Keyer: keyer, Sup: sup, Log: log, Media: store, Webhooks: fileExists(webhooksPath())}
+	if rs, ok := rawObjects.(rawscrub.Store); ok {
+		er.Raw = rs // an erasure rewrites the raw files naming the account
+	}
 	for k, h := range er.Handlers() {
 		handlers[k] = h
 	}
@@ -213,20 +217,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 
 	// Keep the suppression list and the keywords current.
-	go func() {
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if err := sup.Refresh(ctx, pool); err != nil && ctx.Err() == nil {
-					log.Warn("refreshing the suppression list failed", "err", err)
-				}
-			}
-		}
-	}()
+	go refreshSuppression(ctx, pool, sup, log)
 	go live.Run(ctx, pool, time.Minute, func(err error) { log.Warn("refreshing keywords failed", "err", err) })
 
 	host, _ := os.Hostname()
@@ -329,16 +320,18 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 }
 
 // openRawStore opens the raw bucket from YT_RAW_STORAGE_FILE; nil (off)
-// when there is no settings file.
-func openRawStore(log *slog.Logger, sample float64, skipExpiring bool, onResult func(class, result string, n int)) (*rawstore.Store, error) {
+// when there is no settings file. It returns the bucket too. Responses
+// naming an account erased under D-098 are stored rewritten (sup).
+func openRawStore(log *slog.Logger, sample float64, skipExpiring bool, onResult func(class, result string, n int),
+	sup *privacy.Suppressor) (*rawstore.Store, media.Store, error) {
 	path := pathFromEnv(EnvRawStorageFile, DefaultRawStorageFile)
 	objects, err := media.Load(path)
 	if errors.Is(err, media.ErrNotConfigured) {
 		log.Info("no raw bucket configured: raw responses are not kept", "settings", path)
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("raw bucket: %w", err)
+		return nil, nil, fmt.Errorf("raw bucket: %w", err)
 	}
 	base := "file:"
 	switch o := objects.(type) {
@@ -349,7 +342,8 @@ func openRawStore(log *slog.Logger, sample float64, skipExpiring bool, onResult 
 	}
 	log.Info("raw responses kept", "bucket", base, "sample", sample, "expiring_rest", !skipExpiring)
 	return rawstore.New(objects, rawstore.Options{Sample: sample, SkipExpiring: skipExpiring, RefBase: base,
-		ParserVersion: ytparse.Version, Log: log, OnResult: onResult}), nil
+		ParserVersion: ytparse.Version, Log: log, OnResult: onResult,
+		Erased: func(id string) string { return rawscrub.Replacement(sup, id) }, Erasing: sup.Erasing}), objects, nil
 }
 
 // websubCmd runs the push receiver (behind your HTTPS reverse proxy) and
@@ -392,9 +386,6 @@ func websubCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 			} else if n > 0 {
 				log.Info("push subscriptions queued", "channels", n)
 			}
-			if err := sup.Refresh(ctx, pool); err != nil && ctx.Err() == nil {
-				log.Warn("refreshing the suppression list failed", "err", err)
-			}
 			select {
 			case <-ctx.Done():
 				return
@@ -402,6 +393,9 @@ func websubCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 			}
 		}
 	}()
+	// Every minute: an erasure's second pass, 10 minutes after the first,
+	// relies on every replica's list being at most that old.
+	go refreshSuppression(ctx, pool, sup, log)
 	health := &ops.Health{}
 	health.Add("database", pool.Ping)
 	mux := ops.Mux(health, nil)

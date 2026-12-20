@@ -8,7 +8,7 @@ Measured numbers say when and how they were measured; everything else is marked 
 | Component | What it does | Long-running or job | Copies | Scales out? | State |
 |---|---|---|---|---|---|
 | `ytcollect worker` | The production collector. It takes due jobs from the Postgres queue (channel checks, tabs, RSS, video details and stats, comments, posts, playlists, search, candidate checks, commenter enrichment, image downloads) and runs up to `-workers` (10) at once through the proxy pool | Long-running | 1 | The queue can feed several workers (`FOR UPDATE SKIP LOCKED`, one job per channel at a time), but **per-IP pacing lives in each process**, so two workers on the same proxies would double the rate per IP. Run one per proxy set until pacing moves to a shared store | Postgres; pacing and cooldowns in memory (cooldowns also written to `proxy_health`) |
-| `ytcollect scheduler` | Maintenance: monthly partitions, missing jobs, the daily privacy audit, the archive, the capacity planner, keyword suggestions, metrics (`:9102`), the webhook dispatcher (every 10 s) and the hourly copy of the suppression list | Long-running | 1 | **No**: no leader election, so run exactly one | Postgres |
+| `ytcollect scheduler` | Maintenance: monthly partitions, missing jobs, the daily privacy audit, the archive, the raw scrub (erased accounts in raw files, every 10 minutes), the capacity planner, keyword suggestions, metrics (`:9102`), the webhook dispatcher (every 10 s) and the hourly copy of the suppression list | Long-running | 1 | **No**: no leader election, so run exactly one | Postgres |
 | `ytcollect websub` | Receiver for YouTube push notifications | Long-running | 0 (off until a public subdomain exists, D23) | Yes (stateless) | Postgres |
 | `ytcollect migrate` | Creates or updates the tables (embedded migrations), each in its own transaction under a transaction-level advisory lock (PgBouncer-safe, REQ-023); waits up to 45 min for a free connection when the database is full (REQ-024) | Job, before the others | 1 | n/a | |
 | `ytcollect` admin commands | Channels, keywords, erasure, export, archive search and restore, webhooks, suppression list export and import | CLI | | | |
@@ -94,7 +94,7 @@ Nothing today: yts publishes and consumes no Kafka topics, and has no Schema Reg
 | History | `channel_snapshots`, `video_snapshots`, `post_snapshots`, `comment_versions`, `channel_changes`, `video_changes` | The four snapshot and version tables, and `author_profiles`, are partitioned by month |
 | Discovery | `keywords`, `keyword_variants`, `keyword_suggestions`, `keyword_stats`, `languages`, `search_terms`, `search_hits`, `candidates`, `channel_links_graph`, `channel_inputs` | Official-API search hits are deleted after 30 days |
 | Operations | `schedule` (the job queue), `quota_ledger`, `proxy_health` (no credentials), `parse_failures`, `field_fill_rates`, `capacity_reports`, `settings` (kill switches, speed, retention) | |
-| Privacy | `suppression_list` (keyed hashes only), `erasure_requests`, `erasure_audit` | Dormant (R6) |
+| Privacy | `suppression_list` (keyed hashes only), `erasure_requests`, `erasure_audit`, `raw_files`, `raw_accounts` (keyed hashes only) | Dormant (R6) |
 | Media and archive | `media`, `archive_index`, `archive_months` | |
 | Webhooks | `webhook_events` (the outbox), `webhook_endpoints`, `webhook_deliveries` | |
 

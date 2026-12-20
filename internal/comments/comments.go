@@ -395,8 +395,22 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 		e.Fill.Observe("comments", "author_id", c.AuthorChannelID != "")
 		e.Fill.Observe("comments", "text", c.Text != "")
 		e.Fill.Observe("comments", "published", c.Published.OK)
-		if e.Sup != nil && (e.Sup.Suppressed(privacy.Comment, c.ID) || e.Sup.Suppressed(privacy.Author, c.AuthorChannelID)) {
+		if e.Sup != nil && e.Sup.Suppressed(privacy.Comment, c.ID) {
 			continue
+		}
+		erased := false
+		if e.Sup != nil && e.Sup.Suppressed(privacy.Author, c.AuthorChannelID) {
+			// An account erased under D-098: its comment is kept with the
+			// text as written, under its replacement, without its name,
+			// picture or badges; nothing about the account is stored. One
+			// erased before D-098 has its comments dropped.
+			r := e.Sup.ReplacementOf(privacy.Author, c.AuthorChannelID)
+			if r == "" {
+				continue
+			}
+			erased = true
+			c.AuthorIsCreator = c.AuthorIsCreator || c.AuthorChannelID == v.channelID
+			c.AuthorChannelID, c.AuthorName, c.AuthorAvatar, c.AuthorVerified, c.AuthorBadge = r, "", "", false, ""
 		}
 		stored++
 		ids = append(ids, c.ID)
@@ -450,7 +464,7 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 				c.ID, c.Text, h, version, c.Edited, likes, likesText, c.ReplyCount, c.Pinned, c.Hearted, badges, now,
 				published, precision)
 		}
-		if c.AuthorChannelID != "" {
+		if c.AuthorChannelID != "" && !erased {
 			authors[c.AuthorChannelID] = true
 			rel := 0
 			if v.relevant {

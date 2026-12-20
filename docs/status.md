@@ -12,7 +12,7 @@ The current state of the YouTube collector, for the owner and the master session
   - (b) "Show the names and all information of all accounts/pages not just codes", replacing the writer-hidden and
     pseudonym rule. yts's events already carried commenters' real IDs, handles, names and pictures; PR 1 adds their
     verification to the reference and stops exports replacing authors with keyed hashes (a hash is only added beside
-    them on request). Erasure is unchanged.
+    them on request). Erasure is unchanged by (b); D-098 changed it later (below).
   - (a) "Lets make the discovery more complete by doing all your suggestions" and "All types of discovery should always
     be on". Planned as PRs 2–8: cross-platform hand-offs, the channel network, hashtag and variant search, trending in
     Iraq, an Iraq filter into the candidates' relevance, a channel score, and every route on in production.
@@ -289,6 +289,17 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Personal-data erasure (the owner, D-098; contracts v1.8.0): the relay reads `lifecycle.erasure.v1` (group
+  `yts-erasure`, YouTube accounts only). An erased account's profile and its history, profile pictures and banners,
+  badges, the links and accounts found on its page and its candidate are deleted. Its videos, posts, playlists, comments
+  and media stay, as written, with the replacement ID in place of the account, and go out again with a newer version.
+  A tombstone goes to `content.account.v1`, `content.account_snapshot.v1`, `yt.channel.v1`, `yt.channel_snapshot.v1`
+  and `yt.author_profile.v1`. The suppression list keeps the account's keyed hash with its replacement, so later
+  comments by it are stored under the replacement and nothing about it is stored again. Mode `relay.erasure.mode`:
+  `record` by default (counts what each request would change, erases nothing), `apply` once the owner switches it.
+  Schema: migration 0033 adds `suppression_list.replacement` and six columns to `erasure_requests`, and widens two of its
+  CHECKs (kind `account`, status `recorded`). Metrics `yt_erasure_records_total{result}` and `yt_erasure_mode{mode}`.
+  `ytcollect erase` is retired; the older delete-everything erasure stays only for entries made before D-098. Runbook §8.
 - Commenters' profile pictures (the owner, D-097): every commenter's and reply author's picture is downloaded once, at
   176 px, and again only when its path changes (host and size options ignored), and goes out as media with role
   `PROFILE_PICTURE` owned by the commenter's channel (`yt:account:<channel>`), as monitored channels' pictures do. Queued

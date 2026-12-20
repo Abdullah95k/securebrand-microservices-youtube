@@ -108,16 +108,25 @@ func runJob(t *testing.T, s *erasure.Service, id int64) {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
-func TestEraseAuthorByHandle(t *testing.T) {
+// legacy erases as before D-098 (the audit still does for entries made
+// then): suppressed without a replacement, everything deleted.
+func legacy(t *testing.T, s *erasure.Service, kind, id string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.Sup.Add(ctx, s.Pool, kind, id, privacy.ErasureReason, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Erase(ctx, 0, kind, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyEraseAuthor(t *testing.T) {
 	pool := dbtest.New(t)
 	seed(t, pool)
 	s := service(t, pool)
 	ctx := context.Background()
-	id, err := s.Request(ctx, privacy.Author, "https://www.youtube.com/@xperson", "ticket 17")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runJob(t, s, id)
+	legacy(t, s, privacy.Author, authorX)
 	if n := count(t, pool, `SELECT count(*) FROM comments WHERE author_id = $1`, authorX); n != 0 {
 		t.Error("the author's comments (on videos and posts) must be gone")
 	}
@@ -130,10 +139,7 @@ func TestEraseAuthorByHandle(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM authors WHERE id = $1`, authorX) + count(t, pool, `SELECT count(*) FROM author_badges`); n != 0 {
 		t.Error("the author row and badges go")
 	}
-	if n := count(t, pool, `SELECT count(*) FROM erasure_requests WHERE id = $1 AND status = 'done' AND target IS NULL`, id); n != 1 {
-		t.Error("a finished request keeps no raw target")
-	}
-	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE request_id = $1 AND step = 'comments' AND rows = 2`, id); n != 1 {
+	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE request_id = 0 AND step = 'comments' AND rows = 2`); n != 1 {
 		t.Error("the audit log records row counts per step")
 	}
 	if !s.Sup.Suppressed(privacy.Author, authorX) {
@@ -164,22 +170,18 @@ func TestEraseAuthorByHandle(t *testing.T) {
 	}
 }
 
-func TestEraseChannel(t *testing.T) {
+func TestLegacyEraseChannel(t *testing.T) {
 	pool := dbtest.New(t)
 	seed(t, pool)
 	s := service(t, pool)
 	ctx := context.Background()
-	id, err := s.Request(ctx, privacy.Channel, ch, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runJob(t, s, id)
+	legacy(t, s, privacy.Channel, ch)
 	for _, table := range []string{"channels", "videos", "video_snapshots", "posts", "comments", "comment_versions"} {
 		if n := count(t, pool, `SELECT count(*) FROM `+table); n != 0 {
 			t.Errorf("%s still has %d row(s)", table, n)
 		}
 	}
-	if n := count(t, pool, `SELECT count(*) FROM schedule WHERE channel_id = $1 AND kind <> $2`, ch, erasure.KindErasure); n != 0 {
+	if n := count(t, pool, `SELECT count(*) FROM schedule WHERE channel_id = $1`, ch); n != 0 {
 		t.Error("the channel's jobs must go")
 	}
 	// The channel's, its videos', posts' and comments' events go; the
@@ -213,7 +215,7 @@ func TestRetentionIsOffByDefault(t *testing.T) {
 
 // A community post's images (fix 21) go with the post, and with its
 // channel; another post's stay.
-func TestErasePostImages(t *testing.T) {
+func TestLegacyErasePostImages(t *testing.T) {
 	pool := dbtest.New(t)
 	seed(t, pool)
 	ctx := context.Background()
@@ -240,11 +242,7 @@ func TestErasePostImages(t *testing.T) {
 	}
 	s := service(t, pool)
 	s.Media = store
-	id, err := s.Request(ctx, privacy.Post, "UgkxFAKEERASE", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runJob(t, s, id)
+	legacy(t, s, privacy.Post, "UgkxFAKEERASE")
 	for _, k := range []string{"media/post_image/UgkxFAKEERASE/aaaa.jpg", "media/post_image/UgkxFAKEERASE/bbbb.jpg"} {
 		if _, err := store.Get(ctx, k); !errors.Is(err, media.ErrNotFound) {
 			t.Errorf("%s must be deleted: %v", k, err)
@@ -272,11 +270,7 @@ func TestErasePostImages(t *testing.T) {
 		xlinks.Find([]string{"instagram.com/fakeeraseig"}, ""), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	id, err = s.Request(ctx, privacy.Channel, ch, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runJob(t, s, id)
+	legacy(t, s, privacy.Channel, ch)
 	if _, err := store.Get(ctx, "media/post_image/UgkxFAKEKEEP/cccc.jpg"); !errors.Is(err, media.ErrNotFound) {
 		t.Errorf("the channel's post image must be deleted: %v", err)
 	}
@@ -292,7 +286,7 @@ func TestErasePostImages(t *testing.T) {
 	}
 }
 
-func TestEraseDeletesImages(t *testing.T) {
+func TestLegacyEraseDeletesImages(t *testing.T) {
 	pool := dbtest.New(t)
 	seed(t, pool)
 	ctx := context.Background()
@@ -343,11 +337,7 @@ func TestEraseDeletesImages(t *testing.T) {
 	}
 
 	s.Media = store
-	id, err := s.Request(ctx, privacy.Channel, ch, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runJob(t, s, id)
+	legacy(t, s, privacy.Channel, ch)
 	for _, k := range []string{"media/avatar/" + ch + "/aaaa.jpg", "media/thumb/fakeEv1/bbbb.jpg"} {
 		if _, err := store.Get(ctx, k); !errors.Is(err, media.ErrNotFound) {
 			t.Errorf("%s must be deleted: %v", k, err)
@@ -360,7 +350,7 @@ func TestEraseDeletesImages(t *testing.T) {
 		t.Errorf("%d media rows left", n)
 	}
 	// Two files were in storage; the analysed thumbnail's was already gone.
-	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE request_id = $1 AND step = 'media files' AND rows = 2`, id); n != 1 {
+	if n := count(t, pool, `SELECT count(*) FROM erasure_audit WHERE request_id = 0 AND step = 'media files' AND rows = 2`); n != 1 {
 		t.Error("the audit log counts the deleted files")
 	}
 	if n := count(t, pool, `SELECT count(*) FROM event_outbox WHERE kind LIKE 'media%' AND entity_id NOT LIKE 'author_avatar:%'`); n != 0 {

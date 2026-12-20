@@ -54,6 +54,11 @@ spec:
             - -discovery-group={{ .Values.relay.discovery.group }}
             - -analysis-in={{ .Values.relay.analysis.enabled }}
             - -analysis-group={{ .Values.relay.analysis.group }}
+            {{- if not (has .Values.relay.erasure.mode (list "off" "record" "apply")) }}
+            {{- fail "relay.erasure.mode must be off, record or apply (D-098)" }}
+            {{- end }}
+            - -erasure-mode={{ .Values.relay.erasure.mode }}
+            - -erasure-group={{ .Values.relay.erasure.group }}
             {{- range .Values.relay.extraArgs }}
             - {{ . | quote }}
             {{- end }}

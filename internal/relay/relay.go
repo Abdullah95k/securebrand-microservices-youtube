@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -336,10 +337,31 @@ func permanent(err error) bool {
 		errors.Is(err, kerr.InvalidRecord) || errors.Is(err, kerr.CorruptMessage)
 }
 
+// TombstoneTopics are the topics of accounts that yts writes: an erased
+// account (D-098) gets an empty record on each, keyed by its contract ID,
+// so a compacted copy forgets it (readers that drop tombstones, like the
+// platform's ClickHouse writer, are unaffected). discovery.candidate.v1 is
+// not among them: other collectors read it as a stream of leads, and they
+// get the erasure request themselves.
+var TombstoneTopics = []string{contract.TopicAccount, contract.TopicAccountSnapshot,
+	"yt.channel.v1", "yt.channel_snapshot.v1", "yt.author_profile.v1"}
+
 // records are an event's Kafka records: its content.* messages (checked)
-// and its yt.* message.
+// and its yt.* message; for a tombstone, an empty record on each topic
+// keyed by accounts.
 func (r *Relay) records(row outbox.Row) ([]*kgo.Record, error) {
 	var recs []*kgo.Record
+	if row.Kind == outbox.KindTombstone {
+		key := []byte(contract.AccountID(row.EntityID))
+		for _, t := range TombstoneTopics {
+			var h []kgo.RecordHeader
+			if !strings.HasPrefix(t, "yt.") {
+				h = []kgo.RecordHeader{{Key: "sb-contract", Value: []byte(contracts.Version)}}
+			}
+			recs = append(recs, &kgo.Record{Topic: t, Key: key, Headers: h})
+		}
+		return recs, nil
+	}
 	msgs, err := r.Content.Map(row)
 	if err != nil {
 		return nil, err

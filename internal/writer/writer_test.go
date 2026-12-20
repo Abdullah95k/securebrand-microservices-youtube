@@ -344,3 +344,48 @@ func TestLinksAndMentionsFeedDiscovery(t *testing.T) {
 		t.Error("a changed description is read again")
 	}
 }
+
+// A channel erased under D-098: what it publishes later is stored under its
+// replacement (its videos, posts and playlists are kept without its
+// personal data), and its channel details are not. A channel erased before
+// D-098 has nothing stored.
+func TestErasedChannelsContentIsKeptUnderItsReplacement(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	const gone, rep, old = "UCfakeWRITERERASED000001", "erased:fakeWr1t3r", "UCfakeWRITEROLDERASE0001"
+	if _, err := r.sup.AddAccount(ctx, r.pool, gone, rep, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.sup.Add(ctx, r.pool, privacy.Channel, old, privacy.ErasureReason, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.w.Listed(ctx, gone, ytparse.VideoItem{VideoID: "fakeVIDe01", Title: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.w.Video(ctx, writer.Video{ID: "fakeVIDe02", ChannelID: gone}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.w.Post(ctx, gone, ytparse.Post{ID: "UgkxFakeErased01", Text: "A post"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.w.Playlist(ctx, gone, ytparse.Playlist{ID: "PLfakeERASED01", Title: "Episodes"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT (SELECT count(*) FROM videos WHERE channel_id = $1) + (SELECT count(*) FROM posts WHERE channel_id = $1)
+		+ (SELECT count(*) FROM playlists WHERE channel_id = $1)`, rep); n != 4 {
+		t.Errorf("%d of 4 items stored under the replacement", n)
+	}
+	if _, err := r.w.Channel(ctx, writer.Channel{ID: gone, Title: "x"}); !errors.Is(err, writer.ErrSuppressed) {
+		t.Errorf("the erased channel's details: err %v; want ErrSuppressed", err)
+	}
+	if n := r.count(t, `SELECT (SELECT count(*) FROM channels WHERE id = $1) + (SELECT count(*) FROM videos WHERE channel_id = $1)
+		+ (SELECT count(*) FROM event_outbox WHERE strpos(payload::text, $1) > 0)`, gone); n != 0 {
+		t.Errorf("%d rows name the erased channel", n)
+	}
+	if _, err := r.w.Listed(ctx, old, ytparse.VideoItem{VideoID: "fakeVIDe03", Title: "x"}); !errors.Is(err, writer.ErrSuppressed) {
+		t.Errorf("a channel erased before D-098: err %v; want ErrSuppressed", err)
+	}
+	if _, err := r.w.Post(ctx, old, ytparse.Post{ID: "UgkxFakeErased02", Text: "A post"}); !errors.Is(err, writer.ErrSuppressed) {
+		t.Errorf("a channel erased before D-098: err %v; want ErrSuppressed", err)
+	}
+}

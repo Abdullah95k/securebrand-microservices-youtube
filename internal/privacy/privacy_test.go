@@ -161,3 +161,53 @@ func TestListCopySurvivesARestore(t *testing.T) {
 		t.Error("a bad key must be refused")
 	}
 }
+
+// An account erased under D-098 is suppressed as an author and a channel
+// with its replacement; the first replacement stays (content already
+// stored under it must stay one account), and the list's copy keeps it.
+func TestAccountReplacement(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	k := keyer(t)
+	s := privacy.NewSuppressor(k)
+	const id = "UCfakeREPLACEDACCOUNT001"
+	if _, err := s.AddAccount(ctx, pool, id, "fakeR4nd0m", nil); err == nil {
+		t.Error("a replacement must start with erased:")
+	}
+	if got, err := s.AddAccount(ctx, pool, id, "erased:fakeFIRST", nil); err != nil || got != "erased:fakeFIRST" {
+		t.Fatalf("AddAccount: %q, %v", got, err)
+	}
+	if got, err := s.AddAccount(ctx, pool, id, "erased:fakeSECOND", nil); err != nil || got != "erased:fakeFIRST" {
+		t.Errorf("a second request: %q, %v; want the first replacement kept", got, err)
+	}
+	if s.ReplacementOf(privacy.Author, id) != "erased:fakeFIRST" || s.ReplacementOf(privacy.Channel, id) != "erased:fakeFIRST" ||
+		!s.Suppressed(privacy.Author, id) {
+		t.Error("suppressed as author and channel, with the replacement")
+	}
+	if err := s.Add(ctx, pool, privacy.Author, "UCfakeOLDERASEDAUTHOR001", privacy.ErasureReason, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.ReplacementOf(privacy.Author, "UCfakeOLDERASEDAUTHOR001") != "" || s.ReplacementOf(privacy.Author, "UCfakeNOTERASED000000001") != "" {
+		t.Error("an entry from before D-098, or no entry, has no replacement")
+	}
+	var copy strings.Builder
+	if n, err := privacy.ExportList(ctx, pool, &copy); err != nil || n != 3 {
+		t.Fatalf("export: %d %v", n, err)
+	}
+	if !strings.Contains(copy.String(), `"replacement":"erased:fakeFIRST"`) || strings.Contains(copy.String(), "UCfake") {
+		t.Errorf("the copy keeps the replacement, and no ID: %s", copy.String())
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM suppression_list`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := privacy.ImportList(ctx, pool, strings.NewReader(copy.String())); err != nil || n != 3 {
+		t.Fatalf("import: %d %v", n, err)
+	}
+	s2 := privacy.NewSuppressor(k)
+	if err := s2.Refresh(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if s2.ReplacementOf(privacy.Channel, id) != "erased:fakeFIRST" {
+		t.Error("the replacement must come back with the list's copy")
+	}
+}

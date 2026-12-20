@@ -113,6 +113,11 @@ func outboxCheck(ctx context.Context, pool *pgxpool.Pool, out io.Writer, limit i
 		for _, r := range batch {
 			after = r.ID
 			checked++
+			if r.Kind == outbox.KindTombstone {
+				// An erased account's empty records (D-098): nothing to check.
+				topics["(erased accounts' tombstones)"]++
+				continue
+			}
 			msgs, err := m.Map(r)
 			if err != nil {
 				problems = append(problems, problem{r.ID, r.Kind, r.EntityID, err})

@@ -30,7 +30,8 @@ func (w *Writer) Post(ctx context.Context, channelID string, p ytparse.Post) (Po
 	if p.ID == "" {
 		return out, errors.New("writer: post without an ID")
 	}
-	if w.suppressed(privacy.Post, p.ID) || w.suppressed(privacy.Channel, channelID) {
+	channelID, ok := w.owner(channelID)
+	if !ok || w.suppressed(privacy.Post, p.ID) {
 		return out, ErrSuppressed
 	}
 	now := w.now()
@@ -102,7 +103,8 @@ func (w *Writer) Post(ctx context.Context, channelID string, p ytparse.Post) (Po
 
 // Playlist stores a playlist card (title, video count, relevance).
 func (w *Writer) Playlist(ctx context.Context, channelID string, p ytparse.Playlist) (relevant bool, err error) {
-	if w.suppressed(privacy.Channel, channelID) {
+	channelID, ok := w.owner(channelID)
+	if !ok {
 		return false, ErrSuppressed
 	}
 	relevant, _ = w.Match(p.Title)

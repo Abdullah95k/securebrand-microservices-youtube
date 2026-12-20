@@ -215,21 +215,23 @@ func TestOutbox(t *testing.T) {
 		t.Errorf("test ping: %d %v", st, err)
 	}
 
-	// Erasing the video deletes its events (pending ones are never sent)
-	// and records an erasure event; its ID is removed after delivery.
+	// Erasing the channel's owner (D-098) deletes the events naming it
+	// (pending ones are never sent) and records an erasure event; its ID
+	// is removed after delivery.
 	k, _ := privacy.NewKeyer([]byte("test-secret-0123456789abcdef-0123456789"))
 	er := &erasure.Service{Pool: pool, Keyer: k, Sup: privacy.NewSuppressor(k), Log: quiet, Webhooks: true}
-	id, err := er.Request(ctx, privacy.Video, "fakeWv1", "")
+	id, err := er.Accept(ctx, erasure.Subject{ID: ch, Replacement: "erased:fakeW3bh00k", RequestRef: "er-fake-1", OrderRef: "D-098/er-fake-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := er.Handlers()[erasure.KindErasure](ctx, queue.Job{Kind: erasure.KindErasure, EntityID: itoa(id), Attempts: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM webhook_events WHERE entity_id = 'fakeWv1'`); n != 0 {
-		t.Error("the erased video's events must be gone")
+	if n := count(t, pool, `SELECT count(*) FROM webhook_events WHERE entity_id = 'fakeWv1' OR channel_id = $1`, ch); n != 0 {
+		t.Error("the events naming the erased account must be gone")
 	}
-	if n := count(t, pool, `SELECT count(*) FROM webhook_events WHERE type = 'erasure' AND payload->>'id' = 'fakeWv1'`); n != 1 {
+	if n := count(t, pool, `SELECT count(*) FROM webhook_events WHERE type = 'erasure' AND payload->>'id' = $1
+		AND payload->>'replacement' = 'erased:fakeW3bh00k' AND payload->>'kind' = 'account'`, ch); n != 1 {
 		t.Fatal("an erasure event tells receivers what to delete")
 	}
 	_, _ = pool.Exec(ctx, `UPDATE webhook_events SET created_at = now() - interval '11 minutes' WHERE type = 'erasure'`)

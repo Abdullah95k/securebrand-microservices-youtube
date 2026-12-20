@@ -55,39 +55,25 @@ func openStorage(log *slog.Logger) (media.Store, error) {
 	return store, nil
 }
 
-// eraseCmd records an erasure request; a worker carries it out at once.
+// eraseCmd is retired (the owner's D-098): erasure requests come from the
+// client service on lifecycle.erasure.v1, and only an account's personal
+// data is erased; its content is kept under a replacement.
 func eraseCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, out io.Writer, args []string) error {
-	fs := flag.NewFlagSet("erase", flag.ContinueOnError)
-	kind := fs.String("kind", "", "author, channel, video, comment or post")
-	by := fs.String("by", "", "who asked, or a ticket reference (kept with the request)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *kind == "" || fs.NArg() != 1 {
-		return errors.New("usage: ytcollect erase -kind author|channel|video|comment|post [-by TEXT] <ID, URL or @handle>")
-	}
-	s, err := privacyService(ctx, pool, log)
-	if err != nil {
-		return err
-	}
-	id, err := s.Request(ctx, *kind, fs.Arg(0), *by)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "erasure request %d recorded; a worker carries it out within minutes (see \"ytcollect erasures\")\n", id)
-	return nil
+	return errors.New(`"ytcollect erase" is retired (the owner's D-098): erasure requests come from the client service ` +
+		`on lifecycle.erasure.v1, and only an account's personal data is erased; "ytcollect erasures" lists them`)
 }
 
-// erasuresCmd lists requests (finished ones show no target, only status).
+// erasuresCmd lists requests (finished ones show no target, only status;
+// a request from lifecycle.erasure.v1 shows its order reference, "D-098/…").
 func erasuresCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
-	rows, err := pool.Query(ctx, `SELECT id, kind, status, COALESCE(requested_by, ''), received_at, done_at, COALESCE(error, '')
+	rows, err := pool.Query(ctx, `SELECT id, kind, status, COALESCE(order_ref, requested_by, ''), received_at, done_at, COALESCE(error, '')
 		FROM erasure_requests ORDER BY id DESC LIMIT 100`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tKIND\tSTATUS\tREQUESTED BY\tRECEIVED\tDONE\tERROR")
+	fmt.Fprintln(tw, "ID\tKIND\tSTATUS\tREQUEST\tRECEIVED\tDONE\tERROR")
 	for rows.Next() {
 		var id int64
 		var kind, status, by, e string

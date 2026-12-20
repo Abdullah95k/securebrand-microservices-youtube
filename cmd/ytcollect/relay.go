@@ -17,6 +17,7 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/analysisin"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/contract"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/erasure"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/handin"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/handoff"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
@@ -51,6 +52,8 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	handInGroup := fs.String("discovery-group", handin.DefaultGroup, "the Kafka consumer group that reads the other collectors' candidates")
 	analysisIn := fs.Bool("analysis-in", true, "take analysis's keyword variants (analysis.keyword_variants.v1) and discovered keywords (analysis.discovered_keywords.v1) into the keywords, and order candidate checks by its scores (analysis.candidate_score.v1)")
 	analysisGroup := fs.String("analysis-group", analysisin.DefaultGroup, "the Kafka consumer group that reads analysis's topics")
+	erasureMode := fs.String("erasure-mode", erasure.ModeRecord, "erasure requests from the client service (lifecycle.erasure.v1, the owner's D-098): off, record (keep and count what each would change, erase nothing) or apply (erase the account's personal data)")
+	erasureGroup := fs.String("erasure-group", erasure.DefaultGroup, "the Kafka consumer group that reads the erasure requests")
 	mediaKinds := fs.String("media-kinds", strings.Join(media.HandoffKinds, ","), "the images handed off and deleted once analysed, comma-separated: thumb, avatar, banner, post_image, author_avatar")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -135,27 +138,27 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	}
 
 	// Candidates the other collectors found on YouTube (the owner, 20
-	// December: discovery made more complete), read while this relay holds
-	// the lease, beside the media hand-off.
-	// Without the privacy key the suppression list can't be checked, so the
-	// hand-in stays off; sending events never depends on it.
+	// December: discovery made more complete) and the client service's
+	// erasure requests (D-098), read while this relay holds the lease,
+	// beside the media hand-off. Both need the suppression list, so both
+	// stay off without the privacy key (an erasure request then waits in
+	// Kafka); sending events never depends on it.
+	if !erasure.ValidMode(*erasureMode) {
+		return fmt.Errorf("-erasure-mode %q: want off, record or apply", *erasureMode)
+	}
+	erasureOn := *erasureMode != erasure.ModeOff
 	var keyer *privacy.Keyer
-	if *handIn {
+	if *handIn || erasureOn {
 		keyer, err = privacy.LoadKeyer(pathFromEnv(EnvPrivacyKeyFile, DefaultPrivacyKeyFile))
 		if err != nil {
-			log.Warn("candidates from the other collectors are off: the privacy key can't be read (the suppression check needs it)", "err", err)
+			log.Error("candidates from the other collectors and erasure requests are off: the privacy key can't be read (the suppression list needs it)", "err", err)
 		}
 	}
-	if *handIn && keyer != nil {
+	if keyer != nil {
 		sup := privacy.NewSuppressor(keyer)
 		if err := sup.Refresh(ctx, pool); err != nil {
 			return fmt.Errorf("suppression list: %w", err)
 		}
-		copts, err := cfg.ConsumerOptions(*handInGroup, handin.Topic)
-		if err != nil {
-			return err
-		}
-		c := &handin.Consumer{Pool: pool, Sup: sup, Log: log}
 		leads = append(leads, func(ctx context.Context) {
 			t := time.NewTicker(10 * time.Minute)
 			defer t.Stop()
@@ -169,10 +172,30 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 					}
 				}
 			}
-		}, func(ctx context.Context) {
-			c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
 		})
-		log.Info("candidates from the other collectors on", "group", *handInGroup)
+		if *handIn {
+			copts, err := cfg.ConsumerOptions(*handInGroup, handin.Topic)
+			if err != nil {
+				return err
+			}
+			c := &handin.Consumer{Pool: pool, Sup: sup, Log: log}
+			leads = append(leads, func(ctx context.Context) {
+				c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
+			})
+			log.Info("candidates from the other collectors on", "group", *handInGroup)
+		}
+		if erasureOn {
+			copts, err := cfg.ConsumerOptions(*erasureGroup, erasure.Topic)
+			if err != nil {
+				return err
+			}
+			c := &erasure.Consumer{Service: &erasure.Service{Pool: pool, Keyer: keyer, Sup: sup, Log: log}, Mode: *erasureMode,
+				Options: conformance.Options{Production: true, Canary: *canary}, Log: log, Metrics: reg}
+			leads = append(leads, func(ctx context.Context) {
+				c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
+			})
+			log.Info("erasure requests on", "mode", *erasureMode, "group", *erasureGroup)
+		}
 	}
 
 	// Analysis's keyword variants (the owner, 20 December: expanded

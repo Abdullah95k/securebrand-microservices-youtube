@@ -240,6 +240,18 @@ relay:
   analysis:
     enabled: true
     group: yts-analysis
+  # Erasure requests from the client service (lifecycle.erasure.v1, the
+  # owner's D-098): an account's personal data (profile and its history,
+  # profile pictures and banners, badges, links, candidate) is deleted; its
+  # videos, posts, comments and media are kept, under the replacement ID
+  # the request names. record: each request is kept and what it would
+  # change is counted (erasure_audit), nothing is erased; apply: erased at
+  # once (the owner switches it in gitops once the PR is pinned); off: the
+  # topic is not read. Needs read access to lifecycle.erasure.v1 for the
+  # group, and the privacy key. Runbook §8.
+  erasure:
+    mode: record
+    group: yts-erasure
   extraArgs: []
   goMemLimit: 200MiB
   resources:

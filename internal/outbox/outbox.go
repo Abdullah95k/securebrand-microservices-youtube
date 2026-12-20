@@ -49,6 +49,9 @@ const (
 	KindMedia           = "media"            // content.media (the record, kept forever), yt.media
 	KindMediaReady      = "media_ready"      // content.media.ready (a file announced to analysis)
 	KindMediaDeleted    = "media_deleted"    // content.media.deleted (a file removed from storage)
+	// An erased account's key (D-098): an empty record for it on each
+	// account-keyed topic. Deleted once sent, as it names the account.
+	KindTombstone = "tombstone"
 )
 
 // Table is how one stored table becomes events. Its SQL reads the row as t;
@@ -311,6 +314,18 @@ func (e *Events) Coverage(ctx context.Context, q db.Querier, from, to time.Time)
 	return tag.RowsAffected(), nil
 }
 
+// Tombstone adds an erased account's tombstone (D-098): the relay sends an
+// empty record keyed by the account on each topic keyed by accounts, so a
+// compacted copy forgets it.
+func (e *Events) Tombstone(ctx context.Context, q db.Querier, accountID string) error {
+	_, err := q.Exec(ctx, `INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
+		VALUES ($1, $2, $2, $3, '{}'::jsonb, '{}'::jsonb)`, KindTombstone, accountID, e.at)
+	if err != nil {
+		return fmt.Errorf("outbox: tombstone: %w", err)
+	}
+	return nil
+}
+
 // MediaKey names one stored image (the media table's key).
 type MediaKey struct{ Kind, EntityID, SHA256 string }
 
@@ -419,13 +434,18 @@ func Pending(ctx context.Context, q db.Querier, limit int) ([]Row, error) {
 	return out, rows.Err()
 }
 
-// MarkSent records that the events were published, at now.
+// MarkSent records that the events were published, at now. A sent
+// tombstone is deleted: it names an erased account (D-098), and its copy
+// serves no replay.
 func MarkSent(ctx context.Context, q db.Querier, ids []int64, now time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err := q.Exec(ctx, `UPDATE event_outbox SET published_at = $2, attempts = attempts + 1, failure = NULL
-		WHERE id = ANY($1)`, ids, now)
+	if _, err := q.Exec(ctx, `UPDATE event_outbox SET published_at = $2, attempts = attempts + 1, failure = NULL
+		WHERE id = ANY($1)`, ids, now); err != nil {
+		return err
+	}
+	_, err := q.Exec(ctx, `DELETE FROM event_outbox WHERE id = ANY($1) AND kind = $2`, ids, KindTombstone)
 	return err
 }
 

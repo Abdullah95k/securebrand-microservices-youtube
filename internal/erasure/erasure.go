@@ -1,17 +1,20 @@
-// Package erasure carries out erasure requests (plan §8.9) and keeps them
-// in force:
+// Package erasure carries out erasure requests and keeps them in force.
 //
-//   - a request names an author, a channel, a video, a comment or a post;
-//   - the target goes on the suppression list first, so every collector
-//     drops new data about it from that moment;
-//   - then everything stored about it is deleted, each step logged in
-//     erasure_audit with row counts only (no personal data), and the
-//     request's raw target is cleared (only its keyed hash stays);
-//   - a daily audit checks that nothing on the suppression list is in the
-//     database, and erases again whatever came back (for example after a
-//     backup was restored);
-//   - optional time-based retention and redaction of deleted comments run
-//     only if switched on (they are off: everything is kept, D18, D26).
+// Since the owner's D-098 (20 December) a request comes from the client
+// service on lifecycle.erasure.v1 and names a YouTube account and its
+// replacement: the account's personal data is deleted and its content is
+// kept under the replacement (personal.go, consumer.go). Each step is
+// logged in erasure_audit with row counts only (no personal data), and the
+// request's raw target is cleared once done (only its keyed hash stays).
+//
+// A daily audit checks that nothing on the suppression list is in the
+// database, and erases again whatever came back (for example after a backup
+// was restored): personal data for an account erased under D-098,
+// everything for an entry made before it (the older delete-everything
+// erasure, kept only for those entries).
+//
+// Optional time-based retention and redaction of deleted comments run only
+// if switched on (they are off: everything is kept, D18, D26).
 package erasure
 
 import (
@@ -19,14 +22,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
-	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/phase0"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/webhook"
@@ -41,9 +42,10 @@ type Service struct {
 	Pool  *pgxpool.Pool
 	Keyer *privacy.Keyer
 	Sup   *privacy.Suppressor
-	Fetch *phase0.Collector // resolves handles and URLs; nil: IDs only
 	Log   *slog.Logger
 	Media media.Store // stored images; nil: no storage configured
+	// Now stamps the events of records published again; nil: time.Now.
+	Now func() time.Time
 	// Webhooks: tell the receiving systems about each erasure (an
 	// "erasure" event; its ID is removed once delivered).
 	Webhooks bool
@@ -54,122 +56,44 @@ func (s *Service) Handlers() map[string]worker.Handler {
 	return map[string]worker.Handler{KindErasure: s.run}
 }
 
-// Request records an erasure request and queues it at P0. target is a
-// YouTube ID, a channel URL or a @handle (authors and channels).
-func (s *Service) Request(ctx context.Context, kind, target, requestedBy string) (int64, error) {
-	target = strings.TrimSpace(target)
-	if !privacy.ValidKind(kind) {
-		return 0, fmt.Errorf("erasure: kind %q is not one of %s", kind, strings.Join(privacy.Kinds, ", "))
-	}
-	if target == "" {
-		return 0, errors.New("erasure: no target")
-	}
-	var id int64
-	err := s.Pool.QueryRow(ctx, `INSERT INTO erasure_requests (kind, target, target_key, requested_by) VALUES ($1, $2, $3, NULLIF($4, ''))
-		RETURNING id`, kind, target, s.Keyer.Key(kind, target), requestedBy).Scan(&id)
-	if err != nil {
-		return 0, err
-	}
-	if err := queue.Now(ctx, s.Pool, KindErasure, fmt.Sprint(id), "", queue.P0); err != nil {
-		return id, err
-	}
-	return id, nil
-}
-
-// resolve turns a target into a YouTube ID.
-func (s *Service) resolve(ctx context.Context, kind, target string) (string, error) {
-	t := strings.TrimSpace(target)
-	if kind == privacy.Author || kind == privacy.Channel {
-		if i := strings.Index(t, "/channel/"); i >= 0 {
-			t = t[i+len("/channel/"):]
-			if j := strings.IndexAny(t, "/?#"); j >= 0 {
-				t = t[:j]
-			}
-		}
-		if strings.HasPrefix(t, "UC") && len(t) == 24 {
-			return t, nil
-		}
-		// A handle: what we stored first, then YouTube.
-		h := t
-		if i := strings.LastIndex(h, "/@"); i >= 0 {
-			h = h[i+1:]
-		}
-		if strings.HasPrefix(h, "@") {
-			var id string
-			err := s.Pool.QueryRow(ctx, `SELECT id FROM (
-					SELECT id FROM channels WHERE lower(handle) = lower($1)
-					UNION ALL SELECT id FROM authors WHERE lower(handle) = lower($1)
-					UNION ALL SELECT DISTINCT author_id FROM comments WHERE lower(author_handle) = lower($1) AND author_id IS NOT NULL
-				) x LIMIT 1`, h).Scan(&id)
-			if err == nil {
-				return id, nil
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return "", err
-			}
-		}
-		if s.Fetch != nil {
-			var cost phase0.Cost
-			return s.Fetch.Resolve(ctx, t, &cost)
-		}
-		return "", fmt.Errorf("erasure: %q is not a channel ID, and no resolver is available", target)
-	}
-	if kind == privacy.Video {
-		if i := strings.Index(t, "v="); i >= 0 {
-			t = t[i+2:]
-			if j := strings.IndexAny(t, "&#"); j >= 0 {
-				t = t[:j]
-			}
-		} else if i := strings.LastIndex(t, "/"); i >= 0 {
-			t = t[i+1:]
-		}
-	}
-	return t, nil
-}
-
 func (s *Service) run(ctx context.Context, j queue.Job) (time.Time, error) {
-	var kind string
-	var target *string
-	var status string
-	err := s.Pool.QueryRow(ctx, `SELECT kind, target, status FROM erasure_requests WHERE id = $1`, j.EntityID).Scan(&kind, &target, &status)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && status == "done" {
+	var kind, status string
+	var target, replacement *string
+	err := s.Pool.QueryRow(ctx, `SELECT kind, target, status, replacement FROM erasure_requests WHERE id = $1`, j.EntityID).
+		Scan(&kind, &target, &status, &replacement)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (status == "done" || status == "recorded") {
 		return time.Time{}, nil
 	}
 	if err != nil {
 		return time.Time{}, err
 	}
-	if target == nil {
-		return time.Time{}, errors.New("erasure: the request has no target")
-	}
-	id, err := s.resolve(ctx, kind, *target)
-	if err != nil {
-		if j.Attempts >= 5 {
-			_, _ = s.Pool.Exec(ctx, `UPDATE erasure_requests SET status = 'failed', error = left($2, 300) WHERE id = $1`, j.EntityID, err.Error())
-			return time.Time{}, nil
-		}
-		return time.Time{}, err
-	}
 	var reqID int64
 	fmt.Sscan(j.EntityID, &reqID)
-	// Suppress first: from here on nothing about the target is stored.
-	if err := s.Sup.Add(ctx, s.Pool, kind, id, "erasure request", &reqID); err != nil {
+	if kind != KindAccount {
+		// A request made before D-098 (by an admin, deleting everything)
+		// is not carried out any more.
+		_, err := s.Pool.Exec(ctx, `UPDATE erasure_requests SET status = 'failed', error = $2 WHERE id = $1`, j.EntityID,
+			"replaced by D-098: requests come from lifecycle.erasure.v1, and only personal data is erased")
 		return time.Time{}, err
 	}
-	s.audit(ctx, reqID, "suppressed", 1)
-	if err := s.Erase(ctx, reqID, kind, id); err != nil {
+	if target == nil || replacement == nil {
+		return time.Time{}, errors.New("erasure: the request has no account or no replacement")
+	}
+	rep, err := s.runAccount(ctx, reqID, *target, *replacement)
+	if err != nil {
 		return time.Time{}, err
 	}
 	if s.Webhooks {
 		if err := webhook.Emit(ctx, s.Pool, webhook.Erasure, "erasure:"+j.EntityID, "",
-			map[string]any{"kind": kind, "id": id, "request_id": reqID}); err != nil {
+			map[string]any{"kind": KindAccount, "id": *target, "replacement": rep, "request_id": reqID}); err != nil {
 			return time.Time{}, err
 		}
 	}
-	if _, err := s.Pool.Exec(ctx, `UPDATE erasure_requests SET status = 'done', done_at = now(), target = NULL, error = NULL,
-		target_key = $2 WHERE id = $1`, j.EntityID, s.Keyer.Key(kind, id)); err != nil {
+	if _, err := s.Pool.Exec(ctx, `UPDATE erasure_requests SET status = 'done', done_at = now(), target = NULL, error = NULL
+		WHERE id = $1`, j.EntityID); err != nil {
 		return time.Time{}, err
 	}
-	s.Log.Info("erasure done", "request", reqID, "kind", kind)
+	s.Log.Info("erasure done", "request", reqID)
 	return time.Time{}, nil
 }
 
@@ -183,7 +107,9 @@ type step struct {
 }
 
 // Erase deletes everything stored about one target, in one transaction,
-// logging each step's row count under reqID (0 for audit re-erasures).
+// logging each step's row count under reqID (0 for audit re-erasures). It
+// is the erasure made before D-098, now used only by the audit, for
+// suppression entries without a replacement.
 func (s *Service) Erase(ctx context.Context, reqID int64, kind, id string) error {
 	var steps []step
 	switch kind {
@@ -406,7 +332,7 @@ func (s *Service) Audit(ctx context.Context) (AuditResult, error) {
 			return res, err
 		}
 		for _, id := range bad {
-			if err := s.Erase(ctx, 0, c.kind, id); err != nil {
+			if err := s.again(ctx, c.kind, id); err != nil {
 				return res, err
 			}
 		}
@@ -416,6 +342,19 @@ func (s *Service) Audit(ctx context.Context) (AuditResult, error) {
 		s.Log.Error("suppressed items were found in the database and erased again", "items", n)
 	}
 	return res, nil
+}
+
+// again erases a suppressed item found in the database: an account erased
+// under D-098 loses its personal data again (its content stays under its
+// replacement); an entry made before D-098 has everything deleted.
+func (s *Service) again(ctx context.Context, kind, id string) error {
+	if kind == privacy.Author || kind == privacy.Channel {
+		if r := s.Sup.ReplacementOf(kind, id); r != "" {
+			_, err := s.Personal(ctx, 0, id, r, false)
+			return err
+		}
+	}
+	return s.Erase(ctx, 0, kind, id)
 }
 
 // ApplyRetention runs the optional retention settings and returns the rows

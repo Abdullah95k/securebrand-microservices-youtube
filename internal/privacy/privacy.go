@@ -3,7 +3,10 @@
 //   - keyed hashes (HMAC-SHA256 with a server secret) of authors, channels
 //     and items, used by the suppression list and by pseudonymized exports;
 //   - the suppression list: erased authors, channels and items, checked
-//     before anything is written so erased data never comes back;
+//     before anything is written so erased data never comes back. An
+//     account erased under the owner's D-098 carries its replacement: what
+//     it publishes later is stored under that anonymous ID, without its
+//     personal fields (ReplacementOf);
 //   - retention settings. Everything is kept forever (D18, D26); time limits,
 //     redacting deleted comments and pseudonymized exports exist as
 //     settings, all switched off.
@@ -92,37 +95,47 @@ func (k *Keyer) AuthorKey(authorID string) string {
 	return hex.EncodeToString(k.Key(Author, authorID))
 }
 
+// ReplacementPrefix starts every replacement: an erased account's native
+// ID in kept content is "erased:<random>", so its contract ID is the
+// request's "yt:account:erased:<random>" (D-098).
+const ReplacementPrefix = "erased:"
+
+// IsReplacement reports whether id is an erased account's replacement.
+func IsReplacement(id string) bool {
+	return strings.HasPrefix(id, ReplacementPrefix) && len(id) > len(ReplacementPrefix)
+}
+
 // Suppressor answers "is this erased?" from an in-memory copy of the
 // suppression list, refreshed from the database.
 type Suppressor struct {
 	k   *Keyer
 	mu  sync.RWMutex
-	set map[string]bool // kind + "\x00" + key
+	set map[string]string // kind + "\x00" + key → the replacement ("" for none)
 	at  time.Time
 }
 
 // NewSuppressor returns an empty suppressor; call Refresh before use.
 func NewSuppressor(k *Keyer) *Suppressor {
-	return &Suppressor{k: k, set: map[string]bool{}}
+	return &Suppressor{k: k, set: map[string]string{}}
 }
 
 func setKey(kind string, key []byte) string { return kind + "\x00" + string(key) }
 
 // Refresh reloads the active entries (those not lifted by an admin).
 func (s *Suppressor) Refresh(ctx context.Context, q db.Querier) error {
-	rows, err := q.Query(ctx, `SELECT kind, key FROM suppression_list WHERE override_at IS NULL`)
+	rows, err := q.Query(ctx, `SELECT kind, key, COALESCE(replacement, '') FROM suppression_list WHERE override_at IS NULL`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	set := map[string]bool{}
+	set := map[string]string{}
 	for rows.Next() {
-		var kind string
+		var kind, replacement string
 		var key []byte
-		if err := rows.Scan(&kind, &key); err != nil {
+		if err := rows.Scan(&kind, &key, &replacement); err != nil {
 			return err
 		}
-		set[setKey(kind, key)] = true
+		set[setKey(kind, key)] = replacement
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -148,6 +161,20 @@ func (s *Suppressor) Suppressed(kind, id string) bool {
 	k := setKey(kind, s.k.Key(kind, id))
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	_, ok := s.set[k]
+	return ok
+}
+
+// ReplacementOf is the replacement of an account erased under D-098 (as
+// an author or a channel): its later content is stored under it. "" when
+// id is not suppressed, or was erased before D-098 (its data is dropped).
+func (s *Suppressor) ReplacementOf(kind, id string) string {
+	if strings.TrimSpace(id) == "" {
+		return ""
+	}
+	k := setKey(kind, s.k.Key(kind, id))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.set[k]
 }
 
@@ -167,10 +194,40 @@ func (s *Suppressor) Add(ctx context.Context, q db.Querier, kind, id, reason str
 		return err
 	}
 	s.mu.Lock()
-	s.set[setKey(kind, key)] = true
+	if _, ok := s.set[setKey(kind, key)]; !ok {
+		s.set[setKey(kind, key)] = ""
+	}
 	s.mu.Unlock()
 	return nil
 }
+
+// AddAccount suppresses an account erased under D-098, as an author and as
+// a channel (a YouTube account is both), with its replacement. A
+// replacement already stored for it is kept: the sender chooses it once,
+// and content already stored under it must stay findable as one account.
+// It returns the replacement in force.
+func (s *Suppressor) AddAccount(ctx context.Context, q db.Querier, id, replacement string, requestID *int64) (string, error) {
+	if strings.TrimSpace(id) == "" || !IsReplacement(replacement) {
+		return "", errors.New("privacy: an account's suppression needs its ID and a replacement")
+	}
+	inForce := replacement
+	for _, kind := range []string{Author, Channel} {
+		key := s.k.Key(kind, id)
+		if err := q.QueryRow(ctx, `INSERT INTO suppression_list (kind, key, reason, request_id, replacement) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (kind, key) DO UPDATE SET reason = EXCLUDED.reason, request_id = EXCLUDED.request_id,
+				replacement = COALESCE(suppression_list.replacement, EXCLUDED.replacement), override_at = NULL, override_reason = NULL
+			RETURNING replacement`, kind, key, ErasureReason, requestID, inForce).Scan(&inForce); err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		s.set[setKey(kind, key)] = inForce
+		s.mu.Unlock()
+	}
+	return inForce, nil
+}
+
+// ErasureReason is the suppression list's reason for an erasure.
+const ErasureReason = "erasure request"
 
 // Override lifts a suppression; plan §8.9 requires a recorded reason.
 func (s *Suppressor) Override(ctx context.Context, q db.Querier, kind, id, reason string) error {
@@ -234,14 +291,15 @@ func SaveRetention(ctx context.Context, q db.Querier, r Retention) error {
 }
 
 // Entry is one suppression-list row as copied for safekeeping: the kind,
-// the keyed hash (hex) and when it was added or lifted. It holds no
-// personal data.
+// the keyed hash (hex), an erased account's replacement (D-098) and when it
+// was added or lifted. It holds no personal data.
 type Entry struct {
-	Kind       string     `json:"kind"`
-	Key        string     `json:"key"`
-	Reason     string     `json:"reason"`
-	CreatedAt  time.Time  `json:"created_at"`
-	OverrideAt *time.Time `json:"override_at,omitempty"`
+	Kind        string     `json:"kind"`
+	Key         string     `json:"key"`
+	Reason      string     `json:"reason"`
+	Replacement string     `json:"replacement,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	OverrideAt  *time.Time `json:"override_at,omitempty"`
 }
 
 // ExportList writes the suppression list as JSON lines. Database backups
@@ -249,7 +307,7 @@ type Entry struct {
 // get back the erasures made after it (ImportList), before the privacy
 // audit erases their data again.
 func ExportList(ctx context.Context, q db.Querier, w io.Writer) (int, error) {
-	rows, err := q.Query(ctx, `SELECT kind, key, reason, created_at, override_at FROM suppression_list ORDER BY created_at, kind`)
+	rows, err := q.Query(ctx, `SELECT kind, key, reason, COALESCE(replacement, ''), created_at, override_at FROM suppression_list ORDER BY created_at, kind`)
 	if err != nil {
 		return 0, err
 	}
@@ -259,11 +317,11 @@ func ExportList(ctx context.Context, q db.Querier, w io.Writer) (int, error) {
 	for rows.Next() {
 		var e Entry
 		var key []byte
-		if err := rows.Scan(&e.Kind, &key, &e.Reason, &e.CreatedAt, &e.OverrideAt); err != nil {
+		if err := rows.Scan(&e.Kind, &key, &e.Reason, &e.Replacement, &e.CreatedAt, &e.OverrideAt); err != nil {
 			return n, err
 		}
 		e.Key = hex.EncodeToString(key)
-		if e.Reason != "erasure request" {
+		if e.Reason != ErasureReason {
 			e.Reason = "suppressed" // free text stays in the database
 		}
 		if err := enc.Encode(e); err != nil {
@@ -290,19 +348,25 @@ func ImportList(ctx context.Context, q db.Querier, r io.Reader) (int, error) {
 			return added, fmt.Errorf("privacy: a line of the list is not JSON: %w", err)
 		}
 		key, err := hex.DecodeString(e.Key)
-		if err != nil || len(key) != sha256.Size || !ValidKind(e.Kind) {
-			return added, errors.New("privacy: a line of the list has a bad kind or key")
+		if err != nil || len(key) != sha256.Size || !ValidKind(e.Kind) || e.Replacement != "" && !IsReplacement(e.Replacement) {
+			return added, errors.New("privacy: a line of the list has a bad kind, key or replacement")
 		}
 		reason := e.Reason
 		if reason == "" {
 			reason = "suppressed"
 		}
-		tag, err := q.Exec(ctx, `INSERT INTO suppression_list (kind, key, reason, created_at, override_at)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (kind, key) DO NOTHING`, e.Kind, key, reason, e.CreatedAt, e.OverrideAt)
+		tag, err := q.Exec(ctx, `INSERT INTO suppression_list (kind, key, reason, created_at, override_at, replacement)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, '')) ON CONFLICT (kind, key) DO NOTHING`, e.Kind, key, reason, e.CreatedAt, e.OverrideAt, e.Replacement)
 		if err != nil {
 			return added, err
 		}
 		added += int(tag.RowsAffected())
+		if e.Replacement != "" {
+			if _, err := q.Exec(ctx, `UPDATE suppression_list SET replacement = $3 WHERE kind = $1 AND key = $2 AND replacement IS NULL`,
+				e.Kind, key, e.Replacement); err != nil {
+				return added, err
+			}
+		}
 		if e.OverrideAt != nil {
 			if _, err := q.Exec(ctx, `UPDATE suppression_list SET override_at = $3, override_reason = COALESCE(override_reason, 'restored from the list copy')
 				WHERE kind = $1 AND key = $2 AND override_at IS NULL AND created_at <= $3`, e.Kind, key, *e.OverrideAt); err != nil {

@@ -434,6 +434,18 @@ func Location(s Store) (bucket, prefix string) {
 	return "", ""
 }
 
+// ProfileKeys lists the stored profile pictures and banners of an account
+// (as a channel and as a commenter) still in storage: what a personal-data
+// erasure deletes (D-098); the images of its videos and posts are kept.
+func ProfileKeys(ctx context.Context, q db.Querier, id string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT object_key FROM media WHERE kind IN ('avatar', 'banner', 'author_avatar') AND entity_id = $1
+		AND deleted_at IS NULL`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // Keys lists the stored objects of an erasure target (privacy kind and ID):
 // those still in storage (not deleted after the hand-off).
 func Keys(ctx context.Context, q db.Querier, kind, id string) ([]string, error) {

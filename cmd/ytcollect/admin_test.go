@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/erasure"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
@@ -120,14 +121,22 @@ func TestEraseAndExportCommands(t *testing.T) {
 	_, _ = pool.Exec(ctx, `INSERT INTO comments (id, parent_kind, parent_id, channel_id, author_id, author_handle, text, text_hash, first_seen, last_seen)
 		VALUES ('fakeXc1', 'video', 'fakeXv1', 'UCfakeADMIN0000000000002', 'UCfakeADMINAUTHOR0000001', '@someone', 'hello', '\x00', now(), now())`)
 	var out strings.Builder
-	if err := eraseCmd(ctx, pool, quietLog, &out, []string{"-kind", "planet", "x"}); err == nil {
-		t.Error("an unknown kind must be refused")
+	// The owner's D-098: requests come from lifecycle.erasure.v1, so the
+	// command that took them by hand is retired.
+	if err := eraseCmd(ctx, pool, quietLog, &out, []string{"-kind", "comment", "-by", "ticket 9", "fakeXc1"}); err == nil ||
+		!strings.Contains(err.Error(), "retired") {
+		t.Errorf("erase must say it is retired: %v", err)
 	}
-	if err := eraseCmd(ctx, pool, quietLog, &out, []string{"-kind", "comment", "-by", "ticket 9", "fakeXc1"}); err != nil {
+	s, err := privacyService(ctx, pool, quietLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Record(ctx, erasure.Subject{ID: "UCfakeADMIN0000000000003", Replacement: "erased:fakeADMIN",
+		RequestRef: "fake-request-1", EventID: "fake-event-1", OrderRef: "D-098/fake-1"}); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := erasuresCmd(ctx, pool, &out); err != nil || !strings.Contains(out.String(), "comment  pending  ticket 9") {
+	if err := erasuresCmd(ctx, pool, &out); err != nil || !strings.Contains(out.String(), "account  recorded  D-098/fake-1") {
 		t.Errorf("erasures: %v\n%s", err, out.String())
 	}
 	file := filepath.Join(t.TempDir(), "export.jsonl")

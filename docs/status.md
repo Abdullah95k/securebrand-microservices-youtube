@@ -1,8 +1,21 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **14 November 2026, 06:10 Iraq time** (03:10Z).
+The current state of the YouTube collector, for the owner and the master session. Updated **20 December 2026** (Iraq time).
 
 ## Where it stands
+
+- **Paused since 15 November; the platform is being rebuilt on one dedicated server (D-090).** yts will start on a fresh,
+  empty PostgreSQL with `worker.replicas: 0` until the server is live. What it needs there is in the answers to the master
+  (17 and 20 December): PostgreSQL over TLS, the image from the platform's registry, the old privacy key restored, the
+  proxy list, and the keywords and channel list imported again.
+- **The owner's decisions of 20 December**, given to the master:
+  - (b) "Show the names and all information of all accounts/pages not just codes", replacing the writer-hidden and
+    pseudonym rule. yts's events already carried commenters' real IDs, handles, names and pictures; PR 1 adds their
+    verification to the reference and stops exports replacing authors with keyed hashes (a hash is only added beside
+    them on request). Erasure is unchanged.
+  - (a) "Lets make the discovery more complete by doing all your suggestions" and "All types of discovery should always
+    be on". Planned as PRs 2–8: cross-platform hand-offs, the channel network, hashtag and variant search, trending in
+    Iraq, an Iraq filter into the candidates' relevance, a channel score, and every route on in production.
 
 - **Collection stopped from 9 November 19:30 to 11 November 00:09 Iraq time** (16:30Z to 21:09Z). The cause was yts's own
   quarantine rule: one block of any kind on 3 different UTC days within a week set an IP aside for good. The pilot ran across
@@ -276,6 +289,11 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Go 1.27.5 (20 December): the image scan failed on six standard-library vulnerabilities fixed in 1.27.5 (CVE-2026-97044
+  and others); go.mod and the build image (pinned by digest) move to 1.27.5.
+- Identities (the owner, 20 December): content.comment's author reference now carries `verified` when the comment showed
+  badges. `ytcollect export` keeps authors' IDs and names; `-pseudonymize` (and the `pseudonymize_exports` setting) only
+  add `author_key` beside them.
 - Discovered channels (the owner, D-076 option 2, 14 November): a non-Iraqi channel discovery admits is a core channel
   once at least 10% of its recent uploads match (it was 30%); below that it stays a mention channel. A mention channel
   discovery admitted moves to core when its feed shows 10% or more of its latest uploads matching. The values of

@@ -134,8 +134,11 @@ func TestEraseAndExportCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(file)
-	if !strings.Contains(string(data), `"author_key":"`) || strings.Contains(string(data), "someone") || strings.Contains(string(data), "UCfakeADMINAUTHOR") {
-		t.Errorf("a pseudonymized export must carry keys, not identities:\n%s", data)
+	// The owner, 20 December: names and IDs stay; -pseudonymize only adds
+	// the keyed hash beside them.
+	if !strings.Contains(string(data), `"author_key":"`) || !strings.Contains(string(data), "@someone") ||
+		!strings.Contains(string(data), "UCfakeADMINAUTHOR0000001") {
+		t.Errorf("an export keeps the author's ID and name, with the key beside them:\n%s", data)
 	}
 	if err := privacyAuditCmd(ctx, pool, quietLog, &out); err != nil {
 		t.Fatal(err)

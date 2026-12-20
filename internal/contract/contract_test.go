@@ -425,3 +425,32 @@ func TestMedia(t *testing.T) {
 		t.Errorf("post image ready: %v", ready)
 	}
 }
+
+// The owner, 20 December: "Show the names and all information of all
+// accounts/pages not just codes". A comment's author carries the commenter's
+// ID, URL, handle, picture and verification as the comment showed them.
+func TestCommentAuthorIdentity(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	msgs, err := m.Map(row("comment", "fakeKC7", "fakeKV7", `{"id":"fakeKC7","parent_kind":"video","parent_id":"fakeKV7","channel_id":"`+chID+`",
+		"author_id":"UCfakeCOMMENTER000000001","author_handle":"@fakecommenter","author_avatar_url":"https://yt3.example.invalid/fake.jpg",
+		"author_badges":{"verified":true},"text":"synthetic","text_hash":"AA==","published_at":"2026-12-01T10:00:00+00:00",
+		"published_precision_s":3600}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := msgs[0].Msg.(*contentv1.Comment).GetAuthor().GetAccount()
+	if ref.GetNativeId() != "UCfakeCOMMENTER000000001" || ref.GetHandle() != "@fakecommenter" || ref.GetUrl() == "" ||
+		ref.GetPictureUrl() != "https://yt3.example.invalid/fake.jpg" || !ref.GetVerified() || ref.Verified == nil {
+		t.Errorf("comment author %v", ref)
+	}
+	// Without badge information, verification is left unknown, not false.
+	msgs, err = m.Map(row("comment", "fakeKC6", "fakeKV7", `{"id":"fakeKC6","parent_kind":"video","parent_id":"fakeKV7","channel_id":"`+chID+`",
+		"author_id":"UCfakeCOMMENTER000000002","author_handle":"Fake Name","text":"synthetic","text_hash":"AA=="}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref = msgs[0].Msg.(*contentv1.Comment).GetAuthor().GetAccount()
+	if ref.Verified != nil || ref.GetDisplayName() != "Fake Name" {
+		t.Errorf("comment author without badges %v", ref)
+	}
+}

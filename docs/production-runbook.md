@@ -1184,4 +1184,17 @@ holds the lease (consumer group `yts-analysis`, `relay.analysis`; on by default,
 - They are kept apart from the other spellings (table `analysis_variants`), so `ytcollect keywords set -variants` doesn't
   touch them. `ytcollect keywords list` shows them with the rest.
 - Metrics: `yt_analysis_variant_sets` (keywords with variants) and `yt_analysis_variants{type}` (`plain`, `ambiguous`). The
-  relay logs counts per batch (applied, dropped, older, invalid), never a spelling.
+  relay logs counts per batch (applied, dropped, older, skipped, invalid), never a spelling.
+
+**Analysis's candidate scores** (`analysis.candidate_score.v1`, same consumer group). Analysis scores the candidates yts
+sends. Collectors order their checks by the score and drop nothing.
+
+- Ordering: a candidate check still waiting moves within its priority by analysis's band (or, without one, its score):
+  - `high` (0.7 or more) goes first, like a tier B channel;
+  - `low` (under 0.3) goes last, like the Iraq filter's low channels;
+  - the rest, and unscored candidates, keep their turn.
+- yts's own check still decides: a low score never rules a channel out.
+- A score is kept only for a channel that is a candidate here. Scores live in their own table (`candidate_scores`), so they
+  never change the candidate event yts sends. An older score than the one kept changes nothing. A tombstone removes it.
+- Erasing a channel removes its score. The daily privacy audit checks the table.
+- Metric: `yt_candidate_scores{band}`.

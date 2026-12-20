@@ -1,9 +1,13 @@
 // Package analysisin reads what analysis publishes for the collectors
-// (contracts v1.3.0 to v1.5.0): analysis.keyword_variants.v1, its variants
-// of each keyword on the shared list (Iraqi dialect spellings, Arabizi,
-// nicknames, misspellings, Kurdish, hashtags), which join yts's keywords
-// (the owner, 20 December: expanded variants). The relay reads it while it
-// holds the lease.
+// (contracts v1.3.0 to v1.5.0), while the relay holds the lease:
+//
+//   - analysis.keyword_variants.v1: its variants of each keyword on the
+//     shared list (Iraqi dialect spellings, Arabizi, nicknames,
+//     misspellings, Kurdish, hashtags), which join yts's keywords (the
+//     owner, 20 December: expanded variants);
+//   - analysis.candidate_score.v1: its score of yts's discovery candidates,
+//     which orders the candidate checks still waiting (high first, low
+//     last); nothing is dropped.
 //
 // Nothing is logged that names a keyword: the list says who is monitored.
 package analysisin
@@ -32,8 +36,12 @@ const TopicKeywordVariants = "analysis.keyword_variants.v1"
 // DefaultGroup is yts's consumer group on analysis's topics.
 const DefaultGroup = "yts-analysis"
 
+// TopicCandidateScore is analysis's compacted score topic, keyed as the
+// candidate is ("yt:account:<channel ID>" for YouTube's).
+const TopicCandidateScore = "analysis.candidate_score.v1"
+
 // Topics are the topics the consumer reads.
-func Topics() []string { return []string{TopicKeywordVariants} }
+func Topics() []string { return []string{TopicKeywordVariants, TopicCandidateScore} }
 
 // Consumer takes analysis's messages into yts.
 type Consumer struct {
@@ -45,9 +53,10 @@ type Consumer struct {
 type Result string
 
 const (
-	Applied Result = "applied" // a keyword's variants replaced
-	Dropped Result = "dropped" // a tombstone: a keyword's variants removed
-	Older   Result = "older"   // an older version than the one kept: nothing changed
+	Applied Result = "applied" // a keyword's variants replaced, or a candidate's score kept
+	Dropped Result = "dropped" // a tombstone: a keyword's variants, or a candidate's score, removed
+	Older   Result = "older"   // older than what is kept: nothing changed
+	Skipped Result = "skipped" // another platform's candidate, or one yts doesn't have
 	Invalid Result = "invalid" // not a usable message: skipped
 )
 
@@ -56,6 +65,8 @@ func (c *Consumer) Process(ctx context.Context, r *kgo.Record) (Result, error) {
 	switch r.Topic {
 	case TopicKeywordVariants:
 		return c.variants(ctx, r)
+	case TopicCandidateScore:
+		return c.score(ctx, r)
 	}
 	return Invalid, nil
 }
@@ -145,8 +156,8 @@ func (c *Consumer) Consume(ctx context.Context, cl *kgo.Client) error {
 			return procErr
 		}
 		if n := counts[Applied] + counts[Dropped] + counts[Invalid]; n > 0 {
-			c.Log.Info("keyword variants from analysis", "applied", counts[Applied], "dropped", counts[Dropped],
-				"older", counts[Older], "invalid", counts[Invalid])
+			c.Log.Info("read from analysis (keyword variants, candidate scores)", "applied", counts[Applied], "dropped", counts[Dropped],
+				"older", counts[Older], "skipped", counts[Skipped], "invalid", counts[Invalid])
 		}
 		if err := cl.CommitUncommittedOffsets(ctx); err != nil && ctx.Err() == nil {
 			return fmt.Errorf("analysisin: committing: %w", err)

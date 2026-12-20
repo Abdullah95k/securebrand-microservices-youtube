@@ -49,7 +49,7 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	mediaConsumers := fs.String("media-consumers", strings.Join(contract.DefaultConsumers, ","), "the consumers that must acknowledge each image, comma-separated")
 	handIn := fs.Bool("discovery-handin", true, "take the candidates the other collectors found on YouTube (discovery.candidate.v1 aimed at yt) into the candidate check")
 	handInGroup := fs.String("discovery-group", handin.DefaultGroup, "the Kafka consumer group that reads the other collectors' candidates")
-	analysisIn := fs.Bool("analysis-in", true, "take analysis's keyword variants (analysis.keyword_variants.v1) into the keywords")
+	analysisIn := fs.Bool("analysis-in", true, "take analysis's keyword variants (analysis.keyword_variants.v1) into the keywords, and order candidate checks by its scores (analysis.candidate_score.v1)")
 	analysisGroup := fs.String("analysis-group", analysisin.DefaultGroup, "the Kafka consumer group that reads analysis's topics")
 	mediaKinds := fs.String("media-kinds", strings.Join(media.HandoffKinds, ","), "the images handed off and deleted once analysed, comma-separated: thumb, avatar, banner, post_image, author_avatar")
 	if err := fs.Parse(args); err != nil {
@@ -176,8 +176,8 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	}
 
 	// Analysis's keyword variants (the owner, 20 December: expanded
-	// variants; contracts v1.3.0 to v1.5.0), read while this relay holds
-	// the lease.
+	// variants) and candidate scores (contracts v1.3.0 to v1.5.0), read
+	// while this relay holds the lease.
 	if *analysisIn {
 		copts, err := cfg.ConsumerOptions(*analysisGroup, analysisin.Topics()...)
 		if err != nil {
@@ -187,7 +187,7 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 		leads = append(leads, func(ctx context.Context) {
 			c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
 		})
-		log.Info("analysis's keyword variants on", "group", *analysisGroup)
+		log.Info("analysis's keyword variants and candidate scores on", "group", *analysisGroup)
 	}
 	r.Lead = runAll(leads)
 

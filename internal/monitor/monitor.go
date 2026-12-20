@@ -93,6 +93,9 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 			`SELECT count(*) FROM analysis_variant_sets`, nil, nil},
 		{"yt_analysis_variants", "Analysis's keyword spellings, by whether they count only beside another keyword.",
 			`SELECT CASE WHEN ambiguous THEN 'ambiguous' ELSE 'plain' END, count(*) FROM analysis_variants GROUP BY 1`, nil, []string{"type"}},
+		{"yt_candidate_scores", "Discovery candidates analysis has scored (analysis.candidate_score.v1), by band.",
+			`SELECT COALESCE(band, CASE WHEN score >= 0.7 THEN 'high' WHEN score < 0.3 THEN 'low' ELSE 'medium' END), count(*)
+			FROM candidate_scores GROUP BY 1`, nil, []string{"band"}},
 		{"yt_keyword_suggestions_new", "Keyword suggestions waiting for a decision.", `SELECT count(*) FROM keyword_suggestions WHERE status = 'new'`, nil, nil},
 		{"yt_keywords_low_precision", "Keywords flagged for low precision today.", `SELECT count(*) FROM keyword_stats
 			WHERE day = $1::date AND matches >= 20 AND confirmed::float / matches < 0.3`, []any{now.UTC().Format("2006-01-02")}, nil},

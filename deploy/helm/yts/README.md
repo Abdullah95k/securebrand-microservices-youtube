@@ -132,7 +132,7 @@ kubectl -n yts exec deploy/yts-scheduler -- ytcollect outbox check
 | `database.platformCredentials` | `true` | The platform's `POSTGRES_*` files, each command with its least role, over TLS |
 | `relay.media.handoff`, `relay.media.kinds` | `false`, `[thumb, avatar, banner, post_image]` | Hand stored images of these kinds to analysis and delete them once analysed or after `relay.media.keep` (72h); `author_avatar` adds commenters' avatars |
 | `relay.enabled`, `relay.canary` | `false`, `false` | The relay to Kafka: on once Kafka is there, with `canary` while the canary runs (D-012); `relay.batch` events per transaction (500) |
-| `relay.analysis.enabled`, `relay.analysis.group` | `true`, `yts-analysis` | Read analysis's keyword variants (`analysis.keyword_variants.v1`) into the keywords: matched and searched, ambiguous ones only beside another keyword (runbook §30) |
+| `relay.analysis.enabled`, `relay.analysis.group` | `true`, `yts-analysis` | Read analysis's keyword variants (`analysis.keyword_variants.v1`) into the keywords (matched and searched, ambiguous ones only beside another keyword), and order candidate checks by its scores (`analysis.candidate_score.v1`; runbook §30) |
 | `networkPolicy.egress` | the master's ranges | The VPC for the managed services, the schema registry, and the proxy exits (any address until they are bought; their ports from `proxies.yaml`) |
 | `*.resources`, `*.goMemLimit` | as in `values.yaml` | Requests and limits; `GOMEMLIMIT` a little under the limit |
 

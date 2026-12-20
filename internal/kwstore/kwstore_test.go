@@ -169,3 +169,52 @@ func TestVariantLanguage(t *testing.T) {
 		}
 	}
 }
+
+// Extra spellings from a plain list (the owner, 20 December): added to the
+// keyword they name, or to a new one; searched and matched; kept when the
+// keyword's own spellings are replaced; importing again changes nothing.
+func TestImportVariants(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if _, err := kwstore.ImportSeed(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	id, err := kwstore.Add(ctx, pool, kwstore.New{Label: "Fake Team", Kind: "org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := "# synthetic list\n" +
+		"fake team\tfaketeemo\n" + // existing keyword, any case
+		"Fake Team | fake_team_hashtag\n" + // "|" separates too
+		"Fake Nickname\tfakenick\tperson\n" + // a new keyword, with its kind
+		"only a label\n" + // no spelling: skipped
+		"Fake Bad Kind\tfakebad\tplanet\n" // unknown kind for a new keyword: skipped
+	res, err := kwstore.ImportVariants(ctx, pool, strings.NewReader(list))
+	if err != nil || res.Added != 3 || res.NewKeywords != 1 || res.Skipped != 2 {
+		t.Fatalf("import: %+v, err %v", res, err)
+	}
+	if again, err := kwstore.ImportVariants(ctx, pool, strings.NewReader(list)); err != nil || again.Added != 0 || again.NewKeywords != 0 {
+		t.Fatalf("import again: %+v, err %v", again, err)
+	}
+	terms, err := kwstore.SearchTerms(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, tm := range terms {
+		found[tm.Term] = true
+	}
+	for _, want := range []string{"faketeemo", "fake_team_hashtag", "fakenick"} {
+		if !found[want] {
+			t.Errorf("the spelling %q is a search term", want)
+		}
+	}
+	// Replacing the keyword's own spellings keeps the listed ones.
+	if err := kwstore.Update(ctx, pool, id, kwstore.Change{Variants: []string{"Fake Team FC"}}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM keyword_variants WHERE keyword_id = $1`, id).Scan(&n); err != nil || n != 3 {
+		t.Errorf("after replacing: %d spellings (%v), want the new one and the 2 listed", n, err)
+	}
+}

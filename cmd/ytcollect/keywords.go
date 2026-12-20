@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -26,6 +27,7 @@ func deref(s *string) string {
 
 const keywordsUsage = `Usage:
   ytcollect keywords import-seed            add or update the built-in place names
+  ytcollect keywords import-variants FILE   add spellings from a plain list: "label<TAB>spelling[<TAB>kind]" per line
   ytcollect keywords list
   ytcollect keywords add -kind brand|person|org|topic|hashtag|place|term [-ambiguous] [-no-search]
                          [-variants "spelling|spelling"] [-note TEXT] <label>
@@ -73,6 +75,20 @@ func keywordsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 		return vs
 	}
 	switch sub {
+	case "import-variants":
+		if fs.NArg() != 1 {
+			return errors.New(keywordsUsage)
+		}
+		f, err := os.Open(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		res, err := kwstore.ImportVariants(ctx, pool, f)
+		if err == nil {
+			fmt.Fprintf(out, "%d spellings added, %d new keywords, %d lines skipped\n", res.Added, res.NewKeywords, res.Skipped)
+		}
+		return err
 	case "import-seed":
 		n, err := kwstore.ImportSeed(ctx, pool)
 		if err == nil {

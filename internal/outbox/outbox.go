@@ -163,8 +163,8 @@ var Candidates = build(Table{
 		'channel', (SELECT jsonb_build_object('kind', c.kind, 'status', c.status) FROM channels c WHERE c.id = t.channel_id),
 		'evidence', COALESCE((SELECT jsonb_agg(e ORDER BY e.found_at DESC) FROM (
 			SELECT h.engine, k.label AS keyword, h.found_at,
-				CASE WHEN h.engine = 'web' THEN h.video_id END AS video_id,
-				CASE WHEN h.engine = 'web' THEN h.published_at END AS published_at
+				CASE WHEN h.engine IN ('web', 'hashtag') THEN h.video_id END AS video_id,
+				CASE WHEN h.engine IN ('web', 'hashtag') THEN h.published_at END AS published_at
 			FROM search_hits h LEFT JOIN keywords k ON k.id = h.keyword_id
 			WHERE h.channel_id = t.channel_id ORDER BY h.found_at DESC LIMIT 20) e), '[]'::jsonb))`,
 	compare: `to_jsonb(t) - ARRAY['last_found', 'hits']`,

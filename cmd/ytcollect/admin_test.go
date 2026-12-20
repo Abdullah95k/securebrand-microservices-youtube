@@ -157,3 +157,28 @@ func TestSchedulerRefusesBadFlags(t *testing.T) {
 		}
 	}
 }
+
+// The mounted variants list is imported when it changes, and not again
+// while it stays the same; a missing file is nothing to do.
+func TestImportVariantsFile(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "variants.txt")
+	if res, err := importVariantsFile(ctx, pool, path); err != nil || res.Added != 0 {
+		t.Fatalf("no file: %+v %v", res, err)
+	}
+	_ = os.WriteFile(path, []byte("Fake Label\tfakespelling\n"), 0o600)
+	if res, err := importVariantsFile(ctx, pool, path); err != nil || res.Added != 1 || res.NewKeywords != 1 {
+		t.Fatalf("first import: %+v %v", res, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM keyword_variants WHERE source = 'list'`); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := importVariantsFile(ctx, pool, path); err != nil || res.Added != 0 {
+		t.Fatalf("unchanged file: %+v %v", res, err)
+	}
+	_ = os.WriteFile(path, []byte("Fake Label\tfakespelling\nFake Label\tfakeother\n"), 0o600)
+	if res, err := importVariantsFile(ctx, pool, path); err != nil || res.Added != 2 {
+		t.Fatalf("changed file: %+v %v", res, err)
+	}
+}

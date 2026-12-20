@@ -2,7 +2,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,6 +24,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/enrich"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/erasure"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fbdisc"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/monitor"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ops"
@@ -237,6 +241,7 @@ func switchCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []st
 func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("scheduler", flag.ContinueOnError)
 	metricsAddr := fs.String("metrics-addr", ":9102", "the ops port: /metrics, /healthz and /readyz (empty: off)")
+	variantsFile := fs.String("variants-file", "/etc/yts-variants/variants.txt", "a plain list of extra keyword spellings, imported when it changes (absent: nothing)")
 	outboxKeep := fs.Duration("outbox-keep", outbox.Keep, "how long sent outbox events stay before the hourly prune deletes them (unsent ones always stay; the owner set 7 days on 7 November)")
 	pauseTasks := fs.String("pause-tasks", "", "scheduler tasks not to run for now, comma-separated by name (for an incident; nothing is deleted)")
 	minStretch := fs.Float64("min-stretch", 1, "refresh tiers C, D and M at least this many times less often (1: only as the capacity planner needs; at most 8)")
@@ -378,6 +383,15 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			}
 			return err
 		}},
+		{Name: "keyword variants", Every: time.Hour, Run: func() error {
+			// The expanded spellings' list (the owner, 20 December), when
+			// mounted: imported when its content changes.
+			n, err := importVariantsFile(ctx, pool, *variantsFile)
+			if n.Added+n.NewKeywords > 0 {
+				log.Info("keyword variants imported", "spellings", n.Added, "new_keywords", n.NewKeywords, "skipped", n.Skipped)
+			}
+			return err
+		}},
 		{Name: "keyword suggestions", Every: 24 * time.Hour, Run: func() error {
 			n, activated, err := suggest.Run(ctx, pool, time.Now())
 			if err != nil {
@@ -436,4 +450,31 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// importVariantsFile imports the variants list at path when its content
+// differs from the last one imported (its SHA-256 is kept in settings). A
+// missing file is not an error.
+func importVariantsFile(ctx context.Context, pool *pgxpool.Pool, path string) (kwstore.VariantsResult, error) {
+	var res kwstore.VariantsResult
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	sum := sha256.Sum256(data)
+	h := hex.EncodeToString(sum[:])
+	var last string
+	if _, err := db.GetSetting(ctx, pool, "keywords/variants_sha256", &last); err != nil {
+		return res, err
+	}
+	if last == h {
+		return res, nil
+	}
+	if res, err = kwstore.ImportVariants(ctx, pool, bytes.NewReader(data)); err != nil {
+		return res, err
+	}
+	return res, db.SetSetting(ctx, pool, "keywords/variants_sha256", h)
 }

@@ -74,6 +74,12 @@ scheduler:
   # fbs's API, if it is ever switched on: no daily limit either.
   fbDiscovery:
     dailyLimit: -1
+  # The platform's shared keyword list (the master, 20 December: the Secret
+  # keyword-list in yts's namespace, key keywords.tsv, written from the
+  # owner's GitHub secret). Optional: until it exists, nothing is imported.
+  keywordList:
+    secret: keyword-list
+    key: keywords.tsv
 
 # Push notifications: off for now; polling covers it (the master, 20
 # December). Later: enabled: true, callback:

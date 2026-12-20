@@ -201,15 +201,16 @@ func Update(ctx context.Context, q db.Querier, id int64, c Change) error {
 	return nil
 }
 
-// Remove deletes a keyword you added (seed keywords are switched off with
-// Update instead, so a re-import does not bring them back by surprise).
+// Remove deletes a keyword you added (seed and shared-list keywords are
+// switched off with Update instead, so a re-import does not bring them back
+// by surprise).
 func Remove(ctx context.Context, q db.Querier, id int64) error {
-	tag, err := q.Exec(ctx, `DELETE FROM keywords WHERE id = $1 AND source <> 'seed'`, id)
+	tag, err := q.Exec(ctx, `DELETE FROM keywords WHERE id = $1 AND source NOT IN ('seed', 'list')`, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("kwstore: no keyword %d you added (seed keywords are switched off instead)", id)
+		return fmt.Errorf("kwstore: no keyword %d you added (seed and shared-list keywords are switched off instead)", id)
 	}
 	return nil
 }
@@ -571,7 +572,85 @@ func ImportVariants(ctx context.Context, q db.Querier, r io.Reader) (VariantsRes
 		if err != nil {
 			return res, err
 		}
-		res.Added += int(tag.RowsAffected())
+		if tag.RowsAffected() > 0 {
+			res.Added++
+			// The live matchers rebuild when a keyword's updated_at moves.
+			if _, err := q.Exec(ctx, `UPDATE keywords SET updated_at = now() WHERE id = $1`, id); err != nil {
+				return res, err
+			}
+		}
 	}
 	return res, sc.Err()
+}
+
+// ListResult says what ImportList did.
+type ListResult struct {
+	Added       int // new spellings
+	NewKeywords int // groups seen for the first time
+	Skipped     int // lines without a term and a language, or with no letters
+}
+
+// ImportList adds the platform's shared keyword list (the Secret
+// keyword-list, key keywords.tsv; contracts v1.5.0): one
+// "term<TAB>language[<TAB>group]" per line, read with
+// contracts.ParseKeywordLine, so a line without a group gets the group
+// every service derives (contracts.KeywordGroup). Each group is one keyword
+// (source "list", kind term, searched), found again by its group; each line
+// adds its term as a spelling in its language. Matches then report
+// contracts.KeywordID(group, language, term) (ContractIDs).
+//
+// Like the variants list it only adds: a term taken off the list stays, a
+// keyword switched off stays off, and importing the same list again changes
+// nothing. Blank lines and lines starting with "#" are skipped quietly.
+func ImportList(ctx context.Context, q db.Querier, r io.Reader) (ListResult, error) {
+	var res ListResult
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if t := strings.TrimSpace(line); t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		term, lang, group, ok := contracts.ParseKeywordLine(line)
+		if !ok || group == "" || keywords.Normalize(term) == "" {
+			res.Skipped++
+			continue
+		}
+		id, isNew, err := listKeyword(ctx, q, group, term)
+		if err != nil {
+			return res, err
+		}
+		if isNew {
+			res.NewKeywords++
+		}
+		tag, err := q.Exec(ctx, `INSERT INTO keyword_variants (keyword_id, variant, normalized, lang, source)
+			VALUES ($1, $2, $3, $4, 'list') ON CONFLICT DO NOTHING`, id, term, keywords.Normalize(term), lang)
+		if err != nil {
+			return res, err
+		}
+		if tag.RowsAffected() > 0 {
+			res.Added++
+			// The live matchers rebuild when a keyword's updated_at moves.
+			if _, err := q.Exec(ctx, `UPDATE keywords SET updated_at = now() WHERE id = $1`, id); err != nil {
+				return res, err
+			}
+		}
+	}
+	return res, sc.Err()
+}
+
+// listKeyword finds the keyword of a list group, or adds it, labelled with
+// the group's first term.
+func listKeyword(ctx context.Context, q db.Querier, group, term string) (id int64, isNew bool, err error) {
+	err = q.QueryRow(ctx, `INSERT INTO keywords (label, kind, source, grp, list_group, note)
+		VALUES ($1, 'term', 'list', $2, $2, 'from the shared keyword list')
+		ON CONFLICT (list_group) DO NOTHING RETURNING id`, term, group).Scan(&id)
+	if err == nil {
+		return id, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, err
+	}
+	err = q.QueryRow(ctx, `SELECT id FROM keywords WHERE list_group = $1`, group).Scan(&id)
+	return id, false, err
 }

@@ -91,6 +91,11 @@ spec:
               mountPath: /etc/yts-variants
               readOnly: true
             {{- end }}
+            {{- if .Values.scheduler.keywordList.secret }}
+            - name: keyword-list
+              mountPath: /etc/yts-keyword-list
+              readOnly: true
+            {{- end }}
       volumes:
         {{- include "yts.volumes" . | nindent 8 }}
         {{- with .Values.scheduler.fbDiscovery }}
@@ -112,6 +117,18 @@ spec:
             items:
               - key: {{ .key }}
                 path: variants.txt
+        {{- end }}
+        {{- end }}
+        {{- with .Values.scheduler.keywordList }}
+        {{- if .secret }}
+        - name: keyword-list
+          secret:
+            secretName: {{ .secret }}
+            defaultMode: {{ $.Values.secrets.defaultMode }}
+            optional: true
+            items:
+              - key: {{ required "scheduler.keywordList.key is required with scheduler.keywordList.secret" .key }}
+                path: keywords.tsv
         {{- end }}
         {{- end }}
       {{- with .Values.scheduler.nodeSelector }}

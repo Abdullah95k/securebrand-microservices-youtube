@@ -246,6 +246,7 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	fs := flag.NewFlagSet("scheduler", flag.ContinueOnError)
 	metricsAddr := fs.String("metrics-addr", ":9102", "the ops port: /metrics, /healthz and /readyz (empty: off)")
 	variantsFile := fs.String("variants-file", "/etc/yts-variants/variants.txt", "a plain list of extra keyword spellings, imported when it changes (absent: nothing)")
+	keywordList := fs.String("keyword-list", "/etc/yts-keyword-list/keywords.tsv", "the platform's shared keyword list (\"term<TAB>language[<TAB>group]\" per line), imported when it changes (absent: nothing)")
 	outboxKeep := fs.Duration("outbox-keep", outbox.Keep, "how long sent outbox events stay before the hourly prune deletes them (unsent ones always stay; the owner set 7 days on 7 November)")
 	pauseTasks := fs.String("pause-tasks", "", "scheduler tasks not to run for now, comma-separated by name (for an incident; nothing is deleted)")
 	minStretch := fs.Float64("min-stretch", 1, "refresh tiers C, D and M at least this many times less often (1: only as the capacity planner needs; at most 8)")
@@ -396,6 +397,17 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			}
 			return err
 		}},
+		{Name: "keyword list", Every: 10 * time.Minute, Run: func() error {
+			// The platform's shared keyword list (the Secret keyword-list,
+			// contracts v1.5.0), when mounted: imported when its content
+			// changes; terms are added, never removed. Counts only: the
+			// list names who is monitored.
+			n, err := importKeywordList(ctx, pool, *keywordList)
+			if n.Added+n.NewKeywords+n.Skipped > 0 {
+				log.Info("shared keyword list imported", "spellings", n.Added, "new_keywords", n.NewKeywords, "skipped", n.Skipped)
+			}
+			return err
+		}},
 		{Name: "keyword suggestions", Every: 24 * time.Hour, Run: func() error {
 			n, activated, err := suggest.Run(ctx, pool, time.Now())
 			if err != nil {
@@ -461,24 +473,50 @@ func splitList(s string) []string {
 // missing file is not an error.
 func importVariantsFile(ctx context.Context, pool *pgxpool.Pool, path string) (kwstore.VariantsResult, error) {
 	var res kwstore.VariantsResult
+	err := importOnChange(ctx, pool, path, "keywords/variants_sha256", func(r io.Reader) (err error) {
+		res, err = kwstore.ImportVariants(ctx, pool, r)
+		return err
+	})
+	return res, err
+}
+
+// importKeywordList imports the platform's shared keyword list (the Secret
+// keyword-list) at path when its content changed, as importVariantsFile
+// does. A missing file (no list yet) is not an error.
+func importKeywordList(ctx context.Context, pool *pgxpool.Pool, path string) (kwstore.ListResult, error) {
+	var res kwstore.ListResult
+	err := importOnChange(ctx, pool, path, "keywords/list_sha256", func(r io.Reader) (err error) {
+		res, err = kwstore.ImportList(ctx, pool, r)
+		return err
+	})
+	return res, err
+}
+
+// importOnChange runs imp on the file at path when its SHA-256 differs from
+// the one kept under key, then keeps the new one. Nothing happens for a
+// missing or empty path.
+func importOnChange(ctx context.Context, pool *pgxpool.Pool, path, key string, imp func(io.Reader) error) error {
+	if path == "" {
+		return nil
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return res, nil
+		return nil
 	}
 	if err != nil {
-		return res, err
+		return err
 	}
 	sum := sha256.Sum256(data)
 	h := hex.EncodeToString(sum[:])
 	var last string
-	if _, err := db.GetSetting(ctx, pool, "keywords/variants_sha256", &last); err != nil {
-		return res, err
+	if _, err := db.GetSetting(ctx, pool, key, &last); err != nil {
+		return err
 	}
 	if last == h {
-		return res, nil
+		return nil
 	}
-	if res, err = kwstore.ImportVariants(ctx, pool, bytes.NewReader(data)); err != nil {
-		return res, err
+	if err := imp(bytes.NewReader(data)); err != nil {
+		return err
 	}
-	return res, db.SetSetting(ctx, pool, "keywords/variants_sha256", h)
+	return db.SetSetting(ctx, pool, key, h)
 }

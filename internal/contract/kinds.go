@@ -6,6 +6,7 @@ import (
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/country"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 )
 
@@ -30,6 +31,7 @@ func (b *builder) channel() ([]Message, error) {
 		a.Bio = text(c.Description)
 		a.Links = links(c.Links, contentv1.LinkSource_LINK_SOURCE_ABOUT_PANEL)
 		a.StatedCountry = deref(c.Country)
+		a.StatedCountryCode = country.Code(a.StatedCountry) // D-101: a stated location
 		if a.CreatedAt = date(c.JoinedAt); a.CreatedAt != nil {
 			a.CreatedAt.Displayed = deref(c.JoinedText)
 		}
@@ -424,6 +426,7 @@ func (b *builder) author() ([]Message, error) {
 		m.Bio = text(p.Description)
 		m.Links = links(p.Links, contentv1.LinkSource_LINK_SOURCE_ABOUT_PANEL)
 		m.StatedCountry = deref(p.Country)
+		m.StatedCountryCode = country.Code(m.StatedCountry)
 		m.CreatedAt = date(p.JoinedAt)
 		m.Counts = &contentv1.AccountCounts{Followers: atLeast(p.SubscribersMin), Posts: atLeast(p.VideosMin)}
 	}

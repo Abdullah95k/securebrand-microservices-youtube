@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **20 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **21 December 2026** (Iraq time).
 
 ## Where it stands
 
@@ -289,12 +289,18 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Stated country code (the master, 21 December; D-101, signal 1): `content.account.v1` now carries
+  `stated_country_code`, the ISO 3166-1 alpha-2 code, beside `stated_country`, for listed channels and commenters. The
+  website shows the country as a name in the page's language (Arabic for yts), not a code, so the name is looked up in
+  CLDR's Arabic and English region names (plus a few newer spellings, such as Türkiye and North Macedonia). Empty when
+  the channel states none, or the name is unknown or shared by two countries. No schema change.
 - Erasure follow-ups (the master, 20 December): (1) raw files under `yts/keep/` naming an erased account are rewritten
   as the archive is: the profile parts go, the ID becomes the replacement where it appears, the videos, posts and
   comments stay as written; a file holding nothing but the account's profile is deleted. New raw files naming one are
   stored rewritten. The scheduler's new task `raw scrub` (every 10 minutes, `-raw-scrub-budget`, default 1,000 files)
   reads each `keep/` file once and indexes the accounts it names by keyed hash; an erasure rewrites the files already
-  indexed at once. The raw bucket's key needs list and delete on `yts/keep/` too. (2) Each request runs twice, the
+  indexed at once. The raw bucket's key needs list and delete on `yts/keep/` too (the master: Garage's read and write
+  grants already cover them). (2) Each request runs twice, the
   second pass 10 minutes after the first, and the plain ID is cleared only after it; the daily audit is not relied on.
   The worker, relay and push receiver now reload the suppression list every minute (the relay did every 10 minutes,
   the push receiver hourly). A request waiting for its second pass keeps one tombstone in the outbox, not two. Schema:

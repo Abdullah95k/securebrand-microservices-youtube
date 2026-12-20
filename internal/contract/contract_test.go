@@ -227,6 +227,28 @@ func TestNamelessChannelIsPartial(t *testing.T) {
 	}
 }
 
+// The stated country goes out as shown and as its ISO code (D-101, signal
+// 1): the website shows a name in the page's language (Arabic), not a code.
+func TestStatedCountryCode(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	for _, tc := range []struct{ kind, payload, shown, code string }{
+		{"channel", `{"id":"` + chID + `","kind":"core","status":"listed","title":"Fake channel","country":"العراق"}`, "العراق", "IQ"},
+		{"channel", `{"id":"` + chID + `","kind":"core","status":"listed","title":"Fake channel"}`, "", ""},
+		{"channel", `{"id":"` + chID + `","kind":"core","status":"listed","title":"Fake channel","country":"Atlantis"}`, "Atlantis", ""},
+		{"author", `{"id":"` + chID + `","handle":"@fakecontract","profile":{"country":"Jordan"}}`, "Jordan", "JO"},
+		{"author", `{"id":"` + chID + `","handle":"@fakecontract"}`, "", ""},
+	} {
+		msgs, err := m.Map(row(tc.kind, chID, chID, tc.payload))
+		if err != nil || len(msgs) != 1 {
+			t.Fatalf("%s: %d messages, err %v", tc.payload, len(msgs), err)
+		}
+		a := msgs[0].Msg.(*contentv1.Account)
+		if a.GetStatedCountry() != tc.shown || a.GetStatedCountryCode() != tc.code {
+			t.Errorf("%s: stated country %q code %q; want %q %q", tc.payload, a.GetStatedCountry(), a.GetStatedCountryCode(), tc.shown, tc.code)
+		}
+	}
+}
+
 // What the contract refuses is not published: Map says why.
 func TestRejectedByTheContract(t *testing.T) {
 	m := &contract.Mapper{Options: prod}

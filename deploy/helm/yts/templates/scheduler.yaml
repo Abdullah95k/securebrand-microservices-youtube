@@ -86,6 +86,11 @@ spec:
               mountPath: /etc/yts-fb-discovery
               readOnly: true
             {{- end }}
+            {{- if .Values.scheduler.variants.configMap }}
+            - name: variants
+              mountPath: /etc/yts-variants
+              readOnly: true
+            {{- end }}
       volumes:
         {{- include "yts.volumes" . | nindent 8 }}
         {{- with .Values.scheduler.fbDiscovery }}
@@ -97,6 +102,16 @@ spec:
             items:
               - key: {{ .secret.key }}
                 path: key
+        {{- end }}
+        {{- end }}
+        {{- with .Values.scheduler.variants }}
+        {{- if .configMap }}
+        - name: variants
+          configMap:
+            name: {{ .configMap }}
+            items:
+              - key: {{ .key }}
+                path: variants.txt
         {{- end }}
         {{- end }}
       {{- with .Values.scheduler.nodeSelector }}

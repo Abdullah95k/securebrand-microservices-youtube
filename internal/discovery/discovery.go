@@ -21,14 +21,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/jsonx"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/phase0"
@@ -236,6 +239,20 @@ func (r *Runner) search(ctx context.Context, j queue.Job) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	// The hashtag page of a one-word term (the owner, 20 December: keyword
+	// and hashtag search). A failure here doesn't hold up the search.
+	if tag := hashtagOf(query); tag != "" {
+		tagHits, err := r.hashtagSearch(ctx, tag)
+		if err != nil {
+			r.Log.Warn("hashtag page failed", "err", err)
+		} else {
+			n, err := r.record(ctx, "hashtag", keywordID, tagHits)
+			if err != nil {
+				return time.Time{}, err
+			}
+			nWeb += n
+		}
+	}
 	nAPI := 0
 	apiDue := r.API != nil && prio >= 1 && (lastAPI == nil || now.Sub(*lastAPI) >= 3*time.Hour)
 	if apiDue {
@@ -330,6 +347,68 @@ func (r *Runner) webSearch(ctx context.Context, query string) ([]hit, error) {
 	return out, nil
 }
 
+// hashtagOf is the hashtag of a one-word search term ("#بغداد" or "بغداد"
+// gives "بغداد"); "" for a phrase or a word too short to be one.
+func hashtagOf(query string) string {
+	t := strings.TrimPrefix(strings.TrimSpace(query), "#")
+	if utf8.RuneCountInString(t) < 2 || strings.ContainsAny(t, " \t#") {
+		return ""
+	}
+	return t
+}
+
+// hashtagSearch reads the first pages of a hashtag's page, newest first,
+// stopping at what an earlier run found.
+func (r *Runner) hashtagSearch(ctx context.Context, tag string) ([]hit, error) {
+	res, err := r.Fetch.Client.CallPrefer(ctx, innertube.ResolveURL,
+		map[string]any{"url": "https://www.youtube.com/hashtag/" + url.PathEscape(tag)}, "")
+	if err != nil {
+		return nil, err
+	}
+	browseID := jsonx.String(res.Data, "endpoint", "browseEndpoint", "browseId")
+	if browseID == "" {
+		return nil, nil // no hashtag page for it
+	}
+	payload := map[string]any{"browseId": browseID}
+	if p := jsonx.String(res.Data, "endpoint", "browseEndpoint", "params"); p != "" {
+		payload["params"] = p
+	}
+	var out []hit
+	prefer := res.Proxy
+	for page := 0; page < 3; page++ {
+		res, err := r.Fetch.Client.CallPrefer(ctx, innertube.Browse, payload, prefer)
+		if err != nil {
+			if page > 0 {
+				return out, nil
+			}
+			return nil, err
+		}
+		prefer = res.Proxy
+		l := ytparse.ParseList(res.Data, r.now())
+		known := 0
+		for _, v := range l.Videos {
+			if v.VideoID == "" || v.ChannelID == "" {
+				continue
+			}
+			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title}
+			if v.Published.OK {
+				h.published = v.Published.At
+			}
+			out = append(out, h)
+			var seen bool
+			_ = r.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM search_hits WHERE engine = 'hashtag' AND video_id = $1)`, v.VideoID).Scan(&seen)
+			if seen {
+				known++
+			}
+		}
+		if l.NextToken == "" || len(l.Videos) == 0 || known == len(l.Videos) {
+			break
+		}
+		payload = map[string]any{"continuation": l.NextToken}
+	}
+	return out, nil
+}
+
 // record stores the hits, queues new uploads of listed channels, and makes
 // candidates of channels not on the list. It returns how many hits were new.
 func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs []hit) (int, error) {
@@ -362,10 +441,7 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 			if !h.published.IsZero() {
 				item.Published = ytparse.TimeEstimate{At: h.published, OK: true, Precision: 24 * time.Hour}
 			}
-			src := "web_search"
-			if engine == "api" {
-				src = "api_search"
-			}
+			src := engine + "_search"
 			isNew, err := r.Write.ListedVia(ctx, h.channelID, item, src)
 			if err != nil && !errors.Is(err, writer.ErrSuppressed) {
 				return fresh, err

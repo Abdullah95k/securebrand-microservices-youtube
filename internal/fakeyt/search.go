@@ -2,6 +2,7 @@ package fakeyt
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -97,5 +98,48 @@ func (s *Server) ServeSearch(results map[string][]FakeSearchHit, pageSize int) {
 			out["nextPageToken"] = fmt.Sprintf("APIPAGE_%d", n+1)
 		}
 		return 200, out
+	})
+}
+
+// ServeHashtags serves hashtag pages (youtube.com/hashtag/<tag>): resolve_url
+// names a hashtag browse, which lists each tag's hits, newest first, in rich
+// grid items. Call it after ServeChannels: the channels' resolve and browse
+// answers stay for everything else.
+func (s *Server) ServeHashtags(tags map[string][]FakeSearchHit) {
+	s.mu.Lock()
+	resolve, browse := s.handlers["navigation/resolve_url"], s.handlers["browse"]
+	s.mu.Unlock()
+	s.Handle("navigation/resolve_url", func(body map[string]any) (int, any) {
+		u, _ := body["url"].(string)
+		if i := strings.Index(u, "/hashtag/"); i >= 0 {
+			tag, _ := url.PathUnescape(u[i+len("/hashtag/"):])
+			if _, ok := tags[tag]; !ok {
+				return 404, M{"error": M{"code": 404}}
+			}
+			return 200, M{"endpoint": M{"browseEndpoint": M{"browseId": "FEhashtag", "params": "HT_" + tag}}}
+		}
+		if resolve == nil {
+			return 404, M{"error": M{"code": 404}}
+		}
+		return resolve(body)
+	})
+	s.Handle("browse", func(body map[string]any) (int, any) {
+		if id, _ := body["browseId"].(string); id == "FEhashtag" {
+			p, _ := body["params"].(string)
+			var items A
+			for _, h := range tags[strings.TrimPrefix(p, "HT_")] {
+				items = append(items, M{"richItemRenderer": M{"content": M{"videoRenderer": M{
+					"videoId": h.VideoID, "title": M{"runs": A{M{"text": h.Title}}},
+					"ownerText":         M{"runs": A{M{"text": "Channel", "navigationEndpoint": M{"browseEndpoint": M{"browseId": h.ChannelID}}}}},
+					"publishedTimeText": M{"simpleText": h.Ago}, "viewCountText": M{"simpleText": "1,000 views"},
+				}}}})
+			}
+			return 200, M{"contents": M{"twoColumnBrowseResultsRenderer": M{"tabs": A{M{"tabRenderer": M{"content": M{
+				"richGridRenderer": M{"contents": items}}}}}}}}
+		}
+		if browse == nil {
+			return 404, M{"error": M{"code": 404}}
+		}
+		return browse(body)
 	})
 }

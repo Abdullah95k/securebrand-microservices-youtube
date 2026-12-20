@@ -68,6 +68,8 @@ func candidateSource(sources []string) discoveryv1.Source {
 	switch sources[0] {
 	case "web_search":
 		return discoveryv1.Source_SOURCE_KEYWORD_SEARCH
+	case "hashtag_search":
+		return discoveryv1.Source_SOURCE_HASHTAG_PAGE
 	case "api_search":
 		return discoveryv1.Source_SOURCE_OFFICIAL_API_SEARCH
 	case "commenter":
@@ -114,7 +116,7 @@ func (b *builder) candidate() ([]Message, error) {
 	day := 86400
 	for _, e := range c.Evidence {
 		ev := &discoveryv1.Evidence{Keyword: deref(e.Keyword), Via: e.Engine + "_search"}
-		if e.Engine == "web" && e.VideoID != nil {
+		if (e.Engine == "web" || e.Engine == "hashtag") && e.VideoID != nil {
 			ev.ContentId, ev.Url = postID(*e.VideoID), videoURL(*e.VideoID, "video")
 			ev.ContentTime = estimate(e.PublishedAt, &day, nil)
 		}

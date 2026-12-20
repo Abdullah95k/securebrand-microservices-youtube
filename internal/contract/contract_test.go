@@ -517,3 +517,20 @@ func TestHandedInCandidate(t *testing.T) {
 		t.Errorf("unknown source %v", c)
 	}
 }
+
+// A candidate found on a hashtag page: source HASHTAG_PAGE, with the video
+// as evidence.
+func TestHashtagCandidate(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	msgs, err := m.Map(row("candidate", "UCfakeCAND00000000000003", "UCfakeCAND00000000000003",
+		`{"channel_id":"UCfakeCAND00000000000003","first_found":"2026-12-20T09:00:00+00:00","sources":["hashtag_search"],"status":"new",
+		"evidence":[{"engine":"hashtag","keyword":"basra","video_id":"fakeTAGv1","published_at":"2026-12-20T08:00:00+00:00"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := msgs[0].Msg.(*discoveryv1.Candidate)
+	if c.GetSource() != discoveryv1.Source_SOURCE_HASHTAG_PAGE || len(c.GetEvidence()) != 1 ||
+		c.GetEvidence()[0].GetVia() != "hashtag_search" || c.GetEvidence()[0].GetContentId() != "yt:post:fakeTAGv1" {
+		t.Errorf("hashtag candidate %v", c)
+	}
+}

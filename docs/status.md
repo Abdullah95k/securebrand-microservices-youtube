@@ -289,6 +289,10 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Search (the owner, 20 December): hashtag pages for one-word terms (migration `0024` adds `hashtag` to
+  `search_hits.engine`; candidate source `hashtag_search`); extra spellings from a plain list (`ytcollect keywords
+  import-variants`, or the chart's `scheduler.variants` ConfigMap; migration `0024` adds `keyword_variants.source`).
+  Runbook §25.
 - Linked and mentioned channels (the owner, 20 December): YouTube channels linked from channels' About panels,
   descriptions and commenters' profiles (source `link`), and mentioned in video titles and descriptions (source
   `mention`), become candidates; handles are resolved by the `handin` job. New candidate source values only; no schema

@@ -9,9 +9,11 @@
 package kwstore
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strconv"
@@ -79,7 +81,8 @@ func ImportSeed(ctx context.Context, q db.Querier) (int, error) {
 }
 
 func setVariants(ctx context.Context, q db.Querier, id int64, variants []string, lang string) error {
-	if _, err := q.Exec(ctx, `DELETE FROM keyword_variants WHERE keyword_id = $1`, id); err != nil {
+	// Spellings from the imported list (ImportVariants) stay.
+	if _, err := q.Exec(ctx, `DELETE FROM keyword_variants WHERE keyword_id = $1 AND source IS DISTINCT FROM 'list'`, id); err != nil {
 		return err
 	}
 	n := 0
@@ -178,7 +181,7 @@ type Change struct {
 	Active    *bool
 	Ambiguous *bool
 	Searched  *bool
-	Variants  []string // replaces all spellings when set
+	Variants  []string // replaces its own spellings when set (listed ones stay)
 	Lang      string
 }
 
@@ -506,4 +509,69 @@ func SearchTerms(ctx context.Context, q db.Querier) ([]SearchTerm, error) {
 		err := r.Scan(&t.KeywordID, &t.Term, &t.Normalized, &t.Priority)
 		return t, err
 	})
+}
+
+// VariantsResult says what ImportVariants did.
+type VariantsResult struct {
+	Added       int // new spellings
+	NewKeywords int // keywords created for labels not seen before
+	Skipped     int // lines without a label and a spelling, or with no letters
+}
+
+// ImportVariants adds spellings from a plain list (the owner, 20 December:
+// expanded variants such as Iraqi dialect spellings, Arabizi, nicknames,
+// Kurdish and hashtags; analysis will produce them). Each line is
+// "label<TAB>spelling" or "label<TAB>spelling<TAB>kind" ("|" also
+// separates); blank lines and lines starting with "#" followed by a space
+// are skipped. A label matches an existing keyword (ignoring case); an
+// unknown one becomes a new searched keyword (kind term unless given).
+// Spellings are added, never removed, and kept when a keyword's own
+// spellings are replaced. Importing the same list again changes nothing.
+func ImportVariants(ctx context.Context, q db.Querier, r io.Reader) (VariantsResult, error) {
+	var res VariantsResult
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "# ") || line == "#" {
+			continue
+		}
+		sep := "\t"
+		if !strings.Contains(line, sep) {
+			sep = "|"
+		}
+		parts := strings.Split(line, sep)
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" || keywords.Normalize(parts[1]) == "" {
+			res.Skipped++
+			continue
+		}
+		label, spelling, kind := parts[0], parts[1], "term"
+		if len(parts) >= 3 && parts[2] != "" {
+			kind = parts[2]
+		}
+		var id int64
+		err := q.QueryRow(ctx, `SELECT id FROM keywords WHERE lower(label) = lower($1) ORDER BY id LIMIT 1`, label).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if !validKind(kind) {
+				res.Skipped++
+				continue
+			}
+			if id, err = Add(ctx, q, New{Label: label, Kind: kind, Note: "from the variants list"}); err != nil {
+				return res, err
+			}
+			res.NewKeywords++
+		} else if err != nil {
+			return res, err
+		}
+		tag, err := q.Exec(ctx, `INSERT INTO keyword_variants (keyword_id, variant, normalized, source)
+			VALUES ($1, $2, $3, 'list') ON CONFLICT DO NOTHING`, id, spelling, keywords.Normalize(spelling))
+		if err != nil {
+			return res, err
+		}
+		res.Added += int(tag.RowsAffected())
+	}
+	return res, sc.Err()
 }

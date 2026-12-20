@@ -1005,3 +1005,25 @@ The owner, 20 December: discovery made more complete, all of it on.
 - **Frequent commenters:** every commenter's profile is read in spare time (enrichment), the most active on Iraq-relevant
   content first, and a commenter with uploads of their own goes to the candidate check, as before.
 
+## 25. Search: hashtag pages and extra spellings
+
+The owner, 20 December: keyword and hashtag search, including expanded variants (Iraqi dialect spellings, Arabizi,
+nicknames, Kurdish, hashtags).
+
+- **Every spelling is searched.** Each spelling of an active, searched keyword is its own search term (website search, and
+  the official API for priority keywords when its key is there: the Secret `yts`, key `youtube_api_key`).
+- **Hashtag pages:** for a one-word term, yts also reads its hashtag page (`youtube.com/hashtag/<word>`, up to 3 pages,
+  stopping at what it found before). Its hits are stored with engine `hashtag`; new channels become candidates (source
+  `hashtag_search`, the contract's HASHTAG_PAGE). A failed hashtag page doesn't hold up the search.
+- **Extra spellings from a plain list,** one per line, `label<TAB>spelling` or `label<TAB>spelling<TAB>kind` (`|` also
+  separates; lines starting with "# " are comments). A label names an existing keyword (case ignored), or a new searched
+  keyword of that kind (`term` by default). Spellings are added, never removed, and stay when the keyword's own spellings are
+  changed. Two ways in:
+
+```bash
+ytcollect keywords import-variants variants.txt
+```
+
+  or a ConfigMap (`scheduler.variants.configMap` and `.key`), which the scheduler imports hourly when its content changes.
+  Until analysis produces the expansions, the list is written by hand.
+

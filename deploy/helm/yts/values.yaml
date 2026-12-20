@@ -213,9 +213,9 @@ relay:
   media:
     handoff: true
     # The images handed off: thumb, avatar, banner, post_image (a community
-    # post's image, fix 21), author_avatar (a commenter's avatar). Those not
-    # listed are kept.
-    kinds: [thumb, avatar, banner, post_image]
+    # post's image, fix 21), author_avatar (a commenter's profile picture,
+    # D-097). Those not listed are kept.
+    kinds: [thumb, avatar, banner, post_image, author_avatar]
     keep: 72h             # an announced image's deadline (at least 24h)
     group: yts-media      # the Kafka consumer group reading the acknowledgements
     consumers: [sb-analysis]

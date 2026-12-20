@@ -122,6 +122,13 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 		{"yt_media_past_deadline", "Announced images still in storage an hour after their deadline (the relay's deletion is failing or stopped).",
 			`SELECT count(*) FROM media WHERE announced_at IS NOT NULL AND deleted_at IS NULL AND delete_after < $1`,
 			[]any{now.Add(-time.Hour)}, nil},
+		{"yt_commenter_avatars", "Commenters' profile pictures (D-097): commenters with one stored, looked at but missing, or waiting to be downloaded.",
+			`SELECT 'stored', count(DISTINCT entity_id) FROM media WHERE kind = 'author_avatar'
+			UNION ALL SELECT 'missing', count(*) FROM author_avatar_checks WHERE NOT found
+			UNION ALL SELECT 'waiting', count(*) FROM schedule WHERE kind = 'media' AND starts_with(entity_id, 'author_avatar:') AND dead_at IS NULL`,
+			nil, []string{"state"}},
+		{"yt_commenter_avatars_24h", "Commenters' profile pictures stored in the last 24 hours.",
+			`SELECT count(*) FROM media WHERE kind = 'author_avatar' AND first_seen >= $1`, []any{day}, nil},
 		{"yt_media_jobs_due", "Image downloads waiting.", `SELECT count(*) FROM schedule WHERE kind = 'media' AND due_at <= now() AND dead_at IS NULL`, nil, nil},
 		{"yt_archive_bytes", "Archive size (compressed), by table.", `SELECT table_name, COALESCE(sum(bytes), 0) FROM archive_index GROUP BY table_name`, nil, []string{"table"}},
 		{"yt_archive_rows", "Archived rows, by table.", `SELECT table_name, COALESCE(sum(rows), 0) FROM archive_months GROUP BY table_name`, nil, []string{"table"}},

@@ -119,7 +119,7 @@ kubectl -n yts exec deploy/yts-scheduler -- ytcollect outbox check
 | `worker.backfillDays` | `7` (the pilot) | Days of each channel's past uploads; 365 after the pilot |
 | `worker.drain` | `20s` | On shutdown, running jobs get this long; the grace period is 40 s |
 | `worker.rawSample`, `worker.raw30d` | `0.01`, `true` | Raw responses kept forever, and the 30-day rest |
-| `worker.mediaHold` | `[]` | Image kinds not downloaded for now; their jobs stay queued. Commenters' avatars are downloaded only for candidate or listed channels, held or not |
+| `worker.mediaHold` | `[]` | Image kinds not downloaded for now; their jobs stay queued. `author_avatar` holds commenters' profile pictures (D-097: every commenter's, once, again only when it changes) |
 | `worker.suggestedDaily` | `500` | Most new discovery candidates a day from suggested videos (the owner, 14 November); 0 turns it off, -1 removes the daily limit |
 | `worker.commentCap`, `worker.player` | `20000`, `true` | Comments per first read; the player endpoint |
 | `scheduler.minStretch` | `1` | Refresh tiers C, D and M at least this many times less often (1 to 8); 1: only as much as the capacity planner needs to fit the IPs. New-upload detection and tiers A and B are never slowed |
@@ -130,7 +130,7 @@ kubectl -n yts exec deploy/yts-scheduler -- ytcollect outbox check
 | `networkPolicy.egress.fbDiscovery` | off | The Facebook collector's API when it runs in the cluster: `namespace`, `podLabels`, `port` (an https address outside it needs nothing) |
 | `storage.media`, `storage.raw` | on, `fromPlatformCredentials` | The endpoint, region, buckets and keys from `platform-credentials`; media under `yts/` |
 | `database.platformCredentials` | `true` | The platform's `POSTGRES_*` files, each command with its least role, over TLS |
-| `relay.media.handoff`, `relay.media.kinds` | `false`, `[thumb, avatar, banner, post_image]` | Hand stored images of these kinds to analysis and delete them once analysed or after `relay.media.keep` (72h); `author_avatar` adds commenters' avatars |
+| `relay.media.handoff`, `relay.media.kinds` | `false`, `[thumb, avatar, banner, post_image, author_avatar]` | Hand stored images of these kinds to analysis and delete them once analysed or after `relay.media.keep` (72h); `author_avatar` is commenters' profile pictures (D-097) |
 | `relay.enabled`, `relay.canary` | `false`, `false` | The relay to Kafka: on once Kafka is there, with `canary` while the canary runs (D-012); `relay.batch` events per transaction (500) |
 | `relay.analysis.enabled`, `relay.analysis.group` | `true`, `yts-analysis` | Read analysis's keyword variants (`analysis.keyword_variants.v1`) into the keywords (matched and searched, ambiguous ones only beside another keyword), order candidate checks by its scores (`analysis.candidate_score.v1`), and match and search its discovered keywords (`analysis.discovered_keywords.v1`) at lower trust, after the list's terms (runbook §30) |
 | `networkPolicy.egress` | the master's ranges | The VPC for the managed services, the schema registry, and the proxy exits (any address until they are bought; their ports from `proxies.yaml`) |

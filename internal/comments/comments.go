@@ -34,6 +34,7 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fill"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
@@ -55,6 +56,9 @@ type Engine struct {
 	Cap     int            // 0 = DefaultCap
 	Stretch func() float64 // the capacity planner's stretch for C, D, M
 	Fill    *fill.Recorder // nil: fill rates not tracked
+	// Media: queue commenters' profile pictures (D-097; when storage is
+	// configured).
+	Media bool
 }
 
 func (e *Engine) now() time.Time {
@@ -494,6 +498,13 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 	for a := range newAuthors {
 		// Enrichment uses spare capacity only (P4); the job waits until then.
 		if _, err := queue.Ensure(ctx, e.Pool, queue.KindEnrich, a, "", queue.P4, now); err != nil {
+			return stored, fresh, err
+		}
+	}
+	// Every commenter's profile picture, once and again when it changes
+	// (the owner, D-097), also in spare time.
+	if e.Media {
+		if _, err := media.QueueAuthorAvatars(ctx, e.Pool, slices.Collect(maps.Keys(authors)), now); err != nil {
 			return stored, fresh, err
 		}
 	}

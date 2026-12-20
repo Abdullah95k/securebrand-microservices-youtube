@@ -284,20 +284,34 @@ func TestConsume(t *testing.T) {
 }
 
 // By default (the owner, 11 November) channel avatars and banners are handed
-// off with the thumbnails; commenters' avatars only when listed.
+// off with the thumbnails; since D-097 commenters' profile pictures too,
+// the same way.
 func TestHandoffKinds(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
 	store := media.FileStore{Dir: t.TempDir()}
 	now := time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)
 	seed(t, pool, store, now.Add(-time.Hour))
+	const commenter = "UCfakeHANDOFFcommenter01"
+	key := "media/author_avatar/" + commenter + "/dddddddddddddddd.jpg"
+	if err := store.Put(ctx, key, "image/jpeg", []byte("img")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO media (kind, entity_id, sha256, object_key, source_url, content_type, bytes, first_seen, last_seen)
+		VALUES ('author_avatar', $1, $2, $3, 'https://yt3.ggpht.com/fakecommenter=s176', 'image/jpeg', 3, $4, $4)`,
+		commenter, strings.Repeat("d", 64), key, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	h := &handoff.Handoff{Pool: pool, Store: store, Kinds: media.HandoffKinds, Consumers: []string{"sb-analysis"},
 		Log: quiet, Now: func() time.Time { return now }}
-	if n, err := h.Announce(ctx, 100); err != nil || n != 3 {
-		t.Fatalf("announced %d (%v), want the two thumbnails and the avatar", n, err)
+	if n, err := h.Announce(ctx, 100); err != nil || n != 4 {
+		t.Fatalf("announced %d (%v), want the two thumbnails, the avatar and the commenter's picture", n, err)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM media WHERE kind = 'avatar' AND attempt = 1 AND delete_after = $1`, now.Add(handoff.DefaultKeep)); n != 1 {
 		t.Error("the channel's avatar is announced with its deadline")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM media WHERE kind = 'author_avatar' AND attempt = 1 AND delete_after = $1`, now.Add(handoff.DefaultKeep)); n != 1 {
+		t.Error("the commenter's profile picture is announced with its deadline")
 	}
 	for _, c := range []struct {
 		in   string

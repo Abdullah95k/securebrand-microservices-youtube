@@ -289,6 +289,13 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Commenters' profile pictures (the owner, D-097): every commenter's and reply author's picture is downloaded once, at
+  176 px, and again only when its path changes (host and size options ignored), and goes out as media with role
+  `PROFILE_PICTURE` owned by the commenter's channel (`yt:account:<channel>`), as monitored channels' pictures do. Queued
+  in spare time (P4) by each comment read and by enrichment; same client, exits and pacing as comments. Schema: migration
+  0032, new table `author_avatar_checks` (the last path looked at per commenter, and whether it existed). Metrics
+  `yt_commenter_avatars{state}` and `yt_commenter_avatars_24h`. The chart's `relay.media.kinds` default now includes
+  `author_avatar`, so they are handed to analysis like channels' pictures. No contract change needed. Runbook §17.
 - Analysis's discovered keywords (D-094, REQ-027; contracts v1.7.0): the relay reads
   `analysis.discovered_keywords.v1` (same group `yts-analysis`). Each term is matched and searched like a variant at
   lower trust: a spelling the list already has stays the list's, ambiguous terms count only beside another keyword,
@@ -310,7 +317,7 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
   v1.2.0 to v1.5.0 (additions only), so contract messages now carry `sb-contract: 1.5.0`. Runbook §30.
 - Commenters' avatars (the master, 20 December): the picture URL stays for every commenter; the image is downloaded only
   when the commenter's channel is a candidate (not ruled out) or listed. Production's `worker.mediaHold` is now empty
-  (it held `author_avatar`). No schema change.
+  (it held `author_avatar`). No schema change. Replaced the same day by D-097: every commenter's picture (above).
 - Every discovery route (the owner, 20 December):
   - `-suggested-daily=-1` and `-fb-daily=-1` (chart: `worker.suggestedDaily`, `scheduler.fbDiscovery.dailyLimit`) remove
     the daily limits; production uses both (D-008, D-092, confirmed by the master on 20 December).

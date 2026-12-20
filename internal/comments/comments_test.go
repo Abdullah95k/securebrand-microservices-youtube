@@ -181,6 +181,34 @@ func TestScanPriorityFollowsTheVideosAge(t *testing.T) {
 	}
 }
 
+// Every commenter's profile picture is queued in spare time (the owner,
+// D-097), once: the next read of the same comments asks for nothing.
+func TestCommentersPicturesAreQueued(t *testing.T) {
+	r := newRig(t)
+	r.eng.Media = true
+	cs := fakeComments(3)
+	cs[1].Replies = []fakeyt.FakeComment{{ID: "fakeR1", Text: "reply one", Author: author(50), Ago: "5 minutes ago", Likes: "1"}}
+	r.serve(cs)
+	r.run(t, queue.KindComments)
+	if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'media' AND entity_id LIKE 'author_avatar:%' AND priority = 4`); n != 4 {
+		t.Fatalf("%d pictures queued; want the 3 commenters' and the reply author's, at P4", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'media' AND entity_id = 'author_avatar:' || $1`, author(50)); n != 1 {
+		t.Error("a reply author's picture is queued too")
+	}
+	if _, err := r.pool.Exec(context.Background(), `INSERT INTO author_avatar_checks (author_id, avatar_key, found, checked_at)
+		SELECT id, '/fakeavatar-' || id, true, now() FROM authors`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(context.Background(), `DELETE FROM schedule WHERE kind = 'media'`); err != nil {
+		t.Fatal(err)
+	}
+	r.run(t, queue.KindComments)
+	if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'media'`); n != 0 {
+		t.Errorf("%d pictures queued again for the same pictures", n)
+	}
+}
+
 func TestFirstReadScansEditsRepliesAndDeletions(t *testing.T) {
 	r := newRig(t)
 	cs := fakeComments(10)

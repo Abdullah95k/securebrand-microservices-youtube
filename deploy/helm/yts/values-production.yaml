@@ -28,6 +28,21 @@ storage:
     fromPlatformCredentials: true
     bucketKey: S3_BUCKET_RAW
 
+# Discovery (the owner, 20 December: "All types of discovery should always
+# be on"). Built in and always on, needing nothing here: website search
+# (keywords and their variants), hashtag pages, trending in Iraq, suggested
+# videos, commenters' channels, links and mentions on listed channels and
+# videos, links to other platforms, the Iraq filter and the channel score.
+# The routes that need something (runbook §29):
+#   - official API search and API trending: youtube_api_key in the yts
+#     secret (written once the owner adds it; yts runs without it);
+#   - links to other platforms going out (fbs, igs and tts read them from
+#     discovery.candidate.v1), and the other collectors' candidates coming
+#     in: the relay (Kafka; yts-kafka reads discovery.* with any group);
+#   - push notifications: websub below, off for now (polling covers it).
+# scheduler.fbDiscovery (fbs's API) stays off: fbs reads its candidates from
+# discovery.candidate.v1 (the master, 20 December).
+
 worker:
   replicas: 1
   # Phase 0 (E1): every page type clean down to 1 s per IP except the
@@ -49,7 +64,21 @@ worker:
   # Commenters' avatars are held: D-061 covers listed channels only, and
   # keeping commenters' pictures was never decided (7 November question).
   mediaHold: [author_avatar]
+  # Suggested videos' new candidates: no daily limit (the owner: no caps in
+  # production, D-008, D-092; the master confirmed 20 December). The polite
+  # pacing and backoff stay.
+  suggestedDaily: -1
 
+scheduler:
+  # fbs's API, if it is ever switched on: no daily limit either.
+  fbDiscovery:
+    dailyLimit: -1
+
+# Push notifications: off for now; polling covers it (the master, 20
+# December). Later: enabled: true, callback:
+# https://portal.securebrand.io/yt/websub, with the platform's route to
+# service yts-websub port 8080 (any path), or ingress.enabled: true here;
+# websub_secret is in the yts secret (runbook §29).
 websub:
   enabled: false
 

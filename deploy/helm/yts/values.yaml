@@ -109,7 +109,8 @@ worker:
   # their jobs stay queued and make no request until the kind is released.
   mediaHold: []
   # Most new discovery candidates a day from suggested videos (the owner, 14
-  # November); 0: off. They come with the watch page yts already reads.
+  # November); 0: off; -1: no daily limit. They come with the watch page yts
+  # already reads; each candidate's check is paced like any other job.
   suggestedDaily: 500
   opsPort: 9101           # /metrics, /healthz, /readyz
   extraArgs: []
@@ -161,7 +162,8 @@ scheduler:
   # Facebook discovery (the owner, D-065): every 10 minutes the scheduler
   # sends the Facebook links found on listed channels' About panels and
   # descriptions to the Facebook collector, each link once, at most
-  # dailyLimit a day. No extra request to YouTube. Off by default.
+  # dailyLimit a day (-1: no daily limit). No extra request to YouTube. Off
+  # by default.
   fbDiscovery:
     enabled: false
     url: ""                 # the Facebook collector's API address (from fbs)
@@ -230,6 +232,16 @@ websub:
   enabled: false
   callback: ""            # https://…/websub
   port: 8080
+  # A route from the public address to the receiver, for a cluster whose
+  # ingress controller takes standard Ingress objects (D-090: k3s with
+  # Traefik). Off: the platform routes it. The host and path are the
+  # callback's; networkPolicy.ingressNamespace must be the controller's
+  # namespace (kube-system for k3s's own Traefik).
+  ingress:
+    enabled: false
+    className: traefik
+    annotations: {}       # e.g. the certificate issuer's
+    tlsSecret: ""         # the certificate's Secret; empty: the controller's default
   goMemLimit: 200MiB
   resources:
     requests: {cpu: 50m, memory: 64Mi}

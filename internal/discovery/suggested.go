@@ -31,12 +31,13 @@ const DefaultSuggestedDaily = 500
 // and only when its channel is new to yts. A new channel becomes a
 // candidate (source "suggested") and gets the usual candidate check, which
 // lists it as Iraqi or mention, or not at all, by the same rules as search
-// finds. At most daily new candidates per UTC day come this way; a hit on
+// finds. At most daily new candidates per UTC day come this way (a
+// negative daily: no limit, the owner's "no caps in production"); a hit on
 // a candidate already waiting counts it again, as search hits do. It
 // returns how many new candidates it added.
 func Suggested(ctx context.Context, pool *pgxpool.Pool, match func(...string) (bool, []string),
 	items []ytparse.VideoItem, daily int, now time.Time) (int, error) {
-	if daily <= 0 || match == nil {
+	if daily == 0 || match == nil {
 		return 0, nil
 	}
 	day := now.UTC().Truncate(24 * time.Hour)
@@ -67,14 +68,16 @@ func Suggested(ctx context.Context, pool *pgxpool.Pool, match func(...string) (b
 				return err
 			}
 			if tag.RowsAffected() == 0 {
-				var today int
-				if err := tx.QueryRow(ctx, `SELECT count(*) FROM candidates WHERE $1 = ANY(sources) AND first_found >= $2`,
-					SourceSuggested, day).Scan(&today); err != nil {
-					return err
-				}
-				if today >= daily {
-					full = true
-					return nil
+				if daily > 0 {
+					var today int
+					if err := tx.QueryRow(ctx, `SELECT count(*) FROM candidates WHERE $1 = ANY(sources) AND first_found >= $2`,
+						SourceSuggested, day).Scan(&today); err != nil {
+						return err
+					}
+					if today >= daily {
+						full = true
+						return nil
+					}
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO candidates (channel_id, first_found, last_found, sources)
 					VALUES ($1, $2, $2, ARRAY[$3::text]) ON CONFLICT (channel_id) DO NOTHING`, it.ChannelID, now, SourceSuggested); err != nil {

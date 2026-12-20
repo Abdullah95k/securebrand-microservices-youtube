@@ -47,7 +47,7 @@ type Service struct {
 	Stretch    func() float64  // the capacity planner's stretch for C, D, M; nil = 1
 	Raw        *rawstore.Store // keeps the pages behind a parse failure; nil = off
 	// SuggestedDaily caps the new discovery candidates a day from suggested
-	// videos (the owner, 14 November); 0 = off.
+	// videos (the owner, 14 November); 0 = off, negative = no daily limit.
 	SuggestedDaily int
 
 	recentTabs tabCache // tab parameters for RecentUploads
@@ -385,7 +385,7 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	// A video's first full reading: its suggested videos' channels feed
 	// discovery (the owner, 14 November), from the page already read.
-	if lastChecked == nil && s.SuggestedDaily > 0 && len(res.Watch.Suggested) > 0 {
+	if lastChecked == nil && s.SuggestedDaily != 0 && len(res.Watch.Suggested) > 0 {
 		n, err := discovery.Suggested(ctx, s.Pool, s.Write.Match, res.Watch.Suggested, s.SuggestedDaily, s.now())
 		if err != nil {
 			return time.Time{}, err

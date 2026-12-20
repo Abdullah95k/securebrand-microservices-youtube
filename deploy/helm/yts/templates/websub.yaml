@@ -85,4 +85,45 @@ spec:
       port: {{ .Values.websub.port }}
       targetPort: http
       protocol: TCP
+{{- with .Values.websub.ingress }}
+{{- if .enabled }}
+{{- $u := urlParse $.Values.websub.callback }}
+{{- if ne $u.scheme "https" }}{{ fail "websub.callback must be an https address for the ingress (D23)" }}{{ end }}
+---
+# The public route to the receiver (the owner, 20 December: every
+# discovery route on). Only the callback's own path is routed, so the
+# receiver's /healthz and /readyz stay inside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "yts.fullname" $ }}-websub
+  labels:
+    {{- include "yts.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: websub
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .tlsSecret }}
+  tls:
+    - hosts: [{{ $u.hostname | quote }}]
+      secretName: {{ .tlsSecret }}
+  {{- end }}
+  rules:
+    - host: {{ $u.hostname | quote }}
+      http:
+        paths:
+          - path: {{ $u.path | default "/" }}
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "yts.fullname" $ }}-websub
+                port:
+                  name: http
+{{- end }}
+{{- end }}
 {{- end }}

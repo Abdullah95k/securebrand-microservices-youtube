@@ -82,6 +82,11 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 			WHERE added_by = 'discovery' AND first_seen >= $1 GROUP BY 1`, []any{day}, []string{"kind"}},
 		{"yt_fb_candidates", "Facebook links of listed channels for the Facebook collector, by its answer (unsent: not sent yet).",
 			`SELECT COALESCE(result, 'unsent'), count(*) FROM fb_candidates GROUP BY 1`, nil, []string{"result"}},
+		// Every route on (the owner, 20 December): what each one finds.
+		{"yt_discovery_new_24h", "New discovery candidates in the last 24 hours, by the route that found them first (runbook §29).",
+			`SELECT COALESCE(sources[1], 'unknown'), count(*) FROM candidates WHERE first_found >= $1 GROUP BY 1`, []any{day}, []string{"source"}},
+		{"yt_discovery_candidates_by_source", "Discovery candidates by every route that found them (one found twice counts in both).",
+			`SELECT s, count(*) FROM candidates, unnest(sources) AS s GROUP BY 1`, nil, []string{"source"}},
 		{"yt_discovery_suggested_24h", "New discovery candidates from suggested videos in the last 24 hours.",
 			`SELECT count(*) FROM candidates WHERE 'suggested' = ANY(sources) AND first_found >= $1`, []any{day}, nil},
 		{"yt_keyword_suggestions_new", "Keyword suggestions waiting for a decision.", `SELECT count(*) FROM keyword_suggestions WHERE status = 'new'`, nil, nil},

@@ -178,6 +178,8 @@ jobs:
             --set image.repository=registry.invalid/yts --set image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000 > out/production.yaml
           helm template yts deploy/helm/yts -n yts --set image.repository=registry.invalid/yts \
             --set websub.enabled=true --set websub.callback=https://push.invalid/websub \
+            --set websub.ingress.enabled=true --set websub.ingress.tlsSecret=yts-websub-tls \
+            --set worker.suggestedDaily=-1 --set scheduler.fbDiscovery.dailyLimit=-1 \
             --set storage.media.enabled=true --set storage.media.fromPlatformCredentials=false \
             --set storage.media.endpoint=https://s3.invalid --set storage.media.region=x --set storage.media.bucket=media \
             --set storage.raw.enabled=true \
@@ -196,6 +198,14 @@ jobs:
           # Facebook discovery (D-065): off unless switched on; then the scheduler has its address and key file.
           if grep -q -- '-fb-url=' out/production.yaml; then echo "facebook discovery must be off in values-production.yaml"; exit 1; fi
           grep -q -- '-fb-url=https://fbs.invalid' out/everything.yaml || { echo "fbDiscovery.enabled=true gave the scheduler no -fb-url"; exit 1; }
+          # Every discovery route (the owner, 20 December): push notifications get their route on the callback's path only,
+          # and the daily caps can be lifted (-1).
+          grep -A30 '^kind: Ingress' out/everything.yaml | grep -q 'path: /websub' || { echo "websub.ingress rendered no route to /websub"; exit 1; }
+          grep -A30 '^kind: Ingress' out/everything.yaml | grep -q 'pathType: Exact' || { echo "the websub route must be the callback's path only"; exit 1; }
+          if grep -q '^kind: Ingress' out/production.yaml; then echo "no public route in values-production.yaml until the address exists"; exit 1; fi
+          grep -q -- '-suggested-daily=-1' out/everything.yaml || { echo "worker.suggestedDaily=-1 did not reach the worker"; exit 1; }
+          grep -q -- '-suggested-daily=-1' out/production.yaml || { echo "production has no daily cap on suggested videos (D-008, D-092)"; exit 1; }
+          grep -q -- '-fb-daily=-1' out/everything.yaml || { echo "fbDiscovery.dailyLimit=-1 did not reach the scheduler"; exit 1; }
           # The incident switches: off in production; a paused task list reaches the scheduler; replicas 0 pauses it.
           if grep -q -- '-pause-tasks=' out/production.yaml; then echo "no scheduler task may be paused in values-production.yaml"; exit 1; fi
           grep -q -- '-outbox-keep=168h' out/production.yaml || { echo "production must keep sent outbox events 168h (the owner's 7 days) unless the owner changes it"; exit 1; }
@@ -211,6 +221,7 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set scheduler.replicas=2
           refuses --set image.repository=registry.invalid/yts --set storage.raw.enabled=true --set storage.raw.fromPlatformCredentials=false
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true
+          refuses --set image.repository=registry.invalid/yts --set websub.enabled=true --set websub.callback=http://push.invalid/websub --set websub.ingress.enabled=true
           refuses --set image.repository=registry.invalid/yts --set scheduler.fbDiscovery.enabled=true --set scheduler.fbDiscovery.secret.name=k
           refuses --set image.repository=registry.invalid/yts --set scheduler.fbDiscovery.enabled=true --set scheduler.fbDiscovery.url=https://fbs.invalid
           refuses

@@ -35,6 +35,10 @@ const Path = "/v1/discovery/candidates"
 // DefaultDaily is how many new links may go out a day to start (D-065).
 const DefaultDaily = 200
 
+// unlimitedBatch is the most links one run sends without a daily limit
+// (runs are 10 minutes apart).
+const unlimitedBatch = 1000
+
 // Pause is how long yts waits after fbs answers 503, 429, 401 or 403.
 const Pause = time.Hour
 
@@ -91,7 +95,7 @@ type Sender struct {
 	Pool   *pgxpool.Pool
 	URL    string // fbs's API address
 	Key    string // its bearer key: never logged
-	Daily  int    // 0: DefaultDaily
+	Daily  int    // 0: DefaultDaily; negative: no daily limit
 	Client *http.Client
 	Log    *slog.Logger
 	Now    func() time.Time
@@ -127,19 +131,26 @@ func (s *Sender) Run(ctx context.Context) (Stats, error) {
 		return st, nil
 	}
 	daily := s.Daily
-	if daily <= 0 {
+	if daily == 0 {
 		daily = DefaultDaily
 	}
-	day := now.UTC().Truncate(24 * time.Hour)
-	var sentToday int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM fb_candidates WHERE sent_at >= $1`, day).Scan(&sentToday); err != nil {
-		return st, err
-	}
-	if sentToday >= daily {
-		return st, nil
+	// A negative Daily: no daily limit (the owner's "no caps in
+	// production"); a run still sends at most unlimitedBatch, and fbs's
+	// answers still pause it.
+	limit := unlimitedBatch
+	if daily > 0 {
+		day := now.UTC().Truncate(24 * time.Hour)
+		var sentToday int
+		if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM fb_candidates WHERE sent_at >= $1`, day).Scan(&sentToday); err != nil {
+			return st, err
+		}
+		if sentToday >= daily {
+			return st, nil
+		}
+		limit = daily - sentToday
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT ref, evidence_url FROM fb_candidates WHERE sent_at IS NULL
-		ORDER BY first_seen, ref LIMIT $1`, daily-sentToday)
+		ORDER BY first_seen, ref LIMIT $1`, limit)
 	if err != nil {
 		return st, err
 	}

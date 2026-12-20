@@ -9,7 +9,7 @@ The Helm chart for the YouTube collector (REQ-010 fix 14). Docker Compose on one
 |---|---|---|
 | `yts-worker` Deployment | The collector: leases jobs, reads YouTube through the proxies | **1**, replaced on an update (`Recreate`): each worker paces every proxy IP itself, so two would double the rate (fix 15 lifts this) |
 | `yts-scheduler` Deployment | Partitions, missing jobs, metrics, capacity, archive, webhooks | 1 (no leader election yet) |
-| `yts-websub` Deployment | Push notifications | Off until a public HTTPS address exists (D23) |
+| `yts-websub` Deployment | Push notifications, with an optional Ingress on the callback's path | Off until a public HTTPS address exists (D23) |
 | `yts-relay` Deployment | Publishes the outbox to the platform's Kafka: the contract's `content.*` messages (checked) and yts's `yt.*` messages, one transaction per batch (fix 12) | Off until Kafka is there (the pilot runs without it); then **1**, `Recreate` (one sends at a time) |
 | `yts-migrate` Job | The migrations, a hook before every install and upgrade, then the grants for the app and read-only roles | — |
 | ServiceMonitor | Scrapes `/metrics` on the worker (`:9101`), the scheduler (`:9102`) and the relay (`:9103`) | — |
@@ -120,10 +120,12 @@ kubectl -n yts exec deploy/yts-scheduler -- ytcollect outbox check
 | `worker.drain` | `20s` | On shutdown, running jobs get this long; the grace period is 40 s |
 | `worker.rawSample`, `worker.raw30d` | `0.01`, `true` | Raw responses kept forever, and the 30-day rest |
 | `worker.mediaHold` | `[]` (production: `[author_avatar]`) | Image kinds not downloaded for now; their jobs stay queued |
-| `worker.suggestedDaily` | `500` | Most new discovery candidates a day from suggested videos (the owner, 14 November); 0 turns it off |
+| `worker.suggestedDaily` | `500` | Most new discovery candidates a day from suggested videos (the owner, 14 November); 0 turns it off, -1 removes the daily limit |
 | `worker.commentCap`, `worker.player` | `20000`, `true` | Comments per first read; the player endpoint |
 | `scheduler.minStretch` | `1` | Refresh tiers C, D and M at least this many times less often (1 to 8); 1: only as much as the capacity planner needs to fit the IPs. New-upload detection and tiers A and B are never slowed |
-| `scheduler.fbDiscovery.enabled`, `.url`, `.dailyLimit`, `.secret.name`, `.secret.key` | `false`, `""`, `200`, `""`, `api_key` | Facebook discovery (D-065): every 10 minutes the scheduler sends the Facebook links on listed channels' About panels and descriptions to the Facebook collector at `url`, each once, at most `dailyLimit` a day; the key is mounted from the Secret `secret.name` (key `secret.key`) |
+| `scheduler.fbDiscovery.enabled`, `.url`, `.dailyLimit`, `.secret.name`, `.secret.key` | `false`, `""`, `200`, `""`, `api_key` | Facebook discovery (D-065): every 10 minutes the scheduler sends the Facebook links on listed channels' About panels and descriptions to the Facebook collector at `url`, each once, at most `dailyLimit` a day (-1: no daily limit); the key is mounted from the Secret `secret.name` (key `secret.key`) |
+| `websub.enabled`, `websub.callback` | `false`, `""` | Push notifications (D23), with the public https address the hub calls |
+| `websub.ingress.enabled`, `.className`, `.annotations`, `.tlsSecret` | `false`, `traefik`, `{}`, `""` | An Ingress from the callback's host and exact path to the receiver (D-090: k3s with Traefik); set `networkPolicy.ingressNamespace` to the controller's namespace (`kube-system` for k3s's own Traefik) |
 | `networkPolicy.egress.fbDiscovery` | off | The Facebook collector's API when it runs in the cluster: `namespace`, `podLabels`, `port` (an https address outside it needs nothing) |
 | `storage.media`, `storage.raw` | on, `fromPlatformCredentials` | The endpoint, region, buckets and keys from `platform-credentials`; media under `yts/` |
 | `database.platformCredentials` | `true` | The platform's `POSTGRES_*` files, each command with its least role, over TLS |

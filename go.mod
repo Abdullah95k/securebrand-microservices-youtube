@@ -1,6 +1,6 @@
 module github.com/Abdullah95k/securebrand-microservices-youtube
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/abdullah95k/securebrand-contracts v1.2.0

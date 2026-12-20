@@ -289,6 +289,8 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- Go 1.27.5 (20 December): the image scan failed on six standard-library vulnerabilities fixed in 1.27.5 (CVE-2026-97044
+  and others); go.mod and the build image (pinned by digest) move to 1.27.5.
 - Identities (the owner, 20 December): content.comment's author reference now carries `verified` when the comment showed
   badges. `ytcollect export` keeps authors' IDs and names; `-pseudonymize` (and the `pseudonymize_exports` setting) only
   add `author_key` beside them.

@@ -57,7 +57,7 @@ func TestHotAndRelease(t *testing.T) {
 	must(err)
 	set(registry.HotSet)
 	is(t, pool, "hot", registry.Core, policy.A)
-	for kind, within := range map[string]string{"rss": "1 minute", "tabs": "25 hours", "channel": "7 hours", "posts": "25 hours"} {
+	for kind, within := range map[string]string{"rss": "1 minute", "tabs": "61 minutes", "channel": "7 hours", "posts": "61 minutes"} {
 		if !soon(kind, within) {
 			t.Errorf("the %s job waits longer than %s", kind, within)
 		}
@@ -95,5 +95,41 @@ func TestHotAndRelease(t *testing.T) {
 	must(pool.QueryRow(ctx, `SELECT count(*) FROM hot_channels`).Scan(&n))
 	if n != 0 {
 		t.Errorf("%d hot channels left", n)
+	}
+}
+
+// A newly hot channel's young videos don't wait out their old intervals.
+func TestHotMovesCommentScansUp(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if err := registry.List(ctx, pool, nil, ch, registry.Input{Input: ch, Tier: policy.C}); err != nil {
+		t.Fatal(err)
+	}
+	for id, age := range map[string]string{"fakeHOTnew": "3 hours", "fakeHOTday3": "60 hours", "fakeHOTold": "5 days"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO videos (id, channel_id, kind, title, published_at) VALUES ($1, $2, 'video', 'x', now() - $3::text::interval)`,
+			id, ch, age); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO schedule (kind, entity_id, channel_id, priority, due_at) VALUES ('comments', $1, $2, 2, now() + interval '2 days')`,
+			id, ch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res, err := registry.Hot(ctx, pool, ch, 1); err != nil || res != registry.HotSet {
+		t.Fatalf("%q (%v)", res, err)
+	}
+	for id, want := range map[string]struct {
+		minutes float64
+		prio    int
+	}{"fakeHOTnew": {45, 1}, "fakeHOTday3": {180, 1}, "fakeHOTold": {2880, 2}} {
+		var minutes float64
+		var prio int
+		if err := pool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM due_at - now())::float8 / 60, priority FROM schedule WHERE kind = 'comments' AND entity_id = $1`,
+			id).Scan(&minutes, &prio); err != nil {
+			t.Fatal(err)
+		}
+		if minutes < want.minutes-2 || minutes > want.minutes+1 || prio != want.prio {
+			t.Errorf("%s: comments in %.0f minutes at P%d; want %.0f at P%d", id, minutes, prio, want.minutes, want.prio)
+		}
 	}
 }

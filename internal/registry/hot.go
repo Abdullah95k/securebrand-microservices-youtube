@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 )
@@ -68,8 +69,8 @@ func Hot(ctx context.Context, pool *pgxpool.Pool, channelID string, max int) (Ho
 			return err
 		}
 		// Its waiting jobs were due at its old tier's intervals (a week or
-		// more for tiers C and D): the feed is read now, the rest within
-		// tier A's intervals.
+		// more for tiers C and D): the feed is read now, the rest within a
+		// hot channel's intervals. Posts are detection here, so P0 (D-052).
 		now := time.Now()
 		for _, j := range []struct {
 			kind string
@@ -77,20 +78,52 @@ func Hot(ctx context.Context, pool *pgxpool.Pool, channelID string, max int) (Ho
 			due  time.Time
 		}{
 			{queue.KindRSS, queue.P0, now},
-			{queue.KindTabs, queue.P0, now.Add(policy.TabCheck(policy.A))},
+			{queue.KindTabs, queue.P0, now.Add(policy.HotTabCheck)},
 			{queue.KindChannel, queue.P2, now.Add(policy.ChannelSnapshot(policy.A))},
-			{queue.KindPosts, queue.P2, now.Add(policy.Posts(policy.A))},
+			{queue.KindPosts, queue.P0, now.Add(policy.HotPosts)},
 		} {
 			if err := queue.Put(ctx, tx, j.kind, channelID, channelID, j.prio, j.due); err != nil {
 				return err
 			}
 		}
-		return nil
+		return hotComments(ctx, tx, channelID, now)
 	})
 	if err != nil {
 		return "", err
 	}
 	return res, nil
+}
+
+// hotComments moves the waiting comment scans of a newly hot channel's
+// young videos up to a hot channel's intervals.
+func hotComments(ctx context.Context, q db.Querier, channelID string, now time.Time) error {
+	rows, err := q.Query(ctx, `SELECT v.id, COALESCE(v.published_at, v.first_seen)
+		FROM videos v JOIN schedule s ON s.kind = $2 AND s.entity_id = v.id
+		WHERE v.channel_id = $1 AND COALESCE(v.published_at, v.first_seen) > $3`,
+		channelID, queue.KindComments, now.Add(-policy.HotCommentsFor))
+	if err != nil {
+		return err
+	}
+	young := map[string]time.Time{}
+	for rows.Next() {
+		var id string
+		var published time.Time
+		if err := rows.Scan(&id, &published); err != nil {
+			rows.Close()
+			return err
+		}
+		young[id] = published
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, published := range young {
+		if err := queue.Put(ctx, q, queue.KindComments, id, channelID, queue.P1, now.Add(policy.HotCommentScan(now.Sub(published)))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Release ends Hot: the channel goes back to its own kind and tier, and the

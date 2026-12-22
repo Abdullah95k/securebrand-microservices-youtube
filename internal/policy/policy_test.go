@@ -26,6 +26,13 @@ func TestIntervalsFollowThePlan(t *testing.T) {
 		{"A comments, 5 days", CommentScan(A, 5*24*h), 6 * h},
 		{"C comments, 20 days", CommentScan(C, 20*24*h), 7 * 24 * h},
 		{"M comments, 2 years", CommentScan(M, 2*365*24*h), 0},
+		{"hot tabs", HotTabCheck, h},
+		{"hot posts", HotPosts, h},
+		{"hot comments, new video", HotCommentScan(47 * h), 45 * time.Minute},
+		{"hot comments, 2 days", HotCommentScan(48 * h), 3 * h},
+		{"hot comments, 3 days", HotCommentScan(72 * h), 6 * h},
+		{"hot comments, 10 days", HotCommentScan(10 * 24 * h), 24 * h},
+		{"hot comments, 2 years", HotCommentScan(2 * 365 * 24 * h), 0},
 		{"A live", LiveViewers(A), 5 * time.Minute},
 		{"C live", LiveViewers(C), 15 * time.Minute},
 	}

@@ -135,6 +135,30 @@ func CommentScan(t Tier, age time.Duration) time.Duration {
 	}
 }
 
+// The channels clients watch (registry.Hot) are in tier A, with these reads
+// more often still (D-088: "checked hourly", alerts "within 60 minutes of
+// posting"; the owner, 22 December). They are never stretched.
+const (
+	// HotTabCheck: the Videos, Shorts and Live tabs.
+	HotTabCheck = time.Hour
+	// HotPosts: the community Posts tab.
+	HotPosts = time.Hour
+	// HotCommentsFor is how long a hot channel's video has its own comment
+	// scans; CommentScan's follow.
+	HotCommentsFor = 3 * day
+)
+
+// HotCommentScan is CommentScan for a hot channel's videos.
+func HotCommentScan(age time.Duration) time.Duration {
+	switch {
+	case age < 2*day:
+		return 45 * time.Minute
+	case age < HotCommentsFor:
+		return 3 * time.Hour
+	}
+	return CommentScan(A, age)
+}
+
 // Sweeps are the ages at which a video's comments are read in full, to
 // catch edits and deletions.
 func Sweeps(t Tier) []time.Duration {

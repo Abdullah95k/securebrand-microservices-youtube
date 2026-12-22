@@ -23,7 +23,9 @@ const recentWindow = 48 * time.Hour
 
 type cachedTabs struct {
 	tabs map[string]ytparse.Tab
-	at   time.Time
+	at   time.Time // the channel page they come from
+	full time.Time // a hot channel's last full tab check
+	read time.Time // the last time the tabs' first pages were read
 }
 
 // tabCache holds channels' tab parameters (the zero value is ready to use).
@@ -33,23 +35,33 @@ type tabCache struct {
 }
 
 func (s *Service) tabParams(ctx context.Context, channelID string, cost *phase0.Cost) (map[string]ytparse.Tab, error) {
-	s.recentTabs.mu.Lock()
-	c, ok := s.recentTabs.m[channelID]
-	s.recentTabs.mu.Unlock()
-	if ok && s.now().Sub(c.at) < tabParamsTTL {
+	if c := s.cachedTabs(channelID); s.now().Sub(c.at) < tabParamsTTL {
 		return c.tabs, nil
 	}
 	ch, err := s.Fetch.Channel(ctx, channelID, cost)
 	if err != nil {
 		return nil, err
 	}
+	s.cacheTabs(channelID, func(c *cachedTabs) { c.tabs, c.at = ch.Channel.Tabs, s.now() })
+	return ch.Channel.Tabs, nil
+}
+
+// cachedTabs is what is known of a channel's tabs (zero: nothing).
+func (s *Service) cachedTabs(channelID string) cachedTabs {
 	s.recentTabs.mu.Lock()
+	defer s.recentTabs.mu.Unlock()
+	return s.recentTabs.m[channelID]
+}
+
+func (s *Service) cacheTabs(channelID string, set func(*cachedTabs)) {
+	s.recentTabs.mu.Lock()
+	defer s.recentTabs.mu.Unlock()
 	if s.recentTabs.m == nil {
 		s.recentTabs.m = map[string]cachedTabs{}
 	}
-	s.recentTabs.m[channelID] = cachedTabs{tabs: ch.Channel.Tabs, at: s.now()}
-	s.recentTabs.mu.Unlock()
-	return ch.Channel.Tabs, nil
+	c := s.recentTabs.m[channelID]
+	set(&c)
+	s.recentTabs.m[channelID] = c
 }
 
 func (s *Service) forgetTabs(channelID string) {
@@ -62,9 +74,9 @@ func (s *Service) forgetTabs(channelID string) {
 // tabs and stores the uploads it has not seen, queued the way a feed entry
 // would be. It stands in for the channel's feed while YouTube's feed service
 // answers "not found": in Phase 0 that happened for every channel at once,
-// for about 9 hours at a time and roughly 40% of the time. It costs one
-// request per tab (plus the channel page once a day) and returns the number
-// of new uploads.
+// for about 9 hours at a time and roughly 40% of the time. It is also a hot
+// channel's hourly tab check. It costs one request per tab (plus the channel
+// page once a day) and returns the number of new uploads.
 func (s *Service) RecentUploads(ctx context.Context, channelID string) (int, error) {
 	ci, listed, err := s.channelInfo(ctx, channelID)
 	if err != nil || !listed {
@@ -110,5 +122,6 @@ func (s *Service) RecentUploads(ctx context.Context, channelID string) (int, err
 			}
 		}
 	}
+	s.cacheTabs(channelID, func(c *cachedTabs) { c.read = s.now() })
 	return added, nil
 }

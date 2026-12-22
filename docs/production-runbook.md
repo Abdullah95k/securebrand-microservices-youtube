@@ -1285,7 +1285,14 @@ account registry asks for them on `registry.account_request.v1`. The relay reads
 `yts-requests`). **Off at first**; to switch it on, set the chart value `relay.accountRequests.enabled: true`.
 
 - **Hot** (`ACTION_UPDATE`, `TIER_HOT`): a channel yts already collects goes to tier A and stays there. Its feed is read at
-  once, then every 30 minutes, and new comments every hour for a video's first 2 days. The weekly "tiers" task, a list import
+  once, then every 30 minutes. On top of tier A (the owner, 22 December):
+  - **the Videos, Shorts and Live tabs every hour**, for what the feed misses: one request per tab, with the full check (and
+    the channel page) once a day. While the feed is down and its stand-in reads the tabs, they aren't read twice;
+  - **the Posts tab every hour**, one request, at P0 like the other checks for new content;
+  - **comments on videos** every 45 minutes under 2 days old, every 3 hours from day 2 to day 3, both at P1; then as in
+    tier A. Comments on posts keep tier A's intervals (every hour under 2 days old).
+
+  When a channel becomes hot, its young videos' comment scans move up to these intervals too. The weekly "tiers" task, a list import
   and `ytcollect channels set` don't move it: they set what it goes back to. A mention channel is collected in full
   (its past uploads too) while it is hot.
 - **Released** (`ACTION_UPDATE`, `TIER_UNSPECIFIED`): it goes back to its own kind and tier at once, and the weekly task
@@ -1296,6 +1303,15 @@ account registry asks for them on `registry.account_request.v1`. The relay reads
   asks again every day, so it gets in once there is room. Alert: `HotChannelsAtCap`.
 - **Unlisting** a hot channel (`ytcollect channels unlist`) ends it. Switching the setting off keeps the channels that are
   already hot; release them in the registry first.
+- **Skipping comment scans by YouTube's count** (`worker.commentCountSkip`, off): a scan opens the video's page first, which
+  shows the comment count. With this on, a hot channel's scan stops there when an exact count is what it was at the last
+  full scan: 1 request instead of about 4. A full scan still comes at least every 4 hours, since one comment deleted and one
+  added leave the count the same. **Before switching it on,** check that the count keeps up with the comments:
+  `yt_comment_count_checks_total{count,new}` counts tier A's full scans of videos under 3 days old. `count="same",new="yes"`
+  is a comment that skipping would have delayed; it should be close to none beside `count="same",new="no"`.
+  `yt_comment_scans_skipped_total` counts the scans skipped.
+- **What it costs** (estimates from the pilot, not measured on clients' channels): the hourly tabs and posts about 4 requests
+  an hour per channel; the extra comment scans about 4 to 9. Tier A itself is about 35 to 70, for a channel that wasn't in it.
 - **Confidential:** which accounts clients watch is never logged. The log and the metrics hold counts:
   `yt_hot_channels`, `yt_hot_channels_cap` and `yt_account_requests_total{result}` (`hot`, `released`, `unchanged`,
   `unlisted`, `over_cap`, `ignored`, `other_platform`, `invalid`). They are kept in their own table (`hot_channels`), which no

@@ -289,6 +289,11 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- **Hourly checks for the channels clients watch (22 December, the owner's yes):** a hot channel's Videos, Shorts, Live and
+  Posts tabs are read every hour, and comments on its videos every 45 minutes under 2 days old, every 3 hours until day 3.
+  Same setting, off by default (`relay.accountRequests.enabled`). New: `worker.commentCountSkip` (off), table
+  `comment_counts` (migration `0036`), metrics `yt_comment_count_checks_total` and `yt_comment_scans_skipped_total`. No event
+  changes. Runbook §31.
 - **The channels clients watch (22 December, D-088):** yts can read `registry.account_request.v1` (consumer group
   `yts-requests`) and keep each channel it already collects in tier A until it is released, at most 300 at once. Off by
   default: `relay.accountRequests.enabled`. New table `hot_channels` (migration `0035`), metrics `yt_hot_channels`,

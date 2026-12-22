@@ -445,3 +445,102 @@ func TestPlayerOnlyOnFirstCheck(t *testing.T) {
 		t.Error("each check still takes a snapshot of the numbers")
 	}
 }
+
+// hotRig is a rig whose channel a client watches, with a clock to move.
+func hotRig(t *testing.T, c fakeyt.FakeChannel) (*rig, *time.Time, func(kind string) time.Time) {
+	t.Helper()
+	r := newRig(t, []fakeyt.FakeChannel{c})
+	ctx := context.Background()
+	if err := registry.List(ctx, r.pool, nil, chID, registry.Input{Input: chID, Tier: policy.B}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := registry.Hot(ctx, r.pool, chID, 1); err != nil || res != registry.HotSet {
+		t.Fatalf("%q (%v)", res, err)
+	}
+	clock := time.Now()
+	r.svc.Now = func() time.Time { return clock }
+	return r, &clock, func(kind string) time.Time {
+		t.Helper()
+		next, err := r.svc.Handlers()[kind](ctx, queue.Job{Kind: kind, EntityID: chID, ChannelID: chID,
+			Priority: r.count(t, `SELECT priority FROM schedule WHERE kind = $1 AND entity_id = $2`, kind, chID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+}
+
+// A hot channel's tabs are read every hour: in full once a day, their first
+// pages in between, and not again when the feed's stand-in just read them.
+func TestHotChannelsTabsAreReadHourly(t *testing.T) {
+	c := fakeChannel()
+	r, clock, run := hotRig(t, c)
+	requests := func(kind string, wantNext time.Duration) int {
+		t.Helper()
+		before := len(r.yt.Requests())
+		if d := run(kind).Sub(*clock); d != wantNext {
+			t.Errorf("next tab check in %v, want %v", d, wantNext)
+		}
+		return len(r.yt.Requests()) - before
+	}
+	full := requests(queue.KindTabs, time.Hour)
+	*clock = clock.Add(time.Hour)
+	c.Videos = append([]fakeyt.FakeVideo{{ID: "fakeCVnew", Title: "عاجل من بغداد", Ago: "20 minutes ago", LengthSec: 60, CommentsTxt: "0"}}, c.Videos...)
+	r.yt.ServeChannels([]fakeyt.FakeChannel{c}, 2, 2)
+	hourly := requests(queue.KindTabs, time.Hour)
+	if hourly < 1 || hourly > 3 || hourly >= full {
+		t.Errorf("%d requests in the hourly check (%d in the daily one); want one per tab, no channel page", hourly, full)
+	}
+	if r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'video' AND entity_id = 'fakeCVnew' AND priority = 0`) != 1 {
+		t.Error("the new upload is queued at P0")
+	}
+	// The feed is down: its stand-in read the tabs 10 minutes ago.
+	*clock = clock.Add(50 * time.Minute)
+	if _, err := r.svc.RecentUploads(context.Background(), chID); err != nil {
+		t.Fatal(err)
+	}
+	*clock = clock.Add(10 * time.Minute)
+	if n := requests(queue.KindTabs, 50*time.Minute); n != 0 {
+		t.Errorf("%d requests just after the stand-in read the tabs; want none", n)
+	}
+	*clock = clock.Add(24 * time.Hour)
+	if n := requests(queue.KindTabs, time.Hour); n <= hourly {
+		t.Errorf("%d requests a day later; want the daily check again, more than the hourly one's %d", n, hourly)
+	}
+	// Released, it goes back to its own tier's interval.
+	if _, err := registry.Release(context.Background(), r.pool, chID); err != nil {
+		t.Fatal(err)
+	}
+	requests(queue.KindTabs, policy.TabCheck(policy.B))
+}
+
+// A hot channel's Posts tab is read every hour, at P0, for one request; the
+// channel page only once a day. Released, it is a refresh again.
+func TestHotChannelsPostsAreReadHourly(t *testing.T) {
+	c := fakeChannel()
+	c.Posts = []fakeyt.FakePost{{ID: "UgkxFAKEPOST1", Text: "منشور عن بغداد", Ago: "1 day ago", Likes: "4", CommentsTxt: "0"}}
+	r, clock, run := hotRig(t, c)
+	prio := func() int {
+		return r.count(t, `SELECT priority FROM schedule WHERE kind = 'posts' AND entity_id = $1`, chID)
+	}
+	if d := run(queue.KindPosts).Sub(*clock); d != time.Hour || prio() != queue.P0 {
+		t.Errorf("next posts check in %v at P%d; want 1 hour at P0", d, prio())
+	}
+	*clock = clock.Add(time.Hour)
+	c.Posts = append([]fakeyt.FakePost{{ID: "UgkxFAKEPOST2", Text: "منشور جديد", Ago: "5 minutes ago", Likes: "0", CommentsTxt: "0"}}, c.Posts...)
+	r.yt.ServeChannels([]fakeyt.FakeChannel{c}, 2, 2)
+	before := len(r.yt.Requests())
+	run(queue.KindPosts)
+	if n := len(r.yt.Requests()) - before; n != 1 {
+		t.Errorf("%d requests in the hourly posts check; want 1", n)
+	}
+	if r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'post_comments' AND entity_id = 'UgkxFAKEPOST2' AND priority = 1`) != 1 {
+		t.Error("the new post is stored and its comments queued at P1")
+	}
+	if _, err := registry.Release(context.Background(), r.pool, chID); err != nil {
+		t.Fatal(err)
+	}
+	if d := run(queue.KindPosts).Sub(*clock); d != policy.Posts(policy.B) || prio() != queue.P2 {
+		t.Errorf("released: next posts check in %v at P%d; want tier B's, at P2", d, prio())
+	}
+}

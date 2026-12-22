@@ -23,15 +23,27 @@ func (s *Service) posts(ctx context.Context, j queue.Job) (time.Time, error) {
 	if err != nil || !listed {
 		return time.Time{}, err
 	}
-	next := s.now().Add(s.stretch(policy.Posts(ci.tier), ci.tier))
 	var cost phase0.Cost
-	ch, err := s.Fetch.Channel(ctx, j.EntityID, &cost)
+	var tabs map[string]ytparse.Tab
+	next, prio := s.now().Add(s.stretch(policy.Posts(ci.tier), ci.tier)), queue.P2
+	if ci.hot {
+		// Hourly, as detection (P0), with the tab parameters read once a day.
+		next, prio = s.now().Add(policy.HotPosts), queue.P0
+		tabs, err = s.tabParams(ctx, j.EntityID, &cost)
+	} else {
+		var ch phase0.ChannelResult
+		ch, err = s.Fetch.Channel(ctx, j.EntityID, &cost)
+		tabs = ch.Channel.Tabs
+	}
 	if err != nil {
 		return time.Time{}, err
 	}
-	tab, ok := ch.Channel.Tabs["posts"]
+	if err := queue.Reprioritize(ctx, s.Pool, j, prio); err != nil {
+		return time.Time{}, err
+	}
+	tab, ok := tabs["posts"]
 	if !ok {
-		if tab, ok = ch.Channel.Tabs["community"]; !ok {
+		if tab, ok = tabs["community"]; !ok {
 			return next, nil // no Posts tab
 		}
 	}
@@ -43,6 +55,9 @@ func (s *Service) posts(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	r, err := s.Fetch.Client.Call(ctx, innertube.Browse, map[string]any{"browseId": j.EntityID, "params": tab.Params})
 	if err != nil {
+		if ci.hot {
+			s.forgetTabs(j.EntityID) // the parameters may have changed
+		}
 		return time.Time{}, err
 	}
 	prefer := r.Proxy

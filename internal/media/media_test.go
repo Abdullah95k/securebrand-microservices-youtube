@@ -507,3 +507,60 @@ func TestLoadConfig(t *testing.T) {
 		t.Error("a missing endpoint file must be an error")
 	}
 }
+
+// Plain http is accepted only to this machine or a service inside the
+// cluster (the platform's Garage, D-090), judged by the host itself, never
+// by how the address starts or ends.
+func TestEndpointRule(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ak, sk := write("ak", "testkey"), write("sk", "testsecret")
+	open := func(endpoint string) (media.Store, error) {
+		// As the platform gives it: a file (S3_ENDPOINT).
+		return media.Open(media.Config{Type: "s3", EndpointFile: write("S3_ENDPOINT", endpoint+"\n"), Region: "fra1", Bucket: "b",
+			AccessKeyFile: ak, SecretKeyFile: sk})
+	}
+	for endpoint, want := range map[string]string{
+		"http://s3.data.svc:3900":               "http://s3.data.svc:3900",
+		"http://s3.data.svc":                    "http://s3.data.svc",
+		"http://s3.data.svc.cluster.local:3900": "http://s3.data.svc.cluster.local:3900",
+		"http://S3.Data.SVC:3900/":              "http://S3.Data.SVC:3900/",
+		"http://localhost:9000":                 "http://localhost:9000",
+		"http://127.0.0.1:9000":                 "http://127.0.0.1:9000",
+		"https://objects.example":               "https://objects.example",
+		"objects.example":                       "https://objects.example",
+		"s3.data.svc:3900":                      "https://s3.data.svc:3900", // no scheme: https, as for any bare host
+	} {
+		s, err := open(endpoint)
+		if s3, ok := s.(*media.S3Store); err != nil || !ok || s3.Endpoint != want {
+			t.Errorf("%s: %+v, %v; want it accepted as %s", endpoint, s, err, want)
+		}
+	}
+	for _, endpoint := range []string{
+		"http://objects.example",
+		"http://objects.example:3900",
+		"http://10.43.0.12:3900",
+		"http://s3.data:3900",
+		"http://s3.data.svc.example",
+		"http://s3.data.svc.cluster.local.example:3900",
+		"http://fakesvc:3900",
+		"http://objects.example/s3.data.svc",
+		"http://objects.example?x=.svc",
+		"http://s3.data.svc@objects.example",
+		"http://localhost.example",
+		"http://127.0.0.1.example",
+		"http://localhost@objects.example",
+		"ftp://s3.data.svc:3900",
+		"http://:3900",
+	} {
+		if s, err := open(endpoint); err == nil {
+			t.Errorf("%s was accepted: %+v", endpoint, s)
+		}
+	}
+}

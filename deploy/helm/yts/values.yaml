@@ -330,10 +330,12 @@ networkPolicy:
     # push hub and webhook receivers. Plain Kubernetes policies can't name
     # hosts, so this is by address.
     httpsCIDRs: ["0.0.0.0/0"]
-    # The managed PostgreSQL, Kafka and Valkey. At install the chart reads
+    # PostgreSQL, Kafka and Valkey, and object storage when it isn't on 443
+    # (Garage in the cluster listens on 3900). At install the chart reads
     # their ports from the platform's credentials (POSTGRES_PORT,
-    # VALKEY_PORT, the ports in KAFKA_BROKERS); these ports are used only
-    # when the secret can't be read, and none means every port.
+    # VALKEY_PORT, the ports in KAFKA_BROKERS and S3_ENDPOINT); these ports
+    # are used only when the secret can't be read ("helm template", so Argo
+    # CD too: list every port there), and none means every port.
     managedServices:
       cidrs: ["0.0.0.0/0"]
       ports: []

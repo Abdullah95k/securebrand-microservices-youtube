@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **21 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **22 December 2026** (Iraq time).
 
 ## Where it stands
 
@@ -289,6 +289,11 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- **Object storage inside the cluster (22 December, the master's rehearsal of the new server):** the S3 endpoint may now be
+  plain `http://` when its host ends in `.svc` or `.svc.cluster.local` (Garage, D-090), as well as this machine. Any other
+  host still needs https. One check covers every reader (media, raw responses, erasure, raw scrub, archive), and yts
+  builds no public or presigned URLs. The chart's network policy also reads the endpoint's port at install. PostgreSQL and
+  Kafka still need TLS, checked against the platform's CA.
 - Stated country code (the master, 21 December; D-101, signal 1): `content.account.v1` now carries
   `stated_country_code`, the ISO 3166-1 alpha-2 code, beside `stated_country`, for listed channels and commenters. The
   website shows the country as a name in the page's language (Arabic for yts), not a code, so the name is looked up in

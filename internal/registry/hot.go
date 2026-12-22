@@ -95,31 +95,38 @@ func Hot(ctx context.Context, pool *pgxpool.Pool, channelID string, max int) (Ho
 }
 
 // hotComments moves the waiting comment scans of a newly hot channel's
-// young videos up to a hot channel's intervals.
+// young videos and posts up to a hot channel's intervals.
 func hotComments(ctx context.Context, q db.Querier, channelID string, now time.Time) error {
-	rows, err := q.Query(ctx, `SELECT v.id, COALESCE(v.published_at, v.first_seen)
+	rows, err := q.Query(ctx, `SELECT s.kind, v.id, COALESCE(v.published_at, v.first_seen)
 		FROM videos v JOIN schedule s ON s.kind = $2 AND s.entity_id = v.id
-		WHERE v.channel_id = $1 AND COALESCE(v.published_at, v.first_seen) > $3`,
-		channelID, queue.KindComments, now.Add(-policy.HotCommentsFor))
+		WHERE v.channel_id = $1 AND COALESCE(v.published_at, v.first_seen) > $4
+		UNION ALL
+		SELECT s.kind, p.id, COALESCE(p.published_at, p.first_seen)
+		FROM posts p JOIN schedule s ON s.kind = $3 AND s.entity_id = p.id
+		WHERE p.channel_id = $1 AND COALESCE(p.published_at, p.first_seen) > $4`,
+		channelID, queue.KindComments, queue.KindPostComments, now.Add(-policy.HotCommentsFor))
 	if err != nil {
 		return err
 	}
-	young := map[string]time.Time{}
+	type scan struct {
+		kind, id  string
+		published time.Time
+	}
+	var young []scan
 	for rows.Next() {
-		var id string
-		var published time.Time
-		if err := rows.Scan(&id, &published); err != nil {
+		var x scan
+		if err := rows.Scan(&x.kind, &x.id, &x.published); err != nil {
 			rows.Close()
 			return err
 		}
-		young[id] = published
+		young = append(young, x)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for id, published := range young {
-		if err := queue.Put(ctx, q, queue.KindComments, id, channelID, queue.P1, now.Add(policy.HotCommentScan(now.Sub(published)))); err != nil {
+	for _, x := range young {
+		if err := queue.Put(ctx, q, x.kind, x.id, channelID, queue.P1, now.Add(policy.HotCommentScan(now.Sub(x.published)))); err != nil {
 			return err
 		}
 	}

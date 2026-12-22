@@ -2,6 +2,7 @@ package capacity_test
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -220,4 +221,82 @@ func TestPlanKeepsSpareTimeBacklogOutOfDebt(t *testing.T) {
 		t.Error("spare-time work must not be a tier")
 	}
 	near(t, "debt of no listed channel", r.DebtHours["-"], 3, 0.2)
+}
+
+// A job that comes back within the day counts as often as it runs, by its
+// own last interval, late or not; under a stretch, as often as it would run
+// without one. The planner used to count each once a day.
+func TestPlanCountsRepeats(t *testing.T) {
+	f := setup(t)
+	f.exec(`DELETE FROM schedule`)
+	ctx := context.Background()
+	const chA = "UCfakeCAPACITY0000000002"
+	if err := registry.List(ctx, f.pool, nil, chA, registry.Input{Input: chA, Tier: policy.A}); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`DELETE FROM schedule`)
+	add := func(kind, id, channel, lastOK, due string) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, `INSERT INTO schedule (kind, entity_id, channel_id, priority, last_ok, due_at)
+			VALUES ($1, $2, $3, 1, $4::timestamptz + NULLIF($5, '')::interval, $4::timestamptz + $6::text::interval)`,
+			kind, id, channel, f.at, lastOK, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const chC = "UCfakeCAPACITY0000000001"
+	add("rss", "on time", chA, "-10 minutes", "20 minutes")           // every 30 minutes: 48 runs of 2 requests
+	add("rss", "late", chA, "-5 hours", "-4 hours")                   // hourly and 4 hours late: 24 runs
+	add("tabs", "daily", chA, "-14 hours", "10 hours")                // once, 4 requests
+	add("tabs", "weekly", chA, "-1 day", "6 days")                    // not today
+	add("posts", "never run", chA, "", "1 hour")                      // once, 2 requests
+	add("posts", "check now", chA, "-1 minute", "0 minutes")          // at most every 5 minutes: 288 runs of 2
+	add("posts", "asked for in a run", chA, "0 minutes", "-1 minute") // no interval known: once
+	add("comments", "tier C", chC, "-6 hours", "6 hours")             // every 12 hours under a stretch of 2: every 6 without, 4 runs of 4
+	f.setStretch(2)
+	r := f.plan(capacity.Options{})
+	near(t, "feeds", r.DemandByKind["rss"], (48+24)*2.0/24, 0.01)
+	near(t, "tabs", r.DemandByKind["tabs"], 4.0/24, 0.01)
+	near(t, "posts", r.DemandByKind["posts"], (1+288+1)*2.0/24, 0.01)
+	near(t, "comment scans, without the stretch", r.DemandByKind["comments"], 4*4.0/24, 0.01)
+	near(t, "stretchable", r.StretchablePerHour, 4*4.0/24, 0.01)
+	near(t, "fixed", r.FixedPerHour, (72*2+4+290*2)/24.0, 0.01)
+}
+
+// A tier A channel in steady state, with 1.2 uploads a day (what the pilot's
+// median channel's requests come to): the planner sees all of its work. It
+// used to see a fifth to a quarter.
+func TestPlanSeesTierAsWork(t *testing.T) {
+	f := setup(t)
+	f.exec(`DELETE FROM schedule`)
+	ctx := context.Background()
+	const chA = "UCfakeCAPACITY0000000002"
+	if err := registry.List(ctx, f.pool, nil, chA, registry.Input{Input: chA, Tier: policy.A}); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`DELETE FROM schedule`)
+	want, once := 0.0, 0.0
+	add := func(kind, id string, every time.Duration) {
+		t.Helper()
+		// Half-way between two runs.
+		if _, err := f.pool.Exec(ctx, `INSERT INTO schedule (kind, entity_id, channel_id, priority, last_ok, due_at)
+			VALUES ($1, $2, $3, 1, $4, $5)`, kind, id, chA, f.at.Add(-every/2), f.at.Add(every/2)); err != nil {
+			t.Fatal(err)
+		}
+		want += float64(24*time.Hour) / float64(every) * capacity.Cost[kind]
+		once += capacity.Cost[kind]
+	}
+	add("rss", "c", policy.RSS(policy.A))
+	add("channel", "c", policy.ChannelSnapshot(policy.A))
+	add("tabs", "c", policy.TabCheck(policy.A))
+	add("posts", "c", policy.Posts(policy.A))
+	for i := range 36 { // 30 days of uploads
+		age := time.Duration(i) * 20 * time.Hour
+		add("video", fmt.Sprint("v", i), policy.VideoStats(policy.A, age))
+		add("comments", fmt.Sprint("v", i), policy.CommentScan(policy.A, age))
+	}
+	r := f.plan(capacity.Options{})
+	near(t, "tier A's demand a day", r.FixedPerHour*24, want, 1)
+	if once > want/3 {
+		t.Errorf("%.0f requests with each job once, %.0f with its repeats; the test should tell them apart", once, want)
+	}
 }

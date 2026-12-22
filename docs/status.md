@@ -289,6 +289,13 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- **The capacity planner counts repeats (22 December, the owner's yes):** a job that comes back within the day counts as often
+  as it runs. Before, each counted once a day. In steady state the planner saw about 25% of a tier A channel's requests and
+  41–44% of a tier B channel's. So `yt_capacity_demand_per_hour`, `yt_capacity_recommended_ips` and usually
+  `yt_capacity_stretch` go up; the work itself is what it was. What it means for the November figures (17 and 62 IPs) is in
+  `master/yts-coverage-sizing.md`. Runbook §7.
+- **Comments on clients' community posts (22 December):** every 45 minutes under 2 days old, every 3 hours until day 3, as on
+  videos. Same setting, off by default.
 - **Hourly checks for the channels clients watch (22 December, the owner's yes):** a hot channel's Videos, Shorts, Live and
   Posts tabs are read every hour, and comments on its videos every 45 minutes under 2 days old, every 3 hours until day 3.
   Same setting, off by default (`relay.accountRequests.enabled`). New: `worker.commentCountSkip` (off), table

@@ -143,12 +143,12 @@ const (
 	HotTabCheck = time.Hour
 	// HotPosts: the community Posts tab.
 	HotPosts = time.Hour
-	// HotCommentsFor is how long a hot channel's video has its own comment
-	// scans; CommentScan's follow.
+	// HotCommentsFor is how long a hot channel's video or post has its own
+	// comment scans; CommentScan's follow.
 	HotCommentsFor = 3 * day
 )
 
-// HotCommentScan is CommentScan for a hot channel's videos.
+// HotCommentScan is CommentScan for a hot channel's videos and posts.
 func HotCommentScan(age time.Duration) time.Duration {
 	switch {
 	case age < 2*day:

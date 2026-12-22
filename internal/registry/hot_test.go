@@ -98,7 +98,7 @@ func TestHotAndRelease(t *testing.T) {
 	}
 }
 
-// A newly hot channel's young videos don't wait out their old intervals.
+// A newly hot channel's young videos and posts don't wait out their old intervals.
 func TestHotMovesCommentScansUp(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
@@ -115,16 +115,22 @@ func TestHotMovesCommentScansUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO posts (id, channel_id, published_at) VALUES ('UgkxFAKEHOTPOST', $1, now() - interval '5 hours')`, ch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO schedule (kind, entity_id, channel_id, priority, due_at) VALUES ('post_comments', 'UgkxFAKEHOTPOST', $1, 3, now() + interval '2 days')`, ch); err != nil {
+		t.Fatal(err)
+	}
 	if res, err := registry.Hot(ctx, pool, ch, 1); err != nil || res != registry.HotSet {
 		t.Fatalf("%q (%v)", res, err)
 	}
 	for id, want := range map[string]struct {
 		minutes float64
 		prio    int
-	}{"fakeHOTnew": {45, 1}, "fakeHOTday3": {180, 1}, "fakeHOTold": {2880, 2}} {
+	}{"fakeHOTnew": {45, 1}, "fakeHOTday3": {180, 1}, "fakeHOTold": {2880, 2}, "UgkxFAKEHOTPOST": {45, 1}} {
 		var minutes float64
 		var prio int
-		if err := pool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM due_at - now())::float8 / 60, priority FROM schedule WHERE kind = 'comments' AND entity_id = $1`,
+		if err := pool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM due_at - now())::float8 / 60, priority FROM schedule WHERE kind IN ('comments', 'post_comments') AND entity_id = $1`,
 			id).Scan(&minutes, &prio); err != nil {
 			t.Fatal(err)
 		}

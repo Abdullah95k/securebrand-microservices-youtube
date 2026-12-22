@@ -289,6 +289,15 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- **The answer to each erasure request (22 December, the owner's yes; contracts v1.15.0):** once an erasure is finished
+  everywhere, yts says so on `lifecycle.erasure_outcomes.v1` (key `<request_id>:yts`): `DONE`, `NOTHING_HELD` or `REFUSED`.
+  Only in `apply` mode. It waits for both passes, the records published again and the tombstone, a full read of
+  `yts/keep/`, the archive scrub, and the webhook copy of the ID; not for `yts/30d/` (gone within 30 days). A request whose
+  replacement already stands for another account is now refused; before, the two accounts would have become one. The
+  topic must exist and yts needs write access to it before the switch to `apply`; without them only the answers wait. New: migration
+  `0037` (four columns on `erasure_requests`), the scheduler task `erasure answers`, the metric `yt_erasure_outcomes`.
+  `yt_erasure_oldest_pending_seconds` now also counts requests done and not answered. The `sb-contract` header says
+  v1.15.0. No other event changes. Runbook §8.
 - **The capacity planner counts repeats (22 December, the owner's yes):** a job that comes back within the day counts as often
   as it runs. Before, each counted once a day. In steady state the planner saw about 25% of a tier A channel's requests and
   41–44% of a tier B channel's. So `yt_capacity_demand_per_hour`, `yt_capacity_recommended_ips` and usually

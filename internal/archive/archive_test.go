@@ -243,7 +243,11 @@ func TestArchiveKeepsAnErasedAccountsContent(t *testing.T) {
 
 	// The commenter Y is erased: Y's About panel goes, Y's comments stay.
 	const repY, repCh = "erased:fakeARCHY", "erased:fakeARCHC"
-	if _, err := sup.AddAccount(ctx, pool, authorY, repY, nil); err != nil {
+	var req int64
+	if err := pool.QueryRow(ctx, `INSERT INTO erasure_requests (kind, target_key, source) VALUES ('account', '\x01', 'contract') RETURNING id`).Scan(&req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sup.AddAccount(ctx, pool, authorY, repY, &req); err != nil {
 		t.Fatal(err)
 	}
 	// Erasures apply to a search even before the scrub.
@@ -253,6 +257,9 @@ func TestArchiveKeepsAnErasedAccountsContent(t *testing.T) {
 	changed, err := a.Scrub(ctx)
 	if err != nil || changed != 3 {
 		t.Fatalf("scrub changed %d rows (want Y's profile removed and 2 comments replaced): %v", changed, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM erasure_requests WHERE held`); n != 1 {
+		t.Error("the archive named Y: the request must say something was held")
 	}
 	if n, _ := search("author_profiles", "author", authorY); n != 0 {
 		t.Error("the erased commenter's profile must leave the archive")

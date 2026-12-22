@@ -253,7 +253,9 @@ relay:
   # change is counted (erasure_audit), nothing is erased; apply: erased at
   # once (the owner switches it in gitops once the PR is pinned); off: the
   # topic is not read. Needs read access to lifecycle.erasure.v1 for the
-  # group, and the privacy key. Runbook §8.
+  # group, and the privacy key; for apply also write access to
+  # lifecycle.erasure_outcomes.v1, where each request is answered once it
+  # is finished everywhere. Runbook §8.
   erasure:
     mode: record
     group: yts-erasure

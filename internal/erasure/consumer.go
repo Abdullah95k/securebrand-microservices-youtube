@@ -17,6 +17,7 @@ package erasure
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/found"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 )
 
@@ -65,12 +67,13 @@ type Consumer struct {
 type Result string
 
 const (
-	Accepted   Result = "accepted"    // apply: the account is suppressed and its erasure queued
-	Recorded   Result = "recorded"    // record: kept and counted, nothing erased
-	NotYouTube Result = "not_youtube" // another platform's account
-	Person     Result = "person"      // a person: their accounts come in records of their own
-	Tombstone  Result = "tombstone"   // ignored: an erasure is never undone
-	Invalid    Result = "invalid"     // not a usable request: skipped
+	Accepted   Result = "accepted"          // apply: the account is suppressed and its erasure queued
+	Recorded   Result = "recorded"          // record: kept and counted, nothing erased
+	NotYouTube Result = "not_youtube"       // another platform's account
+	Person     Result = "person"            // a person: their accounts come in records of their own
+	Tombstone  Result = "tombstone"         // ignored: an erasure is never undone
+	Invalid    Result = "invalid"           // not a usable request: skipped; in apply mode answered "refused" if it says which request it is
+	Taken      Result = "replacement_taken" // apply: refused, the replacement already stands for another account
 )
 
 const prefix = Platform + ":account:"
@@ -88,7 +91,7 @@ func (c *Consumer) Process(ctx context.Context, r *kgo.Record) (Result, error) {
 		return NotYouTube, nil
 	}
 	if err := conformance.Erasure(&m, c.Options); err != nil {
-		return Invalid, nil
+		return Invalid, c.refuseInvalid(ctx, &m)
 	}
 	if m.GetSubjectType() == lifecyclev1.SubjectType_SUBJECT_TYPE_PERSON {
 		return Person, nil
@@ -96,7 +99,7 @@ func (c *Consumer) Process(ctx context.Context, r *kgo.Record) (Result, error) {
 	subject := strings.TrimPrefix(m.GetSubjectId(), prefix)
 	replacement := strings.TrimPrefix(m.GetReplacementId(), prefix)
 	if !strings.HasPrefix(m.GetSubjectId(), prefix) || !found.IsChannelID(subject) || !privacy.IsReplacement(replacement) {
-		return Invalid, nil
+		return Invalid, c.refuseInvalid(ctx, &m)
 	}
 	sub := Subject{ID: subject, Replacement: replacement, RequestRef: m.GetRequestId(), EventID: m.GetEventId(),
 		OrderRef: m.GetOwnerOrderRef()}
@@ -104,7 +107,11 @@ func (c *Consumer) Process(ctx context.Context, r *kgo.Record) (Result, error) {
 		sub.RequestedAt = t.AsTime()
 	}
 	if c.Mode == ModeApply {
-		if _, err := c.Service.Accept(ctx, sub); err != nil {
+		_, err := c.Service.Accept(ctx, sub)
+		switch {
+		case errors.Is(err, ErrReplacementTaken):
+			return Taken, nil
+		case err != nil:
 			return "", err
 		}
 		return Accepted, nil
@@ -113,6 +120,17 @@ func (c *Consumer) Process(ctx context.Context, r *kgo.Record) (Result, error) {
 		return "", err
 	}
 	return Recorded, nil
+}
+
+// refuseInvalid answers a record for a YouTube account that isn't a usable
+// request, in apply mode, if its reference can key an answer; else it is
+// only counted.
+func (c *Consumer) refuseInvalid(ctx context.Context, m *lifecyclev1.Erasure) error {
+	if c.Mode != ModeApply || m.GetSubjectType() != lifecyclev1.SubjectType_SUBJECT_TYPE_ACCOUNT ||
+		!answerable(m.GetRequestId(), strings.TrimPrefix(m.GetSubjectId(), prefix), strings.TrimPrefix(m.GetReplacementId(), prefix)) {
+		return nil
+	}
+	return outbox.New(ctx, c.Service.now()).ErasureOutcome(ctx, c.Service.Pool, m.GetRequestId(), outbox.OutcomeInvalid)
 }
 
 // Consume reads until ctx ends or a request can't be kept (then it returns
@@ -154,7 +172,8 @@ func (c *Consumer) Consume(ctx context.Context, cl *kgo.Client) error {
 		}
 		if total > 0 {
 			c.Log.Info("erasure requests read", "mode", c.Mode, "accepted", counts[Accepted], "recorded", counts[Recorded],
-				"not_youtube", counts[NotYouTube], "person", counts[Person], "tombstone", counts[Tombstone], "invalid", counts[Invalid])
+				"not_youtube", counts[NotYouTube], "person", counts[Person], "tombstone", counts[Tombstone], "invalid", counts[Invalid],
+				"replacement_taken", counts[Taken])
 		}
 		if err := cl.CommitUncommittedOffsets(ctx); err != nil && ctx.Err() == nil {
 			return fmt.Errorf("erasure: committing: %w", err)

@@ -28,6 +28,10 @@ func TestDatabaseMetrics(t *testing.T) {
 	_, _ = pool.Exec(ctx, `INSERT INTO videos (id, channel_id, kind, published_at, published_precision_s, first_seen, source, comments_complete_pct, last_checked)
 		VALUES ('fakeMv1', 'UCfakeMONITOR00000000001', 'video', now() - interval '20 minutes', 0, now(), 'rss', 80, now())`)
 	_, _ = pool.Exec(ctx, `INSERT INTO erasure_requests (kind, target_key, received_at) VALUES ('author', '\x01', now() - interval '3 days')`)
+	// Done but not answered yet counts as waiting; answered doesn't.
+	_, _ = pool.Exec(ctx, `INSERT INTO erasure_requests (kind, target_key, received_at, source, request_ref, status, outcome, outcome_at) VALUES
+		('account', '\x02', now() - interval '4 days', 'contract', 'er-fake-1', 'done', NULL, NULL),
+		('account', '\x03', now() - interval '9 days', 'contract', 'er-fake-2', 'done', 'done', now())`)
 	rec := &fill.Recorder{}
 	for i := 0; i < 10; i++ {
 		rec.Observe("watch", "title", i != 0)
@@ -79,7 +83,9 @@ func TestDatabaseMetrics(t *testing.T) {
 		`yt_fill_rate{endpoint="watch",field="title"} 0.9`,
 		`yt_detection_delay_seconds{source="rss"}`,
 		`yt_erasure_requests{status="pending"} 1`,
-		"yt_erasure_oldest_pending_seconds 2592",
+		`yt_erasure_requests{status="done"} 2`,
+		"yt_erasure_oldest_pending_seconds 3456",
+		`yt_erasure_outcomes{outcome="done"} 1`,
 		"yt_comments_complete_pct 80",
 		"yt_capacity_supply_per_hour 1072.34", // 2 IPs at 4 s + 0.7 s, 70% busy
 		"yt_capacity_spare_debt_hours 0",

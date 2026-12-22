@@ -46,6 +46,18 @@ const settingKey = "raw_scrub"
 type state struct {
 	// Cursor: every file up to it, on days that are over, has been read.
 	Cursor string `json:"cursor"`
+	// AllRead is when the newest run that read every file began.
+	AllRead time.Time `json:"all_read,omitzero"`
+}
+
+// AllRead is when the newest run began that left no file under yts/keep/
+// unread, and none naming an account erased before it (the database's
+// clock; zero: none yet). An erasure's answer waits for one that began
+// after its second pass.
+func AllRead(ctx context.Context, q db.Querier) (time.Time, error) {
+	var st state
+	_, err := db.GetSetting(ctx, q, settingKey, &st)
+	return st.AllRead, err
 }
 
 // Scrubber reads and rewrites raw files.
@@ -123,6 +135,10 @@ func (s *Scrubber) Account(ctx context.Context, id string, dry bool) (Result, er
 func (s *Scrubber) Run(ctx context.Context) (Result, error) {
 	budget := s.budget()
 	var res Result
+	var start time.Time
+	if err := s.Pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&start); err != nil {
+		return res, err
+	}
 	keys, err := s.keys(ctx, `SELECT DISTINCT f.key FROM suppression_list s
 		JOIN raw_accounts a ON a.account = substring(s.key FROM 1 FOR 8)
 		JOIN raw_files f ON f.id = a.file_id
@@ -130,6 +146,9 @@ func (s *Scrubber) Run(ctx context.Context) (Result, error) {
 		ORDER BY f.key LIMIT $1`, budget)
 	if err != nil {
 		return res, err
+	}
+	if len(keys) == budget {
+		start = time.Time{} // more may be waiting: this run doesn't reach all
 	}
 	for _, k := range keys {
 		r, err := s.file(ctx, k)
@@ -139,15 +158,16 @@ func (s *Scrubber) Run(ctx context.Context) (Result, error) {
 		}
 		budget--
 	}
-	r, err := s.readNew(ctx, budget)
+	r, err := s.readNew(ctx, budget, start)
 	res.add(r)
 	return res, err
 }
 
 // readNew reads the files under yts/keep/ not read yet. The cursor moves
 // only over days that are over (yesterday and today are listed again: an
-// upload can land after a later key).
-func (s *Scrubber) readNew(ctx context.Context, budget int) (Result, error) {
+// upload can land after a later key). When none is left, the run that began
+// at start has reached every file (zero: it hasn't, whatever is left here).
+func (s *Scrubber) readNew(ctx context.Context, budget int, start time.Time) (Result, error) {
 	var res Result
 	var st state
 	if _, err := db.GetSetting(ctx, s.Pool, settingKey, &st); err != nil {
@@ -155,9 +175,10 @@ func (s *Scrubber) readNew(ctx context.Context, budget int) (Result, error) {
 	}
 	open := s.now().UTC().AddDate(0, 0, -1).Format("2006/01/02")
 	cursor, after, closed := st.Cursor, st.Cursor, true
+	allRead := st.AllRead
 	save := func(err error) (Result, error) {
-		if cursor != st.Cursor {
-			if serr := db.SetSetting(ctx, s.Pool, settingKey, state{Cursor: cursor}); serr != nil && err == nil {
+		if now := (state{Cursor: cursor, AllRead: allRead}); now != st {
+			if serr := db.SetSetting(ctx, s.Pool, settingKey, now); serr != nil && err == nil {
 				err = serr
 			}
 		}
@@ -192,6 +213,9 @@ func (s *Scrubber) readNew(ctx context.Context, budget int) (Result, error) {
 			}
 		}
 		if len(keys) < 1000 {
+			if !start.IsZero() {
+				allRead = start
+			}
 			return save(nil)
 		}
 	}
@@ -263,6 +287,11 @@ func (s *Scrubber) file(ctx context.Context, key string) (Result, error) {
 		}
 	}
 	if len(erased) > 0 {
+		for id := range erased {
+			if err := s.Sup.MarkHeld(ctx, s.Pool, privacy.Channel, id); err != nil {
+				return res, err
+			}
+		}
 		e := rawstore.Erase(&rec, erased)
 		switch {
 		case e.Drop:

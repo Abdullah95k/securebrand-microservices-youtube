@@ -122,6 +122,18 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 		NoTransactions: !*transactions}
 	// What only the relay holding the lease runs, side by side.
 	var leads []func(context.Context)
+	// The answers to erasure requests, with a producer of their own: a
+	// missing topic or write permission then holds back nothing else.
+	aopts, err := cfg.AnswerOptions()
+	if err != nil {
+		return err
+	}
+	answers, err := kgo.NewClient(aopts...)
+	if err != nil {
+		return fmt.Errorf("relay: Kafka client: %w", err)
+	}
+	defer answers.Close()
+	leads = append(leads, (&relay.Answers{Pool: pool, Content: mapper, Producer: answers, Log: log, Metrics: reg}).Run)
 	var store media.Store
 	if *handOff {
 		if store, err = openStorage(log); err != nil {

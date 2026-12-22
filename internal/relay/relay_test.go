@@ -174,6 +174,9 @@ func TestRelaySendsTheOutbox(t *testing.T) {
 		}
 	}
 	for _, tp := range relay.Topics() {
+		if tp == contract.TopicErasureOutcome {
+			continue // sent apart (answers_test.go)
+		}
 		if byTopic[tp] == 0 {
 			t.Errorf("nothing on %s (by topic: %v)", tp, byTopic)
 		}

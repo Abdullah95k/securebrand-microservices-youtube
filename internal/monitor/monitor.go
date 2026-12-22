@@ -75,8 +75,8 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 			sum(present)::float / NULLIF(sum(seen), 0) FROM field_fill_rates WHERE window_start >= $1 AND window_start < $2 GROUP BY 1, 2`,
 			[]any{now.Add(-7*24*time.Hour - 3*time.Hour), now.Add(-3 * time.Hour)}, []string{"endpoint", "field"}},
 		{"yt_erasure_requests", "Erasure requests by status.", `SELECT status, count(*) FROM erasure_requests GROUP BY 1`, nil, []string{"status"}},
-		{"yt_erasure_oldest_pending_seconds", "Age of the oldest pending erasure request.", `SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(received_at)), 0)
-			FROM erasure_requests WHERE status = 'pending'`, nil, nil},
+		{"yt_erasure_oldest_pending_seconds", "Age of the oldest erasure request not finished: pending, or done and not answered yet.", `SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(received_at)), 0)
+			FROM erasure_requests WHERE status = 'pending' OR status = 'done' AND source = 'contract' AND request_ref <> '' AND outcome_at IS NULL`, nil, nil},
 		{"yt_suppression_entries", "Active suppression list entries.", `SELECT kind, count(*) FROM suppression_list WHERE override_at IS NULL GROUP BY 1`, nil, []string{"kind"}},
 		{"yt_enrichment_backlog", "Commenters waiting for enrichment.", `SELECT count(*) FROM schedule WHERE kind = 'enrich' AND due_at <= now() AND dead_at IS NULL`, nil, nil},
 		{"yt_discovery_candidates", "Discovery candidates by status.", `SELECT status, count(*) FROM candidates GROUP BY 1`, nil, []string{"status"}},
@@ -134,6 +134,7 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 		{"yt_media_jobs_due", "Image downloads waiting.", `SELECT count(*) FROM schedule WHERE kind = 'media' AND due_at <= now() AND dead_at IS NULL`, nil, nil},
 		{"yt_archive_bytes", "Archive size (compressed), by table.", `SELECT table_name, COALESCE(sum(bytes), 0) FROM archive_index GROUP BY table_name`, nil, []string{"table"}},
 		{"yt_archive_rows", "Archived rows, by table.", `SELECT table_name, COALESCE(sum(rows), 0) FROM archive_months GROUP BY table_name`, nil, []string{"table"}},
+		{"yt_erasure_outcomes", "Erasure requests answered to the portal, by answer.", `SELECT outcome, count(*) FROM erasure_requests WHERE outcome_at IS NOT NULL GROUP BY 1`, nil, []string{"outcome"}},
 		{"yt_archive_unscrubbed_seconds", "Age of the oldest erasure not yet applied to the archive (0: none).",
 			`SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(s.created_at)), 0) FROM suppression_list s
 			WHERE EXISTS (SELECT 1 FROM archive_index a WHERE a.scrubbed_at <= s.created_at)`, nil, nil},

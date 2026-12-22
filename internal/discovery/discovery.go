@@ -812,10 +812,12 @@ func (r *Runner) decide(ctx context.Context, id, sql string, args ...any) error 
 }
 
 // RecomputeTiers scores every listed core channel and re-assigns the tier
-// of those whose tier was not set by hand (weekly, plan §6.1; the channel
-// score, the owner, 20 December). It returns how many moved.
+// of those whose tier was not set by hand and that no client keeps hot
+// (registry.Hot) (weekly, plan §6.1; the channel score, the owner, 20
+// December). It returns how many moved.
 func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, error) {
-	rows, err := q.Query(ctx, `SELECT c.id, c.tier, c.tier_manual, COALESCE(c.subscribers_min, 0), c.relevance_score, c.score,
+	rows, err := q.Query(ctx, `SELECT c.id, c.tier, c.tier_manual OR EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = c.id),
+			COALESCE(c.subscribers_min, 0), c.relevance_score, c.score,
 			max(v.published_at), count(v.id) FILTER (WHERE v.published_at > $1)
 		FROM channels c LEFT JOIN videos v ON v.channel_id = c.id
 		WHERE c.status = 'listed' AND c.kind = 'core'
@@ -825,7 +827,7 @@ func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, erro
 	}
 	type row struct {
 		id, tier  string
-		manual    bool
+		keep      bool // set by hand, or hot
 		subs      int64
 		relevance *float64
 		score     *float64
@@ -835,7 +837,7 @@ func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, erro
 	var all []row
 	for rows.Next() {
 		var x row
-		if err := rows.Scan(&x.id, &x.tier, &x.manual, &x.subs, &x.relevance, &x.score, &x.newest, &x.uploads); err != nil {
+		if err := rows.Scan(&x.id, &x.tier, &x.keep, &x.subs, &x.relevance, &x.score, &x.newest, &x.uploads); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -859,7 +861,7 @@ func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, erro
 				return moved, err
 			}
 		}
-		if x.manual || string(sc.Tier) == x.tier {
+		if x.keep || string(sc.Tier) == x.tier {
 			continue
 		}
 		if _, err := q.Exec(ctx, `UPDATE channels SET tier = $2 WHERE id = $1`, x.id, string(sc.Tier)); err != nil {

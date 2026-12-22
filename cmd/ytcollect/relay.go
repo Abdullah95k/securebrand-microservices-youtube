@@ -26,6 +26,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ops"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/relay"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/requests"
 )
 
 // EnvKafkaDir names the folder with the platform's Kafka files (KAFKA_*);
@@ -54,6 +55,9 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	analysisGroup := fs.String("analysis-group", analysisin.DefaultGroup, "the Kafka consumer group that reads analysis's topics")
 	erasureMode := fs.String("erasure-mode", erasure.ModeRecord, "erasure requests from the client service (lifecycle.erasure.v1, the owner's D-098): off, record (keep and count what each would change, erase nothing) or apply (erase the account's personal data)")
 	erasureGroup := fs.String("erasure-group", erasure.DefaultGroup, "the Kafka consumer group that reads the erasure requests")
+	accountRequests := fs.Bool("account-requests", false, "keep the channels clients watch in tier A, as the platform's account registry asks (registry.account_request.v1, D-088)")
+	accountRequestsGroup := fs.String("account-requests-group", requests.DefaultGroup, "the Kafka consumer group that reads the account requests")
+	hotMax := fs.Int("hot-max", requests.DefaultMaxHot, "the most channels kept in tier A for clients at once (with -account-requests)")
 	mediaKinds := fs.String("media-kinds", strings.Join(media.HandoffKinds, ","), "the images handed off and deleted once analysed, comma-separated: thumb, avatar, banner, post_image, author_avatar")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -63,6 +67,9 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 	}
 	if *mediaKeep < handoff.MinKeep {
 		return fmt.Errorf("-media-keep must be at least %s (the contract), not %s", handoff.MinKeep, *mediaKeep)
+	}
+	if *accountRequests && *hotMax < 1 {
+		return fmt.Errorf("-hot-max must be at least 1, not %d", *hotMax)
 	}
 	kinds, err := media.ParseKinds(*mediaKinds)
 	if err != nil {
@@ -204,6 +211,20 @@ func relayCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args []
 			c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
 		})
 		log.Info("analysis's keyword variants, candidate scores and discovered keywords on", "group", *analysisGroup)
+	}
+
+	// The channels clients watch (D-088): kept in tier A as the platform's
+	// account registry asks, read while this relay holds the lease.
+	if *accountRequests {
+		copts, err := cfg.ConsumerOptions(*accountRequestsGroup, requests.Topic)
+		if err != nil {
+			return err
+		}
+		c := &requests.Consumer{Pool: pool, MaxHot: *hotMax, Log: log, Metrics: reg}
+		leads = append(leads, func(ctx context.Context) {
+			c.Run(ctx, func() (*kgo.Client, error) { return kgo.NewClient(copts...) })
+		})
+		log.Info("account requests on", "group", *accountRequestsGroup, "hot_max", *hotMax)
 	}
 	r.Lead = runAll(leads)
 

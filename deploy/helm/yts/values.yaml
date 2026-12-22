@@ -252,6 +252,16 @@ relay:
   erasure:
     mode: record
     group: yts-erasure
+  # The channels clients watch (D-088: "checked hourly"): the platform's
+  # account registry asks for them on registry.account_request.v1, and yts
+  # keeps each one it already collects in tier A until it is released, at
+  # most hotMax at once (alert HotChannelsAtCap). Off until the
+  # platform switches it on. Needs read access to the topic for the group.
+  # Runbook §31.
+  accountRequests:
+    enabled: false
+    group: yts-requests
+    hotMax: 300
   extraArgs: []
   goMemLimit: 200MiB
   resources:

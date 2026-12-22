@@ -123,15 +123,21 @@ func List(ctx context.Context, q db.Querier, sup *privacy.Suppressor, channelID 
 	if strings.HasPrefix(in.Input, "@") {
 		handle = &in.Input
 	}
-	if _, err := q.Exec(ctx, `INSERT INTO channels (id, handle, kind, tier, status, added_by, added_reason)
-		VALUES ($1, $2, $3, $4, 'listed', $5, $6)
+	// A hot channel (Hot) stays core, in tier A; the new kind and tier are
+	// what it goes back to.
+	var kind, tier string
+	if err := q.QueryRow(ctx, `WITH hot AS (UPDATE hot_channels SET kind = $3::text, tier = $4::text WHERE channel_id = $1 RETURNING 1)
+		INSERT INTO channels (id, handle, kind, tier, status, added_by, added_reason)
+		VALUES ($1, $2, CASE WHEN EXISTS (SELECT 1 FROM hot) THEN 'core' ELSE $3::text END,
+			CASE WHEN EXISTS (SELECT 1 FROM hot) THEN 'A' ELSE $4::text END, 'listed', $5, $6)
 		ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, tier = EXCLUDED.tier, status = 'listed',
 			handle = COALESCE(channels.handle, EXCLUDED.handle),
-			added_reason = COALESCE(EXCLUDED.added_reason, channels.added_reason)`,
-		channelID, handle, in.Kind, string(in.Tier), in.AddedBy, nullIfEmpty(in.Reason)); err != nil {
+			added_reason = COALESCE(EXCLUDED.added_reason, channels.added_reason)
+		RETURNING kind, tier`,
+		channelID, handle, in.Kind, string(in.Tier), in.AddedBy, nullIfEmpty(in.Reason)).Scan(&kind, &tier); err != nil {
 		return err
 	}
-	return schedule(ctx, q, channelID, in.Kind, in.Tier)
+	return schedule(ctx, q, channelID, kind, policy.Tier(tier))
 }
 
 func nullIfEmpty(s string) *string {
@@ -231,26 +237,34 @@ func Get(ctx context.Context, q db.Querier, id string) (Channel, error) {
 	})
 }
 
-// Set changes a listed channel's kind and tier and adjusts its jobs.
+// Set changes a listed channel's kind and tier by hand and adjusts its
+// jobs. A hot channel (Hot) stays in tier A and takes them once released.
 func Set(ctx context.Context, q db.Querier, id, kind string, tier policy.Tier) error {
 	in := Input{Input: id, Kind: kind, Tier: tier}
 	if err := in.check(); err != nil {
 		return err
 	}
-	tag, err := q.Exec(ctx, `UPDATE channels SET kind = $2, tier = $3, tier_manual = true WHERE id = $1 AND status = 'listed'`,
-		id, in.Kind, string(in.Tier))
+	var nowKind, nowTier string
+	err := q.QueryRow(ctx, `WITH hot AS (UPDATE hot_channels SET kind = $2::text, tier = $3::text WHERE channel_id = $1 RETURNING 1)
+		UPDATE channels SET kind = CASE WHEN EXISTS (SELECT 1 FROM hot) THEN 'core' ELSE $2::text END,
+			tier = CASE WHEN EXISTS (SELECT 1 FROM hot) THEN 'A' ELSE $3::text END, tier_manual = true
+		WHERE id = $1 AND status = 'listed' RETURNING kind, tier`,
+		id, in.Kind, string(in.Tier)).Scan(&nowKind, &nowTier)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("registry: %s is not a listed channel", id)
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("registry: %s is not a listed channel", id)
-	}
-	return schedule(ctx, q, id, in.Kind, in.Tier)
+	return schedule(ctx, q, id, nowKind, policy.Tier(nowTier))
 }
 
-// Unlist stops collecting a channel. Its data stays (D26); its jobs go.
+// Unlist stops collecting a channel. Its data stays (D26); its jobs go, and
+// it is no longer hot.
 func Unlist(ctx context.Context, q db.Querier, id, reason string) error {
-	tag, err := q.Exec(ctx, `UPDATE channels SET status = 'dormant', added_reason = COALESCE(NULLIF($2, ''), added_reason)
+	tag, err := q.Exec(ctx, `WITH hot AS (DELETE FROM hot_channels WHERE channel_id = $1 RETURNING kind, tier)
+		UPDATE channels SET status = 'dormant', added_reason = COALESCE(NULLIF($2, ''), added_reason),
+			kind = COALESCE((SELECT kind FROM hot), kind), tier = COALESCE((SELECT tier FROM hot), tier)
 		WHERE id = $1 AND status = 'listed'`, id, reason)
 	if err != nil {
 		return err

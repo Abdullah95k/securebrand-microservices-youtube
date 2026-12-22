@@ -1141,6 +1141,7 @@ channels and dormant ones move down".
   (the "tiers" task). Only a score that changed is written.
 - **Tiers set by hand stay** (`ytcollect channels set`). Their score is still kept, so you can see what it would give.
   Mention channels stay tier M.
+- **Channels clients watch stay in tier A** (§31) until they are released. They are scored too.
 - **Where to see it:** `ytcollect channels list` has a SCORE column. The score is not sent in `yt.channel.v1`; the tier is,
   as before.
 - **What it costs:** tier A and B channels are refreshed more often (§6). Active, clearly Iraqi channels move up and quiet
@@ -1276,3 +1277,26 @@ the owner's list:
 - Switching the group's keyword off (`ytcollect keywords set -active=false`) switches its discovered terms off too.
 - Kept in their own table (`discovered_keywords`); `ytcollect keywords list` shows the active ones with the rest.
 - Metric: `yt_discovered_keywords{state}` (`plain`, `ambiguous`, `expired`). The relay logs counts per batch, never a term.
+
+## 31. The channels clients watch
+
+D-088, the pilot plan: clients' accounts are "checked hourly", with alerts "within 60 minutes of posting". The platform's
+account registry asks for them on `registry.account_request.v1`. The relay reads it while it holds the lease (consumer group
+`yts-requests`). **Off at first**; to switch it on, set the chart value `relay.accountRequests.enabled: true`.
+
+- **Hot** (`ACTION_UPDATE`, `TIER_HOT`): a channel yts already collects goes to tier A and stays there. Its feed is read at
+  once, then every 30 minutes, and new comments every hour for a video's first 2 days. The weekly "tiers" task, a list import
+  and `ytcollect channels set` don't move it: they set what it goes back to. A mention channel is collected in full
+  (its past uploads too) while it is hot.
+- **Released** (`ACTION_UPDATE`, `TIER_UNSPECIFIED`): it goes back to its own kind and tier at once, and the weekly task
+  decides again. A tier set by hand comes back as it was.
+- **A channel yts doesn't collect** is counted and passed over; nothing is added. Other actions and tiers are counted and do
+  nothing yet.
+- **The cap:** at most `relay.accountRequests.hotMax` (300) at once. Over it, a channel stays in its own tier; the registry
+  asks again every day, so it gets in once there is room. Alert: `HotChannelsAtCap`.
+- **Unlisting** a hot channel (`ytcollect channels unlist`) ends it. Switching the setting off keeps the channels that are
+  already hot; release them in the registry first.
+- **Confidential:** which accounts clients watch is never logged. The log and the metrics hold counts:
+  `yt_hot_channels`, `yt_hot_channels_cap` and `yt_account_requests_total{result}` (`hot`, `released`, `unchanged`,
+  `unlisted`, `over_cap`, `ignored`, `other_platform`, `invalid`). They are kept in their own table (`hot_channels`), which no
+  event carries.

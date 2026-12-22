@@ -142,3 +142,30 @@ tests:
       - eval_time: 190m
         alertname: CapacityPlanStale
         exp_alerts: []
+  # Channels kept in tier A for clients (D-088): at the cap fires, below it
+  # or without the feature (no cap reported) never does.
+  - interval: 1m
+    input_series:
+      - series: 'yt_hot_channels'
+        values: '299x10 300x30'
+      - series: 'yt_hot_channels_cap'
+        values: '300x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HotChannelsAtCap
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: HotChannelsAtCap
+        exp_alerts:
+          - exp_annotations:
+              summary: "300 channels are kept in tier A for clients, as many as allowed: new ones are not checked hourly"
+              description: "Raise relay.accountRequests.hotMax if the proxies have room (yt_capacity_*), or release accounts in the platform's registry. yt_account_requests_total{result=\"over_cap\"} counts the requests turned away."
+              runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#31-the-channels-clients-watch"
+  - interval: 1m
+    input_series:
+      - series: 'yt_hot_channels'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HotChannelsAtCap
+        exp_alerts: []

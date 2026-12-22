@@ -35,6 +35,19 @@ For the master's production plan, from the yts session, written 12 November 2026
 
 At the owner's set intervals with no slowing, the IP counts are much higher: today 62, low 308–631, high 1,381–2,901. A range runs from the median channel (low end) to the mean channel (high end) of each tier; §3 explains. The price is the owner's O-5 figure of $3 per IP a month, unlimited data, still to be confirmed for yts's provider.
 
+**Correction, 22 December: the planner's totals were too low.** It counted each waiting job once a day, even one that comes
+back every 30 minutes. Two figures here rest on its totals: 17 IPs for today's list at today's slowing, and 62 with none.
+- **How far off, for tiers A and B** (estimated from the set intervals, at the uploads a day that give the measured requests):
+  the planner saw about 25% of a tier A channel's requests (193 of 809 at the median, 404 of 1,613 at the mean) and 41–44% of
+  a tier B channel's (57 of 138, 198 of 450).
+- **In total:** at most about 6,000 requests an hour more, or 6 to 7 IPs: up to 24 instead of 17, and up to 69 instead of 62.
+  It is an upper limit, because the planner also counted that day's backlog, which hid part of the gap. The exact figure needs
+  the pilot's own records (`capacity_reports`, `usage_hourly`).
+- **What holds:** the requests per channel in §3 for tiers A and B, which match the measurement. Tiers C, D and M nearly
+  so: at a slowing of 8, of their jobs only tier C's feed checks came back within a day (about 165 requests an hour).
+- **On 40 IPs** the planner slows C, D and M less, so it undercounted them as well. For this list, the slowing comes to about
+  1.7 by the old totals and up to about 2.2 with the gap in full.
+
 **What limits coverage first:**
 1. IPs.
 2. Above about 50 IPs, the single worker and its 4 database connections.

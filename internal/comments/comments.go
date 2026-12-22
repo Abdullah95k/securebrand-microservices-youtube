@@ -146,9 +146,10 @@ func (e *Engine) loadPost(ctx context.Context, id string) (video, bool, error) {
 	var comments *int64
 	var read bool
 	err := e.Pool.QueryRow(ctx, `SELECT p.channel_id, c.tier, c.kind, c.status, p.relevant, p.published_at, p.detail_params,
-			p.comments_min, p.comments_read_at IS NOT NULL
+			p.comments_min, p.comments_read_at IS NOT NULL,
+			EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = p.channel_id)
 		FROM posts p JOIN channels c ON c.id = p.channel_id WHERE p.id = $1`, id).
-		Scan(&v.channelID, &tier, &v.channelKind, &status, &v.relevant, &published, &params, &comments, &read)
+		Scan(&v.channelID, &tier, &v.channelKind, &status, &v.relevant, &published, &params, &comments, &read, &v.hot)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, false, nil
 	}
@@ -651,9 +652,10 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 	return e.nextScan(ctx, j, v, age)
 }
 
-// nextScan is when a video's comments are scanned again, by its age.
+// nextScan is when a video's or post's comments are scanned again, by its
+// age.
 func (e *Engine) nextScan(ctx context.Context, j queue.Job, v video, age time.Duration) (time.Time, error) {
-	// New comments (P1) while the video is new, refreshes (P2) after (D-052).
+	// New comments (P1) while it is new, refreshes (P2) after (D-052).
 	d, prio := policy.CommentScan(v.tier, age), queue.ScanPriority(age)
 	if v.hot {
 		d = policy.HotCommentScan(age)
@@ -797,16 +799,5 @@ func (e *Engine) scanPost(ctx context.Context, j queue.Job) (time.Time, error) {
 	if _, err := e.Pool.Exec(ctx, `UPDATE posts SET comments_read_at = $2 WHERE id = $1`, v.id, e.now()); err != nil {
 		return time.Time{}, err
 	}
-	d := policy.CommentScan(v.tier, e.age(v))
-	if d == 0 {
-		return time.Time{}, nil
-	}
-	if e.Stretch != nil {
-		d = policy.Stretch(d, v.tier, e.Stretch())
-	}
-	// New comments (P1) while the post is new, refreshes (P2) after (D-052).
-	if err := queue.Reprioritize(ctx, e.Pool, j, queue.ScanPriority(e.age(v))); err != nil {
-		return time.Time{}, err
-	}
-	return e.now().Add(d), nil
+	return e.nextScan(ctx, j, v, e.age(v))
 }

@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/usage"
 )
@@ -41,6 +42,10 @@ const MaxStretch = 8.0
 // maxStep is how far one run moves the stretch, up or down: the schedule
 // takes a while to follow a new stretch, so the estimate lags behind it.
 const maxStep = 1.5
+
+// minRepeat is the shortest interval a job is counted at: the plan's most
+// frequent check. A check-now soon after a run looks shorter still.
+var minRepeat = policy.LiveViewers(policy.A)
 
 // minSample is the finished jobs of a kind in the last day from which its
 // measured cost replaces the estimate in Cost.
@@ -175,28 +180,33 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 		}
 	}
 	rows.Close()
-	// The stretch in force: the stretched jobs due in the next day are fewer
-	// by that much, so their count times it is what they would be without.
+	// The stretch in force: the stretched jobs' runs in the next day are
+	// fewer by that much, so they times it are what they would be without.
 	current := 1.0
 	if ok, err := db.GetSetting(ctx, q, StretchKey, &current); err != nil {
 		return r, err
 	} else if !ok || current < 1 {
 		current = 1
 	}
-	// Demand: the next 24 hours of jobs, overdue ones included.
+	// Demand: the next 24 hours of jobs, overdue ones included. A job that
+	// comes back within the day (a tier A feed: every 30 minutes) counts as
+	// often as it runs, by its own last interval: from its last run
+	// (last_ok) to when it is due. One that has not run yet counts once.
 	rows, err = q.Query(ctx, `SELECT s.kind,
 			COALESCE(c.tier, '') IN ('C', 'D', 'M') AND s.kind = ANY($2) AND s.priority > $3 AS stretched,
 			s.priority >= $4 AS spare,
-			count(*) FILTER (WHERE s.due_at <= $1::timestamptz + interval '24 hours')
+			COALESCE(sum(CASE WHEN s.last_ok IS NULL OR s.due_at <= s.last_ok THEN 1
+				ELSE GREATEST(1, 86400 / GREATEST(EXTRACT(EPOCH FROM s.due_at - s.last_ok)::float8, $5::float8)) END)
+				FILTER (WHERE s.due_at <= $1::timestamptz + interval '24 hours'), 0)::float8
 		FROM schedule s LEFT JOIN channels c ON c.id = s.channel_id
-		WHERE s.dead_at IS NULL GROUP BY 1, 2, 3`, now, Stretched, queue.P0, queue.P4)
+		WHERE s.dead_at IS NULL GROUP BY 1, 2, 3`, now, Stretched, queue.P0, queue.P4, minRepeat.Seconds())
 	if err != nil {
 		return r, err
 	}
 	for rows.Next() {
 		var kind string
 		var stretched, spare bool
-		var next24 int64
+		var next24 float64 // runs in the next 24 hours
 		if err := rows.Scan(&kind, &stretched, &spare, &next24); err != nil {
 			rows.Close()
 			return r, err
@@ -207,13 +217,13 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 		}
 		switch {
 		case spare:
-			r.SpareTimePerHour += float64(next24) * c / 24
+			r.SpareTimePerHour += next24 * c / 24
 		case stretched:
-			r.StretchablePerHour += float64(next24) * c * current / 24
-			r.DemandByKind[kind] += float64(next24) * c * current / 24
+			r.StretchablePerHour += next24 * c * current / 24
+			r.DemandByKind[kind] += next24 * c * current / 24
 		default:
-			r.FixedPerHour += float64(next24) * c / 24
-			r.DemandByKind[kind] += float64(next24) * c / 24
+			r.FixedPerHour += next24 * c / 24
+			r.DemandByKind[kind] += next24 * c / 24
 		}
 	}
 	rows.Close()

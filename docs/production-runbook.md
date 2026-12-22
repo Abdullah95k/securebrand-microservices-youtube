@@ -363,7 +363,10 @@ the schedule asks for:
 
 - **What the IPs can do:** each IP makes a request every gap plus about 0.7 s for the answer: about 1,333 an hour at 2 s. That is
   counted at 70% busy, which leaves 30% for retries, rests and the lowest-priority work (backfill, commenter enrichment, images).
-- **What the schedule asks for,** from what each kind of job really cost in the last day. It comes in two parts:
+- **What the schedule asks for,** from what each kind of job really cost in the last day. A job that comes back within the day
+  counts as often as it runs, by its own last interval (since 22 December; before, each counted once a day, so the plan and
+  its IP advice were too low). A job that hasn't run yet counts once, so on a new database the first hours' plans are low. It
+  comes in two parts:
   - work that is never slowed: new uploads, the feeds and tab checks of every channel, tiers A and B, backfill and discovery;
   - refreshes that can be: tiers C, D and M's channel snapshots, posts, playlists, video stats and comment scans.
 
@@ -1289,10 +1292,10 @@ account registry asks for them on `registry.account_request.v1`. The relay reads
   - **the Videos, Shorts and Live tabs every hour**, for what the feed misses: one request per tab, with the full check (and
     the channel page) once a day. While the feed is down and its stand-in reads the tabs, they aren't read twice;
   - **the Posts tab every hour**, one request, at P0 like the other checks for new content;
-  - **comments on videos** every 45 minutes under 2 days old, every 3 hours from day 2 to day 3, both at P1; then as in
-    tier A. Comments on posts keep tier A's intervals (every hour under 2 days old).
+  - **comments on videos and community posts** every 45 minutes under 2 days old, every 3 hours from day 2 to day 3, both at
+    P1; then as in tier A.
 
-  When a channel becomes hot, its young videos' comment scans move up to these intervals too. The weekly "tiers" task, a list import
+  When a channel becomes hot, its young videos' and posts' comment scans move up to these intervals too. The weekly "tiers" task, a list import
   and `ytcollect channels set` don't move it: they set what it goes back to. A mention channel is collected in full
   (its past uploads too) while it is hot.
 - **Released** (`ACTION_UPDATE`, `TIER_UNSPECIFIED`): it goes back to its own kind and tier at once, and the weekly task

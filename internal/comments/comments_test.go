@@ -480,3 +480,32 @@ func TestUnchangedCommentCountSkipsTheScan(t *testing.T) {
 		t.Errorf("%d request with skipping off", n)
 	}
 }
+
+// Comments on a client's channel's community posts follow the videos'
+// intervals; on any other channel's they keep their tier's.
+func TestHotChannelsPostCommentsAreReadMoreOften(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	const post = "UgkxFAKEHOTPOST"
+	next := func(age string) time.Duration {
+		t.Helper()
+		if _, err := r.pool.Exec(ctx, `INSERT INTO posts (id, channel_id, published_at) VALUES ($1, $2, now() - $3::text::interval)
+			ON CONFLICT (id) DO UPDATE SET published_at = EXCLUDED.published_at`, post, ch, age); err != nil {
+			t.Fatal(err)
+		}
+		at, err := r.eng.Handlers()[queue.KindPostComments](ctx, queue.Job{Kind: queue.KindPostComments, EntityID: post, ChannelID: ch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return time.Until(at).Round(time.Minute)
+	}
+	if d := next("2 hours"); d != time.Hour {
+		t.Errorf("tier A, a new post: next scan in %v, want 1 hour", d)
+	}
+	r.hot(t)
+	for age, want := range map[string]time.Duration{"2 hours": 45 * time.Minute, "50 hours": 3 * time.Hour, "4 days": 6 * time.Hour} {
+		if d := next(age); d != want {
+			t.Errorf("a post %s old: next scan in %v, want %v", age, d, want)
+		}
+	}
+}

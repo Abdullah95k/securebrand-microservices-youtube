@@ -55,6 +55,8 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 		{"yt_queue_oldest_due_seconds", "How long the oldest due job has waited.", `SELECT kind,
 			COALESCE(EXTRACT(EPOCH FROM now() - min(due_at)), 0) FROM schedule WHERE due_at <= now() AND dead_at IS NULL GROUP BY 1`, nil, []string{"kind"}},
 		{"yt_channels_listed", "Listed channels.", `SELECT kind, tier, count(*) FROM channels WHERE status = 'listed' GROUP BY 1, 2`, nil, []string{"kind", "tier"}},
+		{"yt_hot_channels", "Listed channels kept in tier A because a client watches them (registry.account_request.v1).",
+			`SELECT count(*) FROM hot_channels h JOIN channels c ON c.id = h.channel_id WHERE c.status = 'listed'`, nil, nil},
 		{"yt_channels_by_status", "Channels by status.", `SELECT status, count(*) FROM channels GROUP BY 1`, nil, []string{"status"}},
 		{"yt_videos_new_24h", "Videos first seen in the last 24 hours.", `SELECT source, count(*) FROM videos WHERE first_seen >= $1 GROUP BY 1`, []any{day}, []string{"source"}},
 		{"yt_comments_new_24h", "Comments first seen in the last 24 hours.", `SELECT count(*) FROM comments WHERE first_seen >= $1`, []any{day}, nil},

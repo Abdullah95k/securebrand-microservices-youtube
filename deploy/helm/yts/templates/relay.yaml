@@ -59,6 +59,9 @@ spec:
             {{- end }}
             - -erasure-mode={{ .Values.relay.erasure.mode }}
             - -erasure-group={{ .Values.relay.erasure.group }}
+            - -account-requests={{ .Values.relay.accountRequests.enabled }}
+            - -account-requests-group={{ .Values.relay.accountRequests.group }}
+            - -hot-max={{ .Values.relay.accountRequests.hotMax }}
             {{- range .Values.relay.extraArgs }}
             - {{ . | quote }}
             {{- end }}

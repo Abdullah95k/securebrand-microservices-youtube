@@ -289,6 +289,10 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- **The channels clients watch (22 December, D-088):** yts can read `registry.account_request.v1` (consumer group
+  `yts-requests`) and keep each channel it already collects in tier A until it is released, at most 300 at once. Off by
+  default: `relay.accountRequests.enabled`. New table `hot_channels` (migration `0035`), metrics `yt_hot_channels`,
+  `yt_hot_channels_cap` and `yt_account_requests_total`, alert `HotChannelsAtCap`. No event changes. Runbook §31.
 - **Object storage inside the cluster (22 December, the master's rehearsal of the new server):** the S3 endpoint may now be
   plain `http://` when its host ends in `.svc` or `.svc.cluster.local` (Garage, D-090), as well as this machine. Any other
   host still needs https. One check covers every reader (media, raw responses, erasure, raw scrub, archive), and yts

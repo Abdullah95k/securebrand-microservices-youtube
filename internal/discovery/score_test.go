@@ -78,3 +78,32 @@ func TestRecomputeScores(t *testing.T) {
 		t.Errorf("second run moved %d (err %v)", moved, err)
 	}
 }
+
+// The weekly recompute leaves a channel clients watch in tier A, and
+// decides again once it is released.
+func TestRecomputeKeepsHot(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Now()
+	if err := registry.List(ctx, pool, nil, chCore, registry.Input{Input: chCore, Tier: policy.B}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := registry.Hot(ctx, pool, chCore, 1); err != nil || res != registry.HotSet {
+		t.Fatalf("%q (%v)", res, err)
+	}
+	if moved, err := discovery.RecomputeTiers(ctx, pool, now); err != nil || moved != 0 {
+		t.Errorf("moved %d (err %v); a hot channel stays", moved, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND tier = 'A' AND score IS NOT NULL AND NOT tier_manual`, chCore); n != 1 {
+		t.Error("a hot channel stays in tier A, is still scored, and isn't marked as set by hand")
+	}
+	if res, err := registry.Release(ctx, pool, chCore); err != nil || res != registry.HotReleased {
+		t.Fatalf("%q (%v)", res, err)
+	}
+	if moved, err := discovery.RecomputeTiers(ctx, pool, now); err != nil || moved != 1 {
+		t.Errorf("moved %d (err %v); released, the weekly task decides", moved, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND tier = 'C'`, chCore); n != 1 {
+		t.Error("a small channel goes to tier C")
+	}
+}

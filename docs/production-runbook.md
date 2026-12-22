@@ -171,6 +171,8 @@ nano /etc/securebrand-youtube/storage.json
 ```
 
 For DigitalOcean Spaces the endpoint is like `https://fra1.digitaloceanspaces.com` and the region is `fra1`.
+The endpoint must use https, except on this machine or for a service inside the cluster (a host ending in `.svc` or
+`.svc.cluster.local`, like the new server's Garage at `http://s3.data.svc:3900`).
 
 **Option B: a local folder** (fine to start with; the files grow with the data):
 

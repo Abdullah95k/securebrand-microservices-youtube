@@ -14,6 +14,10 @@ which then falls back to the values). */ -}}
 {{- $p := regexFind ":[0-9]+$" (trim $b) | trimPrefix ":" -}}
 {{- if $p -}}{{- $svcPorts = append $svcPorts $p -}}{{- end -}}
 {{- end -}}
+{{- /* Object storage on a port of its own (Garage in the cluster, D-090);
+without one it is HTTPS, allowed below. */ -}}
+{{- $p := index $pc.data "S3_ENDPOINT" | default "" | b64dec | trim | trimSuffix "/" | regexFind ":[0-9]+$" | trimPrefix ":" -}}
+{{- if and $p $svcPorts -}}{{- $svcPorts = append $svcPorts $p -}}{{- end -}}
 {{- end -}}
 {{- if not $svcPorts -}}{{- $svcPorts = $np.egress.managedServices.ports -}}{{- end -}}
 {{- /* The proxy ports, from the proxies secret at install time: the port of
@@ -40,8 +44,8 @@ plain HOST:PORT:USER:PASS line. Only ports are read. */ -}}
 {{- if not $proxyPorts -}}{{- $proxyPorts = $np.egress.proxies.ports -}}{{- end }}
 # Every yts pod. In: the monitoring namespace on the ops ports (and the
 # ingress namespace on the push receiver when it is on). Out: DNS, HTTPS,
-# the managed services (PostgreSQL, Valkey, and Kafka for the relay), the
-# schema registry and the proxy exits
+# the managed services (PostgreSQL, Valkey, Kafka for the relay, and object
+# storage on a port of its own), the schema registry and the proxy exits
 # (yts-operations.md §6; the master's ranges of 6 November).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

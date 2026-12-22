@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -77,6 +78,27 @@ func readKey(path, what string) (string, error) {
 	return k, nil
 }
 
+// checkEndpoint accepts https to any host, and plain http only where the
+// traffic stays inside: this machine, or a Kubernetes service named by its
+// cluster DNS name (….svc or ….svc.cluster.local: the platform's Garage
+// runs in the cluster without TLS, D-090). Anywhere else plain http would
+// send the data and the requests' signatures unencrypted.
+func checkEndpoint(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" {
+		return errors.New("media: the S3 endpoint is not a valid address")
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && (host == "localhost" || host == "127.0.0.1" ||
+		strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".svc.cluster.local")):
+		return nil
+	}
+	return errors.New("media: the S3 endpoint must use https (plain http only to this machine or a service in the cluster, ….svc)")
+}
+
 // Open opens the store a Config describes.
 func Open(c Config) (Store, error) {
 	if strings.HasPrefix(c.Prefix, "/") || strings.Contains(c.Prefix, "..") || strings.ContainsAny(c.Prefix, "\\\x00") {
@@ -112,9 +134,8 @@ func Open(c Config) (Store, error) {
 		if c.Endpoint == "" || c.Bucket == "" || c.Region == "" {
 			return nil, errors.New("media: storage type s3 needs endpoint, region and bucket")
 		}
-		if !strings.HasPrefix(c.Endpoint, "https://") && !strings.HasPrefix(c.Endpoint, "http://localhost") &&
-			!strings.HasPrefix(c.Endpoint, "http://127.0.0.1") {
-			return nil, errors.New("media: the S3 endpoint must use https")
+		if err := checkEndpoint(c.Endpoint); err != nil {
+			return nil, err
 		}
 		ak, err := readKey(c.AccessKeyFile, "access key")
 		if err != nil {

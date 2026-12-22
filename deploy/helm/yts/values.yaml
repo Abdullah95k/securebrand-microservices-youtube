@@ -112,6 +112,11 @@ worker:
   # November); 0: off; -1: no daily limit. They come with the watch page yts
   # already reads; each candidate's check is paced like any other job.
   suggestedDaily: 500
+  # Clients' channels (relay.accountRequests): stop a comment scan after its
+  # first page when YouTube's comment count hasn't changed, 1 request instead
+  # of about 4. Off until yt_comment_count_checks_total shows that the count
+  # keeps up with the comments (runbook §31).
+  commentCountSkip: false
   opsPort: 9101           # /metrics, /healthz, /readyz
   extraArgs: []
   goMemLimit: 850MiB
@@ -255,7 +260,8 @@ relay:
   # The channels clients watch (D-088: "checked hourly"): the platform's
   # account registry asks for them on registry.account_request.v1, and yts
   # keeps each one it already collects in tier A until it is released, at
-  # most hotMax at once (alert HotChannelsAtCap). Off until the
+  # most hotMax at once (alert HotChannelsAtCap), and reads its tabs and
+  # posts every hour and new videos' comments every 45 minutes. Off until the
   # platform switches it on. Needs read access to the topic for the group.
   # Runbook §31.
   accountRequests:

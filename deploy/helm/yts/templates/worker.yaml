@@ -43,6 +43,7 @@ spec:
             - -suggested-daily={{ .Values.worker.suggestedDaily }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}
+            - -comment-count-skip={{ .Values.worker.commentCountSkip }}
             - -drain={{ .Values.worker.drain }}
             - -backfill-days={{ .Values.worker.backfillDays }}
             - -raw-sample={{ .Values.worker.rawSample }}

@@ -35,6 +35,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fill"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
@@ -59,6 +60,10 @@ type Engine struct {
 	// Media: queue commenters' profile pictures (D-097; when storage is
 	// configured).
 	Media bool
+	// SkipByCount: a hot channel's comment scan stops after its first page
+	// when YouTube's comment count is what it was at the last full scan.
+	SkipByCount bool
+	Metrics     *metrics.Registry // nil: none
 }
 
 func (e *Engine) now() time.Time {
@@ -106,6 +111,8 @@ type video struct {
 	everRead      bool // a first full read happened
 	detailParams  string
 	displayed     ytparse.Count
+	hot           bool   // a client watches its channel (registry.Hot): never log that
+	skipAt        *int64 // stop when the page still shows this comment count
 }
 
 func (e *Engine) loadVideo(ctx context.Context, id string) (video, bool, error) {
@@ -113,9 +120,10 @@ func (e *Engine) loadVideo(ctx context.Context, id string) (video, bool, error) 
 	var tier, status string
 	var published *time.Time
 	var complete *float32
-	err := e.Pool.QueryRow(ctx, `SELECT v.channel_id, c.tier, c.kind, c.status, v.relevant, v.published_at, v.comments_complete_pct
+	err := e.Pool.QueryRow(ctx, `SELECT v.channel_id, c.tier, c.kind, c.status, v.relevant, v.published_at, v.comments_complete_pct,
+			EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = v.channel_id)
 		FROM videos v JOIN channels c ON c.id = v.channel_id WHERE v.id = $1`, id).
-		Scan(&v.channelID, &tier, &v.channelKind, &status, &v.relevant, &published, &complete)
+		Scan(&v.channelID, &tier, &v.channelKind, &status, &v.relevant, &published, &complete, &v.hot)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, false, nil
 	}
@@ -183,6 +191,8 @@ func (e *Engine) loadKnown(ctx context.Context, v video) (map[string]*known, err
 // readResult is what a read of the comment section saw.
 type readResult struct {
 	displayed ytparse.Count
+	onPage    ytparse.Count // the count on the watch page, read first
+	skipped   bool          // it was v.skipAt: nothing else was read
 	seen      map[string]bool
 	capped    bool
 	complete  bool // read to the end (no early stop, not capped)
@@ -201,6 +211,11 @@ func (e *Engine) read(ctx context.Context, v video, stopEarly bool) (readResult,
 	sectionToken, displayed, prefer, err := e.open(ctx, v)
 	if err != nil {
 		return res, err
+	}
+	res.onPage = displayed
+	if v.skipAt != nil && displayed.Exact && displayed.Min == *v.skipAt {
+		res.skipped = true
+		return res, nil
 	}
 	if sectionToken == "" {
 		res.complete = true // comments off, or none
@@ -585,15 +600,36 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	first := !v.everRead
+	age := e.age(v)
+	counted := v.tier == policy.A && age < policy.HotCommentsFor
+	var last *lastCount
+	if counted && !first {
+		if last, err = e.lastCount(ctx, v.id); err != nil {
+			return time.Time{}, err
+		}
+		if last != nil && e.SkipByCount && v.hot && e.now().Sub(last.at) < countTrust {
+			v.skipAt = &last.count
+		}
+	}
 	res, err := e.read(ctx, v, !first)
 	if err != nil {
 		return time.Time{}, err
+	}
+	if res.skipped {
+		if e.Metrics != nil {
+			e.Metrics.Add("yt_comment_scans_skipped_total", "Comment scans that stopped after one page: YouTube's comment count had not changed", nil, 1)
+		}
+		return e.nextScan(ctx, j, v, age)
 	}
 	pct, err := e.finish(ctx, v, res, first)
 	if err != nil {
 		return time.Time{}, err
 	}
-	age := e.age(v)
+	if counted {
+		if err := e.keepCount(ctx, v.id, last, res); err != nil {
+			return time.Time{}, err
+		}
+	}
 	if first {
 		// The first full sweep at the plan's age (7 or 30 days).
 		if s := policy.NextSweep(v.tier, age); s > 0 {
@@ -612,18 +648,75 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 			return time.Time{}, err
 		}
 	}
-	d := policy.CommentScan(v.tier, age)
+	return e.nextScan(ctx, j, v, age)
+}
+
+// nextScan is when a video's comments are scanned again, by its age.
+func (e *Engine) nextScan(ctx context.Context, j queue.Job, v video, age time.Duration) (time.Time, error) {
+	// New comments (P1) while the video is new, refreshes (P2) after (D-052).
+	d, prio := policy.CommentScan(v.tier, age), queue.ScanPriority(age)
+	if v.hot {
+		d = policy.HotCommentScan(age)
+		if age < policy.HotCommentsFor {
+			prio = queue.P1
+		}
+	}
 	if d == 0 {
 		return time.Time{}, nil // past the plan's last late-comment scan
 	}
 	if e.Stretch != nil {
 		d = policy.Stretch(d, v.tier, e.Stretch())
 	}
-	// New comments (P1) while the video is new, refreshes (P2) after (D-052).
-	if err := queue.Reprioritize(ctx, e.Pool, j, queue.ScanPriority(age)); err != nil {
+	if err := queue.Reprioritize(ctx, e.Pool, j, prio); err != nil {
 		return time.Time{}, err
 	}
 	return e.now().Add(d), nil
+}
+
+// countTrust is how long after a full scan an unchanged comment count may
+// stand for "nothing new": a comment deleted and one added leave the count
+// as it was, so a full scan still comes at least this often.
+const countTrust = 4 * time.Hour
+
+// lastCount is the comment count a video's page showed at its last full
+// scan.
+type lastCount struct {
+	count int64
+	at    time.Time
+}
+
+func (e *Engine) lastCount(ctx context.Context, videoID string) (*lastCount, error) {
+	var l lastCount
+	err := e.Pool.QueryRow(ctx, `SELECT count, read_at FROM comment_counts WHERE video_id = $1`, videoID).Scan(&l.count, &l.at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return &l, err
+}
+
+// keepCount keeps the count a full scan's page showed, when it is exact
+// (large ones are rounded), and measures whether it can be trusted: a count
+// that stayed the same while the scan found new comments lags behind them.
+func (e *Engine) keepCount(ctx context.Context, videoID string, last *lastCount, res readResult) error {
+	if !res.onPage.OK || !res.onPage.Exact {
+		_, err := e.Pool.Exec(ctx, `DELETE FROM comment_counts WHERE video_id = $1`, videoID)
+		return err
+	}
+	if last != nil && e.Metrics != nil {
+		count, found := "same", "no"
+		if res.onPage.Min != last.count {
+			count = "changed"
+		}
+		if res.newOnes > 0 {
+			found = "yes"
+		}
+		e.Metrics.Add("yt_comment_count_checks_total",
+			"Full comment scans of tier A videos under 3 days old: whether YouTube's comment count changed since the last one, and whether new comments were found",
+			map[string]string{"count": count, "new": found}, 1)
+	}
+	_, err := e.Pool.Exec(ctx, `INSERT INTO comment_counts (video_id, count, read_at) VALUES ($1, $2, $3)
+		ON CONFLICT (video_id) DO UPDATE SET count = EXCLUDED.count, read_at = EXCLUDED.read_at`, videoID, res.onPage.Min, e.now())
+	return err
 }
 
 // sweep reads everything and counts known comments that were not found.

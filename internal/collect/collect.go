@@ -122,12 +122,14 @@ func (s *Service) resolve(ctx context.Context, j queue.Job) (time.Time, error) {
 type channelInfo struct {
 	kind string
 	tier policy.Tier
+	hot  bool // a client watches it (registry.Hot): never log that
 }
 
 func (s *Service) channelInfo(ctx context.Context, id string) (channelInfo, bool, error) {
 	var ci channelInfo
 	var tier, status string
-	err := s.Pool.QueryRow(ctx, `SELECT kind, tier, status FROM channels WHERE id = $1`, id).Scan(&ci.kind, &tier, &status)
+	err := s.Pool.QueryRow(ctx, `SELECT kind, tier, status, EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = c.id)
+		FROM channels c WHERE id = $1`, id).Scan(&ci.kind, &tier, &status, &ci.hot)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ci, false, nil
 	}
@@ -256,11 +258,30 @@ func (s *Service) backfill(ctx context.Context, j queue.Job) (time.Time, error) 
 }
 
 // tabs reads the first pages of each upload tab until a page holds only
-// known videos, and queues the new ones at P0.
+// known videos, and queues the new ones at P0. A hot channel's tabs are
+// read every hour: once a day like this, and in between only their first
+// pages (RecentUploads, one request per tab).
 func (s *Service) tabs(ctx context.Context, j queue.Job) (time.Time, error) {
 	ci, listed, err := s.channelInfo(ctx, j.EntityID)
 	if err != nil || !listed || ci.kind != registry.Core {
 		return time.Time{}, err
+	}
+	if ci.hot {
+		c := s.cachedTabs(j.EntityID)
+		if s.now().Sub(c.full) < policy.TabCheck(policy.A) {
+			if s.now().Sub(c.read) < policy.RSS(policy.A) {
+				// The feed is down and its stand-in has just read them.
+				return c.read.Add(policy.HotTabCheck), nil
+			}
+			n, err := s.RecentUploads(ctx, j.EntityID)
+			if err != nil {
+				return time.Time{}, err
+			}
+			if n > 0 {
+				s.Log.Info("tab check found new uploads", "channel", j.EntityID, "new", n)
+			}
+			return s.now().Add(policy.HotTabCheck), nil
+		}
 	}
 	var cost phase0.Cost
 	ch, err := s.Fetch.Channel(ctx, j.EntityID, &cost)
@@ -297,6 +318,11 @@ func (s *Service) tabs(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	if added > 0 {
 		s.Log.Info("tab check found new uploads", "channel", j.EntityID, "new", added)
+	}
+	if ci.hot {
+		now := s.now()
+		s.cacheTabs(j.EntityID, func(c *cachedTabs) { *c = cachedTabs{tabs: ch.Channel.Tabs, at: now, full: now, read: now} })
+		return now.Add(policy.HotTabCheck), nil
 	}
 	return s.now().Add(policy.TabCheck(ci.tier)), nil // detection is never stretched
 }

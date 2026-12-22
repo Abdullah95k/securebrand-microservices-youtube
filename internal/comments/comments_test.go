@@ -15,6 +15,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fakeyt"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/provenance"
@@ -362,5 +363,120 @@ func TestErasedAccountsCommentIsKeptUnderItsReplacement(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM comments WHERE author_id = $1`, author(0)); n != 1 {
 		t.Error("other commenters are stored as before")
+	}
+}
+
+func (r *rig) hot(t *testing.T) {
+	t.Helper()
+	if res, err := registry.Hot(context.Background(), r.pool, ch, 1); err != nil || res != registry.HotSet {
+		t.Fatalf("%q (%v)", res, err)
+	}
+}
+
+// Comments on a client's channel's videos: every 45 minutes under 2 days
+// old, every 3 hours until day 3 (both at P1), then as in tier A.
+func TestHotChannelsCommentsAreReadMoreOften(t *testing.T) {
+	r := newRig(t)
+	r.hot(t)
+	r.serve(fakeComments(3))
+	for _, c := range []struct {
+		age  string
+		next time.Duration
+		prio int
+	}{{"2 hours", 45 * time.Minute, queue.P1}, {"50 hours", 3 * time.Hour, queue.P1}, {"4 days", 6 * time.Hour, queue.P2}} {
+		if _, err := r.pool.Exec(context.Background(), `UPDATE videos SET published_at = now() - $2::text::interval WHERE id = $1`, vid, c.age); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.pool.Exec(context.Background(), `INSERT INTO schedule (kind, entity_id, channel_id, priority, due_at) VALUES ('comments', $1, $2, 0, now())
+			ON CONFLICT (kind, entity_id) DO UPDATE SET priority = 0`, vid, ch); err != nil {
+			t.Fatal(err)
+		}
+		d := time.Until(r.run(t, queue.KindComments))
+		if d < c.next-time.Minute || d > c.next {
+			t.Errorf("a video %s old: next scan in %v, want %v", c.age, d, c.next)
+		}
+		if p := r.count(t, `SELECT priority FROM schedule WHERE kind = 'comments' AND entity_id = $1`, vid); p != c.prio {
+			t.Errorf("a video %s old: P%d, want P%d", c.age, p, c.prio)
+		}
+	}
+}
+
+// With SkipByCount, a scan of a client's channel's video stops after one
+// page while YouTube's count is unchanged, for at most 4 hours, and never on
+// a rounded count. How far the count can be trusted is measured either way.
+func TestUnchangedCommentCountSkipsTheScan(t *testing.T) {
+	r := newRig(t)
+	reg := metrics.New()
+	clock := time.Now()
+	r.eng.Metrics, r.eng.SkipByCount, r.eng.Now = reg, true, func() time.Time { return clock }
+	scan := func() int {
+		t.Helper()
+		before := len(r.yt.Requests())
+		r.run(t, queue.KindComments)
+		return len(r.yt.Requests()) - before
+	}
+	metric := func(line string) {
+		t.Helper()
+		var b strings.Builder
+		if _, err := reg.WriteTo(&b); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), line+"\n") {
+			t.Errorf("no %q in the metrics:\n%s", line, b.String())
+		}
+		if strings.Contains(b.String(), ch) || strings.Contains(b.String(), vid) {
+			t.Error("the metrics must not name a channel or a video")
+		}
+	}
+	cs := fakeComments(5)
+	r.serve(cs)
+	scan() // the first full read
+	if n := scan(); n < 2 {
+		t.Errorf("%d request: only a client's channel's scans are skipped", n)
+	}
+	metric(`yt_comment_count_checks_total{count="same",new="no"} 1`)
+	r.hot(t)
+	if n := scan(); n != 1 {
+		t.Errorf("%d requests while the count is unchanged; want 1", n)
+	}
+	metric(`yt_comment_scans_skipped_total 1`)
+
+	// The count grew: read, and the new comment stored.
+	cs = append([]fakeyt.FakeComment{{ID: "fakeCnew1", Text: "new", Author: author(90), Ago: "1 minute ago"}}, cs...)
+	r.serve(cs)
+	if n := scan(); n < 2 || r.count(t, `SELECT count(*) FROM comments WHERE id = 'fakeCnew1'`) != 1 {
+		t.Errorf("%d requests; a changed count means a full scan and the new comment", n)
+	}
+	metric(`yt_comment_count_checks_total{count="changed",new="yes"} 1`)
+
+	// YouTube's count lags behind a new comment: found by the full scan that
+	// comes after 4 hours, and measured.
+	cs = append([]fakeyt.FakeComment{{ID: "fakeCnew2", Text: "newer", Author: author(91), Ago: "1 minute ago"}}, cs...)
+	r.ch.Videos[0].Comments = cs
+	r.yt.ServeChannels([]fakeyt.FakeChannel{r.ch}, 2, 2)
+	clock = clock.Add(3 * time.Hour)
+	if n := scan(); n != 1 {
+		t.Errorf("%d requests 3 hours later; want 1", n)
+	}
+	clock = clock.Add(2 * time.Hour)
+	if n := scan(); n < 2 || r.count(t, `SELECT count(*) FROM comments WHERE id = 'fakeCnew2'`) != 1 {
+		t.Errorf("%d requests 5 hours later; want a full scan and the comment", n)
+	}
+	metric(`yt_comment_count_checks_total{count="same",new="yes"} 1`)
+
+	// A rounded count says nothing.
+	r.ch.Videos[0].CommentsTxt = "1.2K"
+	r.yt.ServeChannels([]fakeyt.FakeChannel{r.ch}, 2, 2)
+	scan()
+	if n := scan(); n < 2 || r.count(t, `SELECT count(*) FROM comment_counts`) != 0 {
+		t.Errorf("%d requests on a rounded count; want a full scan each time", n)
+	}
+
+	// Off (the default): never skipped.
+	r.eng.SkipByCount = false
+	r.serve(cs)
+	scan()
+	if n := scan(); n < 2 {
+		t.Errorf("%d request with skipping off", n)
 	}
 }

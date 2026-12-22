@@ -25,6 +25,7 @@ created every topic below (the `yt.*` ones on 6 November, in its commit `74f1abf
 | `content.playlist.v1` | `content.v1.Playlist` | playlist ID | Channel playlists and their items |
 | `discovery.candidate.v1` | `discovery.v1.Candidate` | target platform + account | Every channel discovery finds; official-API hits only here, never in `content.*` |
 | `collection.coverage.v1` | `coverage.v1.JobCoverage` | job ID | Hourly roll-ups per job kind (`job_count`), with the reasons |
+| `lifecycle.erasure_outcomes.v1` | `lifecycle.v1.ErasureOutcome` | request ID + `:yts` | The answer to each erasure request, once it is finished everywhere (`apply` mode only; never names the account) |
 | `yt.channel.v1`, `yt.channel_snapshot.v1`, `yt.video.v1` (6), `yt.video_metrics.v1` (6), `yt.comment.v1` (12), `yt.post.v1`, `yt.post_metrics.v1`, `yt.playlist.v1`, `yt.author_profile.v1`, `yt.media.v1` | `securebrand.yt.v1.*` (yts's own, section 5) | as the matching `content.*` | The platform events (standard E2), every field yts has |
 
 Partitions not shown are 3. **yts also reads** `content.media.processed.v1`: `sb-analysis`'s acknowledgements, filtered to

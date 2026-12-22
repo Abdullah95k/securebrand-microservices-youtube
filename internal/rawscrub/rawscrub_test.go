@@ -137,8 +137,23 @@ func TestScrub(t *testing.T) {
 
 	// Nothing erased yet: the files are read and indexed, a few a run, and
 	// left as they are.
+	allRead := func() time.Time {
+		t.Helper()
+		at, err := rawscrub.AllRead(f.ctx, f.s.Pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
 	f.run(2, rawscrub.Result{Read: 2}) // in key order: about, video
+	if !allRead().IsZero() {
+		t.Error("files are left: not all read")
+	}
 	f.run(100, rawscrub.Result{Read: 2, Unreadable: 1})
+	first := allRead()
+	if first.IsZero() {
+		t.Error("no file is left: all read")
+	}
 	f.run(100, rawscrub.Result{})
 	if n := f.count(`SELECT count(*) FROM raw_files`); n != 5 {
 		t.Errorf("%d files indexed; want the 5 under keep/ (not the expiring one)", n)
@@ -154,10 +169,25 @@ func TestScrub(t *testing.T) {
 
 	// The account is erased: the files naming it are rewritten, the profile
 	// alone is deleted, the rest are left alone.
-	if _, err := f.s.Sup.AddAccount(f.ctx, f.s.Pool, erasedCh, rep, nil); err != nil {
+	var req int64
+	if err := f.s.Pool.QueryRow(f.ctx, `INSERT INTO erasure_requests (kind, target_key, source) VALUES ('account', '\x01', 'contract') RETURNING id`).Scan(&req); err != nil {
 		t.Fatal(err)
 	}
-	f.run(100, rawscrub.Result{Read: 3, Rewritten: 2, Dropped: 1})
+	if _, err := f.s.Sup.AddAccount(f.ctx, f.s.Pool, erasedCh, rep, &req); err != nil {
+		t.Fatal(err)
+	}
+	before2 := allRead()
+	f.run(1, rawscrub.Result{Read: 1, Dropped: 1})
+	if !allRead().Equal(before2) {
+		t.Error("files naming the account are left: not all read since")
+	}
+	if n := f.count(`SELECT count(*) FROM erasure_requests WHERE held`); n != 1 {
+		t.Error("a raw file named the account: its request must say something was held")
+	}
+	f.run(100, rawscrub.Result{Read: 2, Rewritten: 2})
+	if !allRead().After(first) {
+		t.Error("every file is read again: a newer time")
+	}
 	if _, _, ok := f.get(about); ok {
 		t.Error("the About panel holds nothing but the profile: it must go")
 	}

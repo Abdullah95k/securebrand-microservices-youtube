@@ -355,6 +355,18 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 		// D-098 follow-up: raw files naming an erased account are rewritten,
 		// whether the daily privacy audit runs or not.
 		{Name: "raw scrub", Every: 10 * time.Minute, Run: func() error { return rawScrub(ctx, pool, log, *rawBudget) }},
+		// An erasure finished everywhere is answered to the portal.
+		{Name: "erasure answers", Every: 5 * time.Minute, Run: func() error {
+			raw, err := openRawBucket()
+			if err != nil {
+				return err
+			}
+			n, err := erasure.Answer(ctx, pool, raw != nil, time.Now())
+			if n > 0 {
+				log.Info("erasures finished and answered", "requests", n)
+			}
+			return err
+		}},
 		{Name: "retention", Every: 24 * time.Hour, Run: func() error {
 			r, err := privacy.LoadRetention(ctx, pool)
 			if err != nil || r.Forever() && !r.RedactDeletedComments {

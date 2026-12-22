@@ -11,6 +11,8 @@
 // large), is not sent: it stays in the outbox with its reason, is counted
 // and alerted, and is tried again when the relay restarts after a fix.
 //
+// The answers to erasure requests go apart (Answers).
+//
 // The relay never creates a topic (the platform owns them) and registers
 // nothing.
 package relay
@@ -408,11 +410,11 @@ func (r *Relay) set(name, help string, labels map[string]string, v float64) {
 	}
 }
 
-// Topics are every topic the relay publishes to, for the readiness check.
+// Topics are every topic the relay publishes to.
 func Topics() []string {
 	t := []string{contract.TopicAccount, contract.TopicAccountSnapshot, contract.TopicPost, contract.TopicComment,
 		contract.TopicMetrics, contract.TopicPlaylist, contract.TopicCandidate, contract.TopicCoverage,
-		contract.TopicMedia, contract.TopicMediaReady, contract.TopicMediaDeleted}
+		contract.TopicMedia, contract.TopicMediaReady, contract.TopicMediaDeleted, contract.TopicErasureOutcome}
 	t = append(t, ytevents.Topics()...)
 	return t
 }

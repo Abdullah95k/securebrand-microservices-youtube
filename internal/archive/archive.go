@@ -248,7 +248,11 @@ type scrubbed struct {
 	ids     map[string]string
 	keep    bool // false: the line goes
 	changed bool // an erased account's ID was replaced
+	// erased are the accounts erased under D-098 the line named.
+	erased []erasedID
 }
+
+type erasedID struct{ kind, id string }
 
 // scrub applies the suppression list to a line of table: a line of a
 // personal table about an erased account goes; in the others an account
@@ -272,8 +276,11 @@ func (a *Archiver) scrub(table string, line []byte) (scrubbed, error) {
 		if kind == privacy.Author || kind == privacy.Channel {
 			r = a.Sup.ReplacementOf(kind, id)
 		}
+		if r != "" {
+			out.erased = append(out.erased, erasedID{kind, id})
+		}
 		if r == "" || personalTables[table] {
-			return scrubbed{}, nil
+			return scrubbed{erased: out.erased}, nil
 		}
 		l.IDs[kind], out.changed = r, true
 	}
@@ -586,10 +593,14 @@ func (a *Archiver) Scrub(ctx context.Context) (int64, error) {
 		var keep bytes.Buffer
 		zw := gzip.NewWriter(&keep)
 		var dropped, replaced, kept int64
+		erased := map[erasedID]bool{}
 		_, sum, err := a.read(ctx, p.Key, func(line []byte) error {
 			sc, err := a.scrub(p.Table, line)
 			if err != nil {
 				return err
+			}
+			for _, e := range sc.erased {
+				erased[e] = true
 			}
 			if !sc.keep {
 				dropped++
@@ -614,6 +625,11 @@ func (a *Archiver) Scrub(ctx context.Context) (int64, error) {
 		if dropped > 0 || replaced > 0 {
 			if err := zw.Close(); err != nil {
 				return total, err
+			}
+			for e := range erased {
+				if err := a.Sup.MarkHeld(ctx, a.Pool, e.kind, e.id); err != nil {
+					return total, err
+				}
 			}
 			data := keep.Bytes()
 			s := sha256.Sum256(data)

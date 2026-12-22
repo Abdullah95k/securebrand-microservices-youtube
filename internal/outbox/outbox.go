@@ -52,6 +52,17 @@ const (
 	// An erased account's key (D-098): an empty record for it on each
 	// account-keyed topic. Deleted once sent, as it names the account.
 	KindTombstone = "tombstone"
+	// The answer to an erasure request: lifecycle.erasure_outcomes.
+	KindErasureOutcome = "erasure_outcome"
+)
+
+// The answers to an erasure request (erasure_requests.outcome). The last
+// two refuse it.
+const (
+	OutcomeDone             = "done"
+	OutcomeNothingHeld      = "nothing_held"
+	OutcomeInvalid          = "invalid"
+	OutcomeReplacementTaken = "replacement_taken"
 )
 
 // Table is how one stored table becomes events. Its SQL reads the row as t;
@@ -329,6 +340,19 @@ func (e *Events) Tombstone(ctx context.Context, q db.Querier, accountID string) 
 	return nil
 }
 
+// ErasureOutcome adds the answer to the erasure request whose reference is
+// ref, finished (or refused) at the events' time. It holds nothing else:
+// never the account or its replacement.
+func (e *Events) ErasureOutcome(ctx context.Context, q db.Querier, ref, outcome string) error {
+	_, err := q.Exec(ctx, `INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
+		VALUES ($1, $2, $2, $3, jsonb_build_object('request_id', $2::text, 'outcome', $4::text, 'finished_at', $3::timestamptz), '{}'::jsonb)`,
+		KindErasureOutcome, ref, e.at, outcome)
+	if err != nil {
+		return fmt.Errorf("outbox: erasure outcome: %w", err)
+	}
+	return nil
+}
+
 // MediaKey names one stored image (the media table's key).
 type MediaKey struct{ Kind, EntityID, SHA256 string }
 
@@ -418,10 +442,21 @@ func Unsent(ctx context.Context, q db.Querier, after int64, limit int) ([]Row, e
 }
 
 // Pending returns up to limit events to send, oldest first: not sent, and
-// not refused (failure set) since the relay started.
+// not refused (failure set) since the relay started. The answers to erasure
+// requests are not among them (PendingAnswers).
 func Pending(ctx context.Context, q db.Querier, limit int) ([]Row, error) {
+	return pending(ctx, q, "kind <> $2", limit)
+}
+
+// PendingAnswers returns up to limit answers to erasure requests to send,
+// oldest first. The relay sends them apart (relay.Answers).
+func PendingAnswers(ctx context.Context, q db.Querier, limit int) ([]Row, error) {
+	return pending(ctx, q, "kind = $2", limit)
+}
+
+func pending(ctx context.Context, q db.Querier, kind string, limit int) ([]Row, error) {
 	rows, err := q.Query(ctx, `SELECT id, kind, entity_id, partition_key, observed_at, payload, provenance
-		FROM event_outbox WHERE published_at IS NULL AND failure IS NULL ORDER BY id LIMIT $1`, limit)
+		FROM event_outbox WHERE published_at IS NULL AND failure IS NULL AND `+kind+` ORDER BY id LIMIT $1`, limit, KindErasureOutcome)
 	if err != nil {
 		return nil, fmt.Errorf("outbox: reading pending events: %w", err)
 	}

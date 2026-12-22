@@ -9,7 +9,8 @@
 // has refreshed, for what a replica stored meanwhile. Each step is logged
 // in erasure_audit with row counts only (no personal data), and the
 // request's raw target is cleared after the second pass (only its keyed
-// hash stays).
+// hash stays). Once it is finished everywhere, it is answered on
+// lifecycle.erasure_outcomes.v1 (outcome.go).
 //
 // A daily audit (which production may pause) checks that nothing on the
 // suppression list is in the database, and erases again whatever came back
@@ -119,8 +120,8 @@ func (s *Service) run(ctx context.Context, j queue.Job) (time.Time, error) {
 			return time.Time{}, err
 		}
 	}
-	if _, err := s.Pool.Exec(ctx, `UPDATE erasure_requests SET status = 'done', done_at = now(), target = NULL, error = NULL
-		WHERE id = $1`, j.EntityID); err != nil {
+	if _, err := s.Pool.Exec(ctx, `UPDATE erasure_requests SET status = 'done', done_at = now(), target = NULL, error = NULL,
+		replacement = $2, held = COALESCE(held, false), outbox_mark = (SELECT COALESCE(max(id), 0) FROM event_outbox) WHERE id = $1`, j.EntityID, rep); err != nil {
 		return time.Time{}, err
 	}
 	s.audit(ctx, reqID, "second pass done; account ID cleared", 1)

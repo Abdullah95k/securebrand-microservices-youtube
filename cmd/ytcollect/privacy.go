@@ -129,27 +129,27 @@ func eraseCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, out io.
 // erasuresCmd lists requests (finished ones show no target, only status;
 // a request from lifecycle.erasure.v1 shows its order reference, "D-098/…").
 func erasuresCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
-	rows, err := pool.Query(ctx, `SELECT id, kind, status, COALESCE(order_ref, requested_by, ''), received_at, done_at, COALESCE(error, '')
+	rows, err := pool.Query(ctx, `SELECT id, kind, status, COALESCE(order_ref, requested_by, ''), received_at, done_at, COALESCE(outcome, ''), COALESCE(error, '')
 		FROM erasure_requests ORDER BY id DESC LIMIT 100`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tKIND\tSTATUS\tREQUEST\tRECEIVED\tDONE\tERROR")
+	fmt.Fprintln(tw, "ID\tKIND\tSTATUS\tREQUEST\tRECEIVED\tDONE\tANSWER\tERROR")
 	for rows.Next() {
 		var id int64
-		var kind, status, by, e string
+		var kind, status, by, outcome, e string
 		var received time.Time
 		var done *time.Time
-		if err := rows.Scan(&id, &kind, &status, &by, &received, &done, &e); err != nil {
+		if err := rows.Scan(&id, &kind, &status, &by, &received, &done, &outcome, &e); err != nil {
 			return err
 		}
 		d := ""
 		if done != nil {
 			d = done.UTC().Format(time.RFC3339)
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", id, kind, status, by, received.UTC().Format(time.RFC3339), d, e)
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, kind, status, by, received.UTC().Format(time.RFC3339), d, outcome, e)
 	}
 	return tw.Flush()
 }

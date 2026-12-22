@@ -83,9 +83,25 @@ func (s *Service) Record(ctx context.Context, sub Subject) (int64, error) {
 // suppressed at once (nothing about it is stored from here on) and a worker
 // erases it at P0. A request read again (a replay) is carried out again,
 // which changes nothing more. It returns the request's ID.
+//
+// A replacement that already stands for another account is refused
+// (ErrReplacementTaken): nothing is erased and the answer says so.
 func (s *Service) Accept(ctx context.Context, sub Subject) (int64, error) {
+	if !answerable(sub.RequestRef, sub.ID, sub.Replacement) {
+		// An answer would name the account. The erasure is carried out.
+		s.Log.Warn("an erasure request's reference can't be used in an answer: the request will not be answered")
+		sub.RequestRef = ""
+	}
 	var id int64
+	var taken bool
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var err error
+		if taken, err = s.Sup.ReplacementTaken(ctx, tx, sub.ID, sub.Replacement); err != nil {
+			return err
+		}
+		if taken {
+			return s.refuseTaken(ctx, tx, sub)
+		}
 		if err := tx.QueryRow(ctx, `INSERT INTO erasure_requests (kind, target, target_key, requested_by, source, replacement,
 				request_ref, event_id, order_ref, requested_at, status)
 			VALUES ('account', $1, $2, 'client service', 'contract', $3, $4, $5, $6, $7, 'pending')
@@ -94,7 +110,7 @@ func (s *Service) Accept(ctx context.Context, sub Subject) (int64, error) {
 				event_id = EXCLUDED.event_id, order_ref = EXCLUDED.order_ref, requested_at = EXCLUDED.requested_at,
 				-- A request read again counts from now (the pending-age alert).
 				received_at = CASE WHEN erasure_requests.status = 'pending' THEN erasure_requests.received_at ELSE now() END,
-				status = 'pending', error = NULL, first_pass_at = NULL
+				status = 'pending', error = NULL, first_pass_at = NULL, outcome = NULL, outcome_at = NULL
 			RETURNING id`,
 			sub.ID, s.Keyer.Key(KindAccount, sub.ID), sub.Replacement, sub.RequestRef, sub.EventID, sub.OrderRef,
 			nullTime(sub.RequestedAt)).Scan(&id); err != nil {
@@ -111,11 +127,46 @@ func (s *Service) Accept(ctx context.Context, sub Subject) (int64, error) {
 		_ = s.Sup.Refresh(ctx, s.Pool)
 		return 0, err
 	}
+	if taken {
+		return 0, ErrReplacementTaken
+	}
 	return id, nil
 }
 
+// ErrReplacementTaken: the request's replacement already stands for another
+// account, so carrying it out would make the two one.
+var ErrReplacementTaken = errors.New("erasure: the replacement already stands for another account")
+
+// refuseTaken keeps the refusal, without the account's ID (a corrected
+// record for the account is taken as usual), and answers it.
+func (s *Service) refuseTaken(ctx context.Context, tx pgx.Tx, sub Subject) error {
+	now := s.now()
+	if _, err := tx.Exec(ctx, `INSERT INTO erasure_requests (kind, target_key, requested_by, source, request_ref, event_id, order_ref,
+			requested_at, status, error, outcome, outcome_at)
+		VALUES ('account', $1, 'client service', 'contract', $2, $3, $4, $5, 'failed', $6, $7, $8)
+		ON CONFLICT (target_key) WHERE source = 'contract' DO UPDATE SET target = NULL, replacement = NULL,
+			request_ref = EXCLUDED.request_ref, event_id = EXCLUDED.event_id, order_ref = EXCLUDED.order_ref,
+			requested_at = EXCLUDED.requested_at, status = 'failed', error = EXCLUDED.error, outcome = EXCLUDED.outcome,
+			outcome_at = EXCLUDED.outcome_at`,
+		s.Keyer.Key(KindAccount, sub.ID), sub.RequestRef, sub.EventID, sub.OrderRef, nullTime(sub.RequestedAt),
+		"refused: the replacement already stands for another account", outbox.OutcomeReplacementTaken, now); err != nil {
+		return err
+	}
+	if sub.RequestRef == "" {
+		return nil // nothing to answer under
+	}
+	return outbox.New(ctx, now).ErasureOutcome(ctx, tx, sub.RequestRef, outbox.OutcomeReplacementTaken)
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
 // AcceptRecorded carries out the requests kept while the mode was
-// "record", once it is "apply". It returns how many.
+// "record", once it is "apply". It returns how many (those refused too).
 func (s *Service) AcceptRecorded(ctx context.Context) (int, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT target, replacement, COALESCE(request_ref, ''), COALESCE(event_id, ''),
 			COALESCE(order_ref, ''), requested_at
@@ -137,7 +188,7 @@ func (s *Service) AcceptRecorded(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for i, sub := range subs {
-		if _, err := s.Accept(ctx, sub); err != nil {
+		if _, err := s.Accept(ctx, sub); err != nil && !errors.Is(err, ErrReplacementTaken) {
 			return i, err
 		}
 	}
@@ -290,10 +341,7 @@ func (s *Service) Personal(ctx context.Context, reqID int64, subject, replacemen
 		}
 	}
 	counts := map[string]int64{"media files": int64(len(keys))}
-	now := time.Now()
-	if s.Now != nil {
-		now = s.Now()
-	}
+	now := s.now()
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		again := map[*outbox.Table][]string{}
 		var images []outbox.MediaKey
@@ -338,6 +386,17 @@ func (s *Service) Personal(ctx context.Context, reqID int64, subject, replacemen
 				return fmt.Errorf("erasure step %q: %w", st.name, err)
 			}
 			counts[st.name] += int64(n)
+		}
+		// Anything found is noted with the change itself: the request's
+		// answer is then "done", not "nothing held" (outcome.go).
+		var found int64
+		for _, n := range counts {
+			found += n
+		}
+		if !dry && found > 0 {
+			if err := s.Sup.MarkHeld(ctx, tx, privacy.Channel, subject); err != nil {
+				return err
+			}
 		}
 		// The kept records go out again with the replacement (their content
 		// changed, so their version is now), then the account's tombstone.

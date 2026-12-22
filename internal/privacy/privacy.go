@@ -243,6 +243,28 @@ func (s *Suppressor) AddAccount(ctx context.Context, q db.Querier, id, replaceme
 	return inForce, nil
 }
 
+// ReplacementTaken reports whether replacement already stands for another
+// account than id: erasing id under it would make the two one. It doesn't
+// matter for an account that has a replacement in force, which it keeps.
+func (s *Suppressor) ReplacementTaken(ctx context.Context, q db.Querier, id, replacement string) (bool, error) {
+	var taken bool
+	err := q.QueryRow(ctx, `WITH own AS (SELECT kind, key FROM (VALUES ('author', $1::bytea), ('channel', $2::bytea)) AS o (kind, key))
+		SELECT EXISTS (SELECT 1 FROM suppression_list s WHERE s.replacement = $3 AND NOT EXISTS (SELECT 1 FROM own WHERE own.kind = s.kind AND own.key = s.key))
+			AND NOT EXISTS (SELECT 1 FROM suppression_list s JOIN own USING (kind, key) WHERE s.replacement IS NOT NULL)`,
+		s.k.Key(Author, id), s.k.Key(Channel, id), replacement).Scan(&taken)
+	return taken, err
+}
+
+// MarkHeld notes, on an erased account's request, that something stored
+// named it (a row, a raw file, a line of the archive): the request's
+// answer is then "done", not "nothing held". Called with the change or
+// before it, so that a crash in between can't lose it.
+func (s *Suppressor) MarkHeld(ctx context.Context, q db.Querier, kind, id string) error {
+	_, err := q.Exec(ctx, `UPDATE erasure_requests r SET held = true FROM suppression_list s
+		WHERE s.kind = $1 AND s.key = $2 AND r.id = s.request_id AND r.held IS NOT TRUE`, kind, s.k.Key(kind, id))
+	return err
+}
+
 // ErasureReason is the suppression list's reason for an erasure.
 const ErasureReason = "erasure request"
 

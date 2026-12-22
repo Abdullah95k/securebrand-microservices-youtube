@@ -3,8 +3,9 @@
 // content.account, content.account_snapshot, content.post, content.comment,
 // content.metrics, content.playlist and content.media messages, the media
 // hand-off's content.media.ready and content.media.deleted,
-// discovery.candidate and collection.coverage, each checked by the contract's conformance package
-// (where it has a check) before it may be published.
+// discovery.candidate, collection.coverage and lifecycle.erasure_outcomes,
+// each checked by the contract's conformance package (where it has a
+// check) before it may be published.
 //
 // The rules it follows (the contract README, "The rules collectors
 // follow"):
@@ -37,6 +38,7 @@ import (
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	coveragev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/coverage/v1"
 	discoveryv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/discovery/v1"
+	lifecyclev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/lifecycle/v1"
 	mediav1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/media/v1"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -146,6 +148,8 @@ func (m *Mapper) Map(r outbox.Row) ([]Message, error) {
 		msgs, err = b.mediaReady()
 	case outbox.KindMediaDeleted:
 		msgs, err = b.mediaDeleted()
+	case outbox.KindErasureOutcome:
+		msgs, err = b.erasureOutcome()
 	default:
 		return nil, fmt.Errorf("%w %q (event %d)", ErrUnknownKind, r.Kind, r.ID)
 	}
@@ -182,6 +186,8 @@ func (m *Mapper) check(msg Message) error {
 		return conformance.MediaDeleted(v, m.Options)
 	case *discoveryv1.Candidate:
 		return conformance.Candidate(v, m.Options)
+	case *lifecyclev1.ErasureOutcome:
+		return conformance.ErasureOutcome(v, m.Options)
 	case *coveragev1.JobCoverage:
 		return nil // the contract has no check for it
 	}

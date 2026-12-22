@@ -576,7 +576,41 @@ The relay's mode (chart value `relay.erasure.mode`) decides what a request does:
 
 The owner switches `record` to `apply` in gitops. Running a request again (a replay of the topic) changes nothing more.
 
-1. List the requests and their state (`recorded`, `pending`, `done`; the request column shows the order reference `D-098/…`):
+**The answer (22 December, contracts v1.15.0).** In `apply` mode yts answers each request once on
+`lifecycle.erasure_outcomes.v1` (key `<request_id>:yts`), so our staff see in the portal when it is finished. The scheduler's
+task `erasure answers` looks every 5 minutes, and a request is answered only when all of this is true:
+
+1. both passes are done;
+2. every event up to the end of the second pass is in Kafka: the records published again and the tombstone (a record of the
+   account that the contract refused holds the answer back until it is fixed);
+3. the raw scrub has read every file under `yts/keep/`, in a run that began after the second pass;
+4. every archive file has been scrubbed since the request;
+5. the webhook event naming the account, if webhooks are on, is delivered (or given up) and its ID removed.
+
+Files under `yts/30d/` are neither waited for nor looked into: the bucket deletes them within 30 days. When nothing is behind, the
+answer comes 10 to 75 minutes after the request; the longest wait is for the hourly archive scrub.
+
+| Answer | When |
+|---|---|
+| `DONE` | Something about the account was found (rows, a raw file or an archive line) and is gone. A replay repeats it |
+| `NOTHING_HELD` | Nothing was found (a file under `yts/30d/` may still name the account until it expires). The account is on the suppression list all the same |
+| `REFUSED`, `REPLACEMENT_TAKEN` | The request's replacement already stands for another account. Nothing is erased; a corrected request is taken as usual |
+| `REFUSED`, `INVALID` | The record can't be used, but says which request it is. One without a usable reference is only counted |
+
+An answer never holds the account's ID or its replacement. If a request's own reference contains one of them, the request is carried
+out and not answered (the relay logs that, without the reference). `record` mode answers nothing, so no answer always means "not
+yet". Unusable records read in `record` mode are only counted, also after the switch.
+
+The relay sends the answers apart from everything else. **Before `apply`, the topic must exist and yts must be allowed to write to
+it.** If not, only the answers wait: the relay logs "answers to erasure requests not sent" and tries again every 10 minutes, and
+`OutboxBacklog` fires after about 45 minutes.
+
+**Alert `ErasureRequestOverdue`**: a request has not been finished and answered 48 hours after it came. If `ytc erasures` shows
+`pending`, the worker hasn't run it. If it shows `done` with no answer, one of points 2 to 5 is missing: see `ytcollect outbox`
+(waiting or refused events), the scheduler's log for `raw scrub` and `archive scrub`, and `yt_archive_unscrubbed_seconds`.
+
+1. List the requests, their state (`recorded`, `pending`, `done`, `failed`: refused or in error) and the answer given. The request
+   column shows the order reference `D-098/…`:
 
 ```bash
 ytc erasures
@@ -589,7 +623,8 @@ docker compose exec postgres psql -U ytcollect -c "SELECT request_id, step, rows
 ```
 
 The relay's metric `yt_erasure_records_total{result}` counts what it read: `accepted`, `recorded`, `not_youtube`, `person` (a
-person's accounts come in records of their own), `tombstone` (ignored: an erasure is never undone) and `invalid`.
+person's accounts come in records of their own), `tombstone` (ignored: an erasure is never undone), `invalid` and
+`replacement_taken`. `yt_erasure_outcomes{outcome}` counts the requests answered, by answer (unusable records are not among them).
 `yt_erasure_mode{mode}` shows the mode in force. Nothing logged names an account.
 
 When it runs, the daily privacy audit also erases again anything that comes back (after a restore, for example). Entries made

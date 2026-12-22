@@ -3,11 +3,12 @@ module github.com/Abdullah95k/securebrand-microservices-youtube
 go 1.27.5
 
 require (
-	github.com/abdullah95k/securebrand-contracts v1.8.0
+	github.com/abdullah95k/securebrand-contracts v1.15.0
 	github.com/anthropics/anthropic-sdk-go v1.82.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/twmb/franz-go v1.22.2
 	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261022190701-123ec885bc97
+	github.com/twmb/franz-go/pkg/kmsg v1.15.0
 	golang.org/x/text v0.41.0
 	google.golang.org/protobuf v1.35.2
 )
@@ -29,7 +30,6 @@ require (
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
-	github.com/twmb/franz-go/pkg/kmsg v1.15.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.1.0 // indirect
 	go.opentelemetry.io/otel v1.33.0 // indirect
 	go.opentelemetry.io/otel/metric v1.33.0 // indirect

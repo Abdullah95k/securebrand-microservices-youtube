@@ -1068,6 +1068,19 @@ Instagram's D-055).
   request. Feeds are checked again when they change, and once after each worker restart. Mention channels the owner listed
   (`ytcollect channels import -kind mention`), and any whose kind or tier was set by hand (`ytcollect channels set`), never
   move.
+- **Importing a list discovery found before** (the owner, 23 December; for a new, empty database): add `-added-by discovery`,
+  so these mention channels can move up at 10% as before. Without it every imported channel counts as listed by hand:
+
+```bash
+ytcollect channels import -kind mention -tier M -added-by discovery -reason "found before" mention.txt
+```
+
+  - **Put the flag on the first import.** A channel already on the list keeps who added it, so a second import with the flag
+    doesn't change it.
+  - Keep the mention channels the owner chose by hand in a file of their own, and import it without the flag.
+  - **A channel already listed in full stays as it is** when it is added or imported as a mention channel: its tier, reason
+    and jobs don't change. Only `channels set` moves it down. One that was unlisted takes the new kind.
+  - `yt_discovery_listed_24h` counts these channels for their first day.
 - **What it costs:** each moved channel is collected in full with its history, and a large one is tier A or B, which the
   stretch never slows. Watch `yt_capacity_*` and `yt_freshness_debt_hours` after the change; `ytcollect health` lists
   channels by tier.

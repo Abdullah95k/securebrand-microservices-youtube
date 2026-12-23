@@ -30,12 +30,21 @@ const (
 	Mention = "mention"
 )
 
+// Who added a channel. A mention channel added by discovery moves to core
+// once enough of its uploads relate to Iraq (discovery.MentionToCore); the
+// others stay as they were added.
+const (
+	ByAdmin     = "admin"
+	BySeed      = "seed"
+	ByDiscovery = "discovery"
+)
+
 // Input is a channel to add, as you would type it.
 type Input struct {
 	Input   string // @handle, channel URL or UC… ID
 	Kind    string // Core or Mention
 	Tier    policy.Tier
-	AddedBy string // admin, seed, discovery
+	AddedBy string // ByAdmin when empty
 	Reason  string
 }
 
@@ -62,8 +71,12 @@ func (in *Input) check() error {
 	if in.Kind == Mention && in.Tier != policy.M || in.Kind == Core && in.Tier == policy.M {
 		return errors.New("registry: mention channels are tier M, and only they are")
 	}
-	if in.AddedBy == "" {
-		in.AddedBy = "admin"
+	switch in.AddedBy {
+	case "":
+		in.AddedBy = ByAdmin
+	case ByAdmin, BySeed, ByDiscovery:
+	default:
+		return fmt.Errorf("registry: added by %q is not %s, %s or %s", in.AddedBy, ByAdmin, BySeed, ByDiscovery)
 	}
 	return nil
 }
@@ -75,7 +88,8 @@ func AddInput(ctx context.Context, q db.Querier, in Input) error {
 		return err
 	}
 	if _, err := q.Exec(ctx, `INSERT INTO channel_inputs (input, kind, tier, added_by, reason) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (input) DO UPDATE SET kind = EXCLUDED.kind, tier = EXCLUDED.tier, reason = EXCLUDED.reason, error = NULL`,
+		ON CONFLICT (input) DO UPDATE SET kind = EXCLUDED.kind, tier = EXCLUDED.tier, added_by = EXCLUDED.added_by,
+			reason = EXCLUDED.reason, error = NULL`,
 		in.Input, in.Kind, string(in.Tier), in.AddedBy, in.Reason); err != nil {
 		return err
 	}
@@ -108,7 +122,9 @@ func InputResolved(ctx context.Context, q db.Querier, input, channelID string, c
 
 // List puts a resolved channel on the list and schedules its jobs. It is
 // also how discovery adds channels. A channel already listed gets the new
-// kind and tier.
+// kind and tier, and keeps who added it; but one listed as core stays as it
+// is when the input says mention (the owner, 23 December: an import must not
+// take a channel out of full collection; Set does, by hand).
 func List(ctx context.Context, q db.Querier, sup *privacy.Suppressor, channelID string, in Input) error {
 	if err := in.check(); err != nil {
 		return err
@@ -124,21 +140,30 @@ func List(ctx context.Context, q db.Querier, sup *privacy.Suppressor, channelID 
 		handle = &in.Input
 	}
 	// A hot channel (Hot) stays core, in tier A; the new kind and tier are
-	// what it goes back to.
+	// what it goes back to, and the same rule holds there.
 	var kind, tier string
-	if err := q.QueryRow(ctx, `WITH hot AS (UPDATE hot_channels SET kind = $3::text, tier = $4::text WHERE channel_id = $1 RETURNING 1)
+	if err := q.QueryRow(ctx, `WITH hot AS (UPDATE hot_channels SET
+				tier = CASE WHEN kind = 'core' AND $3::text = 'mention' THEN tier ELSE $4::text END,
+				kind = CASE WHEN kind = 'core' THEN 'core' ELSE $3::text END
+			WHERE channel_id = $1 RETURNING 1)
 		INSERT INTO channels (id, handle, kind, tier, status, added_by, added_reason)
 		VALUES ($1, $2, CASE WHEN EXISTS (SELECT 1 FROM hot) THEN 'core' ELSE $3::text END,
 			CASE WHEN EXISTS (SELECT 1 FROM hot) THEN 'A' ELSE $4::text END, 'listed', $5, $6)
-		ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, tier = EXCLUDED.tier, status = 'listed',
-			handle = COALESCE(channels.handle, EXCLUDED.handle),
-			added_reason = COALESCE(EXCLUDED.added_reason, channels.added_reason)
+		ON CONFLICT (id) DO UPDATE SET status = 'listed', handle = COALESCE(channels.handle, EXCLUDED.handle),
+			kind = CASE WHEN `+keepsCore+` THEN channels.kind ELSE EXCLUDED.kind END,
+			tier = CASE WHEN `+keepsCore+` THEN channels.tier ELSE EXCLUDED.tier END,
+			added_reason = CASE WHEN `+keepsCore+` THEN channels.added_reason
+				ELSE COALESCE(EXCLUDED.added_reason, channels.added_reason) END
 		RETURNING kind, tier`,
 		channelID, handle, in.Kind, string(in.Tier), in.AddedBy, nullIfEmpty(in.Reason)).Scan(&kind, &tier); err != nil {
 		return err
 	}
 	return schedule(ctx, q, channelID, kind, policy.Tier(tier))
 }
+
+// keepsCore (in List's upsert): the channel is collected in full, and the
+// input would make it a mention channel.
+const keepsCore = `channels.status = 'listed' AND channels.kind = 'core' AND EXCLUDED.kind = 'mention'`
 
 func nullIfEmpty(s string) *string {
 	if strings.TrimSpace(s) == "" {

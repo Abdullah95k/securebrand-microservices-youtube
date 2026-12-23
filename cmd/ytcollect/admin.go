@@ -43,8 +43,9 @@ import (
 )
 
 const channelsUsage = `Usage:
-  ytcollect channels add [-kind core|mention] [-tier A|B|C|D|M] [-reason TEXT] <@handle|URL|UC…>...
-  ytcollect channels import [-kind …] [-tier …] <file>   (one channel per line; # starts a comment)
+  ytcollect channels add [-kind core|mention] [-tier A|B|C|D|M] [-added-by admin|seed|discovery] [-reason TEXT] <@handle|URL|UC…>...
+  ytcollect channels import [-kind …] [-tier …] [-added-by …] [-reason TEXT] <file>   (one channel per line; # starts a comment)
+      A channel already listed as core stays as it is when added or imported as mention (channels set moves it).
   ytcollect channels list [-status listed|dormant|candidate|no_match|removed|all]
   ytcollect channels set -kind core|mention -tier A|B|C|D|M <UC…>
   ytcollect channels unlist [-reason TEXT] <UC…>
@@ -60,6 +61,8 @@ func channelsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 	kind := fs.String("kind", registry.Core, "core or mention")
 	tier := fs.String("tier", "", "A, B, C, D (core) or M (mention); default C for core, M for mention")
 	reason := fs.String("reason", "", "why (kept with the channel)")
+	addedBy := fs.String("added-by", registry.ByAdmin, "who first found the channel: admin (you), seed or discovery; "+
+		"a mention channel discovery found moves to core once 10% of its uploads relate to Iraq")
 	status := fs.String("status", "listed", "which channels to list (all = every status)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -89,7 +92,7 @@ func channelsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 			return errors.New(channelsUsage)
 		}
 		for _, in := range inputs {
-			if err := registry.AddInput(ctx, pool, registry.Input{Input: in, Kind: *kind, Tier: t, Reason: *reason}); err != nil {
+			if err := registry.AddInput(ctx, pool, registry.Input{Input: in, Kind: *kind, Tier: t, AddedBy: *addedBy, Reason: *reason}); err != nil {
 				return fmt.Errorf("%s: %w", in, err)
 			}
 		}

@@ -289,6 +289,13 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- **An import keeps who first found a channel (23 December, the owner's yes):** `ytcollect channels import` and
+  `channels add` take `-added-by admin|seed|discovery` (`admin` without it, as before). A mention channel imported with
+  `-added-by discovery` moves up to full collection at 10%, like one discovery adds itself (D-076). For the November list
+  on the new, empty database: until now every imported channel counted as listed by hand, so none could move up. And an
+  import no longer takes a channel out of full collection: one already listed as core stays as it is, with its tier, when
+  a list has it as a mention channel; `channels set` still moves it by hand. `yt.added_by` carries the value, as before. No
+  migration, no new event or field, no extra requests to YouTube. Runbook §21.
 - **Each video's comment coverage after every reading (23 December, the owner's yes; agreed with the master):** a reading of a
   video's comments changed nothing in the video's own event, so the store kept "not read" for videos whose comments were read.
   Now each reading sends a **partial** `content.post.v1` with the video's `ItemCoverage` and nothing else: the state,

@@ -662,7 +662,7 @@ func MentionToCore(ctx context.Context, q db.Querier, channelID string, matching
 	}
 	sc := ScoreChannel(s, now)
 	err = registry.List(ctx, q, nil, channelID, registry.Input{Input: channelID, Kind: registry.Core,
-		Tier: sc.Tier, AddedBy: "discovery"})
+		Tier: sc.Tier, AddedBy: registry.ByDiscovery})
 	if err == nil {
 		_, err = q.Exec(ctx, `UPDATE channels SET score = $2 WHERE id = $1`, channelID, sc.Total)
 	}
@@ -779,7 +779,7 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 		}
 		return r.now().Add(90 * 24 * time.Hour), nil // check again later (plan §5.4)
 	}
-	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: "discovery", Reason: d.Why})
+	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: registry.ByDiscovery, Reason: d.Why})
 	if err == nil {
 		_, err = r.Pool.Exec(ctx, `UPDATE channels SET relevance_score = $2, score = CASE WHEN kind = 'core' THEN $3::real END
 			WHERE id = $1 AND added_by = 'discovery'`, id, score, sc.Total)

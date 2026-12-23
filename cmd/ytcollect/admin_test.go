@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/discovery"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/erasure"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
@@ -65,6 +67,50 @@ func TestChannelsAndHealthCommands(t *testing.T) {
 	}
 	if err := channelsCmd(ctx, pool, &out, []string{"unlist", "-reason", "test", "UCfakeADMIN0000000000001"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The owner, 23 December: an import keeps who first found a channel.
+func TestChannelsImportAddedBy(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	list := filepath.Join(t.TempDir(), "mention.txt")
+	_ = os.WriteFile(list, []byte("UCfakeIMPORT000000000001\n"), 0o600)
+	run := func(args ...string) error {
+		var out strings.Builder
+		return channelsCmd(ctx, pool, &out, append(append([]string{"import", "-kind", "mention", "-tier", "M"}, args...), list))
+	}
+	by := func(want string) {
+		t.Helper()
+		if in, err := registry.PendingInput(ctx, pool, "UCfakeIMPORT000000000001"); err != nil || in.AddedBy != want || in.Kind != registry.Mention {
+			t.Errorf("input %+v, err %v; want added by %s", in, err, want)
+		}
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	by(registry.ByAdmin) // as before, without the flag
+	if err := run("-added-by", "discovery", "-reason", "an old list"); err != nil {
+		t.Fatal(err)
+	}
+	by(registry.ByDiscovery) // a repeat takes the new value
+
+	// Listed as the resolve job does it, it moves up at 10% (D-076).
+	in, err := registry.PendingInput(ctx, pool, "UCfakeIMPORT000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.List(ctx, pool, nil, in.Input, in); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := discovery.MentionToCore(ctx, pool, in.Input, 1, 15, time.Now()); err != nil || moved {
+		t.Errorf("moved %v (%v) at 7%%; want it left as a mention channel", moved, err)
+	}
+	if moved, err := discovery.MentionToCore(ctx, pool, in.Input, 2, 15, time.Now()); err != nil || !moved {
+		t.Errorf("moved %v (%v) at 13%%; want the imported channel in full", moved, err)
+	}
+	if err := run("-added-by", "Discovery"); err == nil {
+		t.Error("an unknown value must be refused: the channels would silently never move up")
 	}
 }
 

@@ -99,6 +99,63 @@ func TestAddListSetUnlist(t *testing.T) {
 	}
 }
 
+// The owner, 23 December: a channel already listed in full stays as it is
+// when a list adds it as a mention channel.
+func TestListKeepsCore(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	list := func(kind string, tier policy.Tier, by, reason string) {
+		t.Helper()
+		if err := registry.List(ctx, pool, nil, ch, registry.Input{Input: ch, Kind: kind, Tier: tier, AddedBy: by, Reason: reason}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	added := func(by, reason string) {
+		t.Helper()
+		var gotBy, gotReason string
+		if err := pool.QueryRow(ctx, `SELECT added_by, added_reason FROM channels WHERE id = $1`, ch).Scan(&gotBy, &gotReason); err != nil || gotBy != by || gotReason != reason {
+			t.Errorf("added by %s, %q (%v); want %s, %q", gotBy, gotReason, err, by, reason)
+		}
+	}
+	list(registry.Core, policy.B, registry.ByDiscovery, "Iraqi")
+	list(registry.Mention, policy.M, registry.ByDiscovery, "old list")
+	is(t, pool, "core, then added as mention", registry.Core, policy.B)
+	added(registry.ByDiscovery, "Iraqi")
+	if got, want := scheduled(t, pool), "backfill channel playlists posts rss tabs"; got != want {
+		t.Errorf("jobs %q; want a core channel's, %q", got, want)
+	}
+	list(registry.Core, policy.A, registry.ByAdmin, "")
+	is(t, pool, "core, then added as core in another tier", registry.Core, policy.A)
+	added(registry.ByDiscovery, "Iraqi")
+
+	// The same while a client watches it: it goes back to core, in its tier.
+	if err := registry.Set(ctx, pool, ch, registry.Core, policy.C); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := registry.Hot(ctx, pool, ch, 1); err != nil || res != registry.HotSet {
+		t.Fatalf("%q (%v)", res, err)
+	}
+	list(registry.Mention, policy.M, registry.ByDiscovery, "old list")
+	is(t, pool, "hot, then added as mention", registry.Core, policy.A)
+	if res, err := registry.Release(ctx, pool, ch); err != nil || res != registry.HotReleased {
+		t.Fatalf("%q (%v)", res, err)
+	}
+	is(t, pool, "released", registry.Core, policy.C)
+
+	// By hand it still moves down, and so does a channel no longer listed.
+	if err := registry.Set(ctx, pool, ch, registry.Mention, policy.M); err != nil {
+		t.Fatal(err)
+	}
+	is(t, pool, "set by hand", registry.Mention, policy.M)
+	list(registry.Core, policy.C, registry.ByAdmin, "")
+	is(t, pool, "mention, then added as core", registry.Core, policy.C)
+	if err := registry.Unlist(ctx, pool, ch, ""); err != nil {
+		t.Fatal(err)
+	}
+	list(registry.Mention, policy.M, registry.ByAdmin, "")
+	is(t, pool, "unlisted, then added as mention", registry.Mention, policy.M)
+}
+
 func TestSuppressedChannelCannotComeBack(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()

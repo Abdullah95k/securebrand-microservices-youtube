@@ -34,6 +34,7 @@ func TestEveryEventConformsEndToEnd(t *testing.T) {
 	kinds := map[string]int{}
 	topics := map[string]int{}
 	byID := map[string]contract.Message{}
+	coverage := map[string]*contentv1.Post{} // each post's newest event that carries coverage
 	for _, row := range rows {
 		kinds[row.Kind]++
 		msgs, err := m.Map(row)
@@ -44,7 +45,13 @@ func TestEveryEventConformsEndToEnd(t *testing.T) {
 		for _, msg := range msgs {
 			topics[msg.Topic]++
 			env := envelopeOf(t, msg)
-			byID[msg.Topic+" "+env.GetId()] = msg
+			if p, ok := msg.Msg.(*contentv1.Post); ok && p.GetCoverage() != nil &&
+				p.GetEnvelope().GetVersion() >= coverage[env.GetId()].GetEnvelope().GetVersion() {
+				coverage[env.GetId()] = p
+			}
+			if row.Kind != "comment_coverage" { // the coverage alone: checked below
+				byID[msg.Topic+" "+env.GetId()] = msg
+			}
 			if env.GetVersion() != row.ObservedAt.UnixMicro() || env.GetProvenance().GetCollector() != "yts" ||
 				env.GetProvenance().GetExitCountry() != "IQ" || len(env.GetProvenance().GetJobIds()) != 1 {
 				t.Errorf("%s %s: envelope %v", msg.Topic, env.GetId(), env)
@@ -56,7 +63,7 @@ func TestEveryEventConformsEndToEnd(t *testing.T) {
 		}
 	}
 	for _, k := range []string{"channel", "channel_snapshot", "video", "video_metrics", "post", "post_metrics", "comment",
-		"comment_metrics", "playlist", "author", "media"} {
+		"comment_metrics", "comment_coverage", "playlist", "author", "media"} {
 		if kinds[k] == 0 {
 			t.Errorf("no %s events (events by kind: %v)", k, kinds)
 		}
@@ -79,6 +86,13 @@ func TestEveryEventConformsEndToEnd(t *testing.T) {
 		if p.GetPublishedAt().GetPrecision() != contentv1.TimePrecision_TIME_PRECISION_EXACT || p.GetAccountId() != "yt:account:"+chID ||
 			p.GetType() != contentv1.PostType_POST_TYPE_VIDEO || p.GetVideo().GetDurationMs() != 300000 {
 			t.Errorf("post %v", p)
+		}
+	}
+	// Every video's comments were read, and the newest coverage says so.
+	for id, n := range map[string]int64{"fakeKV1": 3, "fakeKV2": 0, "fakeKV3": 0} {
+		if c := coverage["yt:post:"+id].GetCoverage(); c.GetCommentsState() != contentv1.CommentsState_COMMENTS_STATE_COMPLETE ||
+			c.GetCommentsCollected() != n || c.GetSyncedAt().GetAt() == nil {
+			t.Errorf("%s: newest coverage %v; want its %d comments read", id, c, n)
 		}
 	}
 	// The reply: depth 1 under its thread, by the channel itself.
@@ -175,6 +189,49 @@ func TestRemovalsArePartial(t *testing.T) {
 	if !c.GetEnvelope().GetPartial() || c.GetText() != nil || c.GetStatus().GetAvailability() != contentv1.Availability_AVAILABILITY_DELETED ||
 		c.GetDepth() != 1 || msgs[0].Key != "yt:post:fakeKV9" {
 		t.Errorf("deleted comment %v", c)
+	}
+}
+
+// A video's coverage: the last reading's, the same in its own event and in
+// the partial one that carries it alone.
+func TestVideoCoverage(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	coverage := func(kind, fields string) *contentv1.ItemCoverage {
+		t.Helper()
+		msgs, err := m.Map(row(kind, "fakeKV9", "fakeKV9", `{"id":"fakeKV9","channel_id":"`+chID+`","kind":"video",
+			"published_at":"2026-11-01T10:00:00+00:00","published_precision_s":0,"comments_min":12,`+fields+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := msgs[0].Msg.(*contentv1.Post)
+		if msgs[0].Topic != contract.TopicPost || msgs[0].Key != "yt:post:fakeKV9" || p.GetEnvelope().GetPartial() != (kind == "comment_coverage") {
+			t.Errorf("%s: %v", kind, msgs[0])
+		}
+		return p.GetCoverage()
+	}
+	read := `"comments_complete_pct":80,"comment_read":{"read_at":"2026-11-07T08:00:00.123456+00:00","collected":8,"reported":10}`
+	for _, kind := range []string{"video", "comment_coverage"} {
+		if c := coverage(kind, read); c.GetCommentsState() != contentv1.CommentsState_COMMENTS_STATE_COMPLETE || c.GetCommentsCollected() != 8 ||
+			c.GetCommentsReported() != 10 || c.GetSyncedAt().GetAt().AsTime() != time.Date(2026, 11, 7, 8, 0, 0, 123456000, time.UTC) ||
+			c.GetCompleteness() < 0.79 || c.GetCompleteness() > 0.81 {
+			t.Errorf("%s, read: %v", kind, c)
+		}
+		if c := coverage(kind, `"comments_disabled":true,`+read); c.GetCommentsState() != contentv1.CommentsState_COMMENTS_STATE_DISABLED || c.GetSyncedAt() == nil {
+			t.Errorf("%s, comments off: %v", kind, c)
+		}
+		// YouTube showed no count: none is said, and none guessed.
+		if c := coverage(kind, `"comments_complete_pct":100,"comment_read":{"read_at":null,"collected":8,"reported":null}`); c.CommentsReported != nil || c.SyncedAt != nil {
+			t.Errorf("%s, no count shown, time unknown: %v", kind, c)
+		}
+	}
+	// Never read, and an event from before readings were kept.
+	for fields, want := range map[string]contentv1.CommentsState{
+		`"comment_read":null`:         contentv1.CommentsState_COMMENTS_STATE_NOT_READ,
+		`"comments_complete_pct":100`: contentv1.CommentsState_COMMENTS_STATE_COMPLETE,
+	} {
+		if c := coverage("video", fields); c.GetCommentsState() != want || c.SyncedAt != nil || c.CommentsCollected != nil || c.GetCommentsReported() != 12 {
+			t.Errorf("%s: %v", fields, c)
+		}
 	}
 }
 

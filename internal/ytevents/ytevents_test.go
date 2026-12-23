@@ -31,7 +31,8 @@ func TestEveryEventMapsStrictly(t *testing.T) {
 			continue
 		}
 		if msg == nil {
-			if row.Kind != outbox.KindCommentMetrics && row.Kind != outbox.KindCandidate && row.Kind != outbox.KindCoverage {
+			if row.Kind != outbox.KindCommentMetrics && row.Kind != outbox.KindCandidate && row.Kind != outbox.KindCoverage &&
+				row.Kind != outbox.KindCommentCoverage {
 				t.Errorf("%s event %d mapped to nothing", row.Kind, row.ID)
 			}
 			continue
@@ -95,7 +96,7 @@ func TestUnknownColumns(t *testing.T) {
 	if err != nil || msg.Msg.(*ytv1.Video).GetId() != "fakeX" {
 		t.Errorf("lenient mode: %v, %v", msg, err)
 	}
-	for _, k := range []string{outbox.KindCommentMetrics, outbox.KindCandidate, outbox.KindCoverage} {
+	for _, k := range []string{outbox.KindCommentMetrics, outbox.KindCandidate, outbox.KindCoverage, outbox.KindCommentCoverage} {
 		if msg, err := (ytevents.Mapper{}).Map(outbox.Row{Kind: k}); msg != nil || err != nil {
 			t.Errorf("%s has no yt.* topic: %v, %v", k, msg, err)
 		}

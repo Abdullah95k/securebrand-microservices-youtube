@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/capacity"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/comments"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/discovery"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/enrich"
@@ -385,6 +386,15 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			n, err := outbox.New(ctx, now).Coverage(ctx, pool, now.Add(-48*time.Hour), now.Add(-10*time.Minute))
 			if n > 0 {
 				log.Info("coverage roll-ups added to the outbox", "events", n)
+			}
+			return err
+		}},
+		{Name: "comment coverage catch-up", Every: 5 * time.Minute, Run: func() error {
+			// Once, spread out: the coverage of videos whose comments were
+			// read before it was sent after each reading (migration 0038).
+			n, err := comments.CatchUp(ctx, pool, comments.CatchUpPerRun)
+			if n > 0 {
+				log.Info("comment coverage sent for videos read before", "videos", n)
 			}
 			return err
 		}},

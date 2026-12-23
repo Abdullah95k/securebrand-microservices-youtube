@@ -250,15 +250,15 @@ func TestFirstReadScansEditsRepliesAndDeletions(t *testing.T) {
 	if d := time.Until(next); d < 55*time.Minute || d > 61*time.Minute {
 		t.Errorf("next scan in %v; tier A, new video: 1 hour", d)
 	}
-	// Every stored comment, its counts and every commenter go out, keyed by
-	// the video, with where they came from.
-	sameCounts(t, "first read", r.events(t), map[string]int{"author": 10, "comment": 10, "comment_metrics": 10})
+	// Every stored comment, its counts, every commenter and the video's
+	// coverage go out, keyed by the video, with where they came from.
+	sameCounts(t, "first read", r.events(t), map[string]int{"author": 10, "comment": 10, "comment_metrics": 10, "comment_coverage": 1})
 	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE kind LIKE 'comment%' AND partition_key <> $1`, vid); n != 0 {
 		t.Errorf("%d comment events not keyed by their video", n)
 	}
 	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE provenance->>'job_id' = 'comments/' || $1 || '/1'
-		AND provenance->'operations' ? 'next' AND provenance->'exit_countries' ? 'IQ'`, vid); n != 30 {
-		t.Errorf("%d of 30 events carry the job, the operation and the exit country", n)
+		AND provenance->'operations' ? 'next' AND provenance->'exit_countries' ? 'IQ'`, vid); n != 31 {
+		t.Errorf("%d of 31 events carry the job, the operation and the exit country", n)
 	}
 
 	// New comment on top, an edit on page 2, a new reply: the scan stops early.
@@ -283,8 +283,8 @@ func TestFirstReadScansEditsRepliesAndDeletions(t *testing.T) {
 	}
 	// The new comment and reply (with their counts and commenters), the
 	// edit, and the thread's grown reply count; comments seen again
-	// unchanged add nothing.
-	sameCounts(t, "scan", r.events(t), map[string]int{"author": 12, "comment": 13, "comment_metrics": 13})
+	// unchanged add nothing. The counts of the coverage changed.
+	sameCounts(t, "scan", r.events(t), map[string]int{"author": 12, "comment": 13, "comment_metrics": 13, "comment_coverage": 2})
 	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE kind = 'comment_metrics' AND entity_id = 'fakeC01'
 		AND payload->'counts'->>'reply_count' = '2'`); n != 1 {
 		t.Error("the thread's new reply count must go out")
@@ -305,8 +305,9 @@ func TestFirstReadScansEditsRepliesAndDeletions(t *testing.T) {
 		t.Error("only the missing comment may be marked deleted")
 	}
 	// The deletion goes out; the first miss and the comments read again
-	// do not.
-	sameCounts(t, "sweeps", r.events(t), map[string]int{"author": 12, "comment": 14, "comment_metrics": 13})
+	// do not. Both sweeps changed the coverage: one comment fewer shown,
+	// then one fewer held.
+	sameCounts(t, "sweeps", r.events(t), map[string]int{"author": 12, "comment": 14, "comment_metrics": 13, "comment_coverage": 4})
 	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE kind = 'comment' AND entity_id = $1 AND payload->>'deleted_at' IS NOT NULL`, gone); n != 1 {
 		t.Error("the deletion event must carry deleted_at")
 	}

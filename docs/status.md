@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **22 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **23 December 2026** (Iraq time).
 
 ## Where it stands
 
@@ -289,6 +289,15 @@ secret. The owner starts and stops the pilot; I give the commands, one per step,
 **Still open with the platform:** the proxy exits' addresses, once they are bought.
 
 **Changes to report (additions only):**
+- **Each video's comment coverage after every reading (23 December, the owner's yes; agreed with the master):** a reading of a
+  video's comments changed nothing in the video's own event, so the store kept "not read" for videos whose comments were read.
+  Now each reading sends a **partial** `content.post.v1` with the video's `ItemCoverage` and nothing else: the state,
+  `comments_collected`, `comments_reported`, `completeness` and `synced_at` (when that reading ended). It goes at once when the
+  state or a count changed, else at most once an hour per video. No `yt.*` event for it. The video's own `content.post.v1` now
+  carries the same coverage, read from the database as it is written, so it is never older than the partial one. Videos read
+  before this change are sent once, at most 500 every 5 minutes. Community posts: no coverage. No extra requests to
+  YouTube. New: the table `comment_reads` (migration `0038`), the outbox kind `comment_coverage`, the scheduler task
+  `comment coverage catch-up`. Runbook §16.
 - **The answer to each erasure request (22 December, the owner's yes; contracts v1.15.0):** once an erasure is finished
   everywhere, yts says so on `lifecycle.erasure_outcomes.v1` (key `<request_id>:yts`): `DONE`, `NOTHING_HELD` or `REFUSED`.
   Only in `apply` mode. It waits for both passes, the records published again and the tombstone, a full read of

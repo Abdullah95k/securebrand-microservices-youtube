@@ -1227,10 +1227,23 @@ entities:
         origin: "collector"
         source: "comment engine"
         stored_at: "videos.comments_complete_pct, comments_partial"
-        published_at: "not published"
+        published_at: "content.post.v1 (coverage), yt.video.v1"
         history: "latest"
         personal_data: false
         notes: "Phase 0: median 100%, p10 100% on uncapped videos."
+      - name: "comment_reads"
+        meaning: "Per video: when its comments were last read, how many are held, the count YouTube showed then"
+        type: "row"
+        example: "2026-11-07T08:00:00Z, 98, 100"
+        present: often
+        present_pct: null
+        origin: "collector"
+        source: "comment engine"
+        stored_at: "comment_reads"
+        published_at: "content.post.v1 (coverage)"
+        history: "latest"
+        personal_data: false
+        notes: "Sent after each reading (23 December), with comments_complete_pct and comments_partial."
       - name: "field_fill_rates"
         meaning: "Per endpoint and field, per 3-hour window: seen, present"
         type: "row"

@@ -8,6 +8,7 @@
 // them, and the next yt.comment.v1 message has them too. Discovery's
 // candidates and the coverage roll-ups have none either: their contract
 // topics (discovery.candidate.v1, collection.coverage.v1) carry everything.
+// Nor has a video's comment coverage: it goes out in content.post.v1.
 //
 // A stored image's row goes to yt.media.v1 when it is stored, announced to
 // analysis and deleted from storage (the media hand-off).
@@ -20,6 +21,7 @@ package ytevents
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 
@@ -96,7 +98,8 @@ type Mapper struct {
 // yt.* topic (a comment's counts).
 func (m Mapper) Map(r outbox.Row) (*Message, error) {
 	switch r.Kind {
-	case outbox.KindCommentMetrics, outbox.KindCandidate, outbox.KindXCandidate, outbox.KindCoverage, outbox.KindErasureOutcome:
+	case outbox.KindCommentMetrics, outbox.KindCandidate, outbox.KindXCandidate, outbox.KindCoverage, outbox.KindCommentCoverage,
+		outbox.KindErasureOutcome:
 		return nil, nil // no yt.* topic: the contract's message is the only one
 	}
 	k, ok := kinds[r.Kind]
@@ -105,7 +108,17 @@ func (m Mapper) Map(r outbox.Row) (*Message, error) {
 	}
 	opt := protojson.UnmarshalOptions{DiscardUnknown: !m.Strict}
 	msg := k.msg()
-	if err := opt.Unmarshal(r.Payload, msg); err != nil {
+	payload := r.Payload
+	if m.Strict && r.Kind == outbox.KindVideo {
+		// Not a column of videos: only content.post.v1 carries it.
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &row); err != nil {
+			return nil, fmt.Errorf("ytevents: %s event %d: %w", r.Kind, r.ID, err)
+		}
+		delete(row, outbox.CommentRead)
+		payload, _ = json.Marshal(row)
+	}
+	if err := opt.Unmarshal(payload, msg); err != nil {
 		return nil, fmt.Errorf("ytevents: %s event %d: %w", r.Kind, r.ID, err)
 	}
 	if v, ok := msg.(*ytv1.Video); ok && v.GetSource() == "api_search" && v.LastChecked == nil && v.RemovedAt == nil {

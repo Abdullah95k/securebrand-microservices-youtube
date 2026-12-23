@@ -62,6 +62,12 @@ func seed(t *testing.T, pool *pgxpool.Pool) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO comment_reads (video_id, read_at, collected, reported) VALUES ('fakeEv1', now(), 2, 2)`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ev.CommentCoverage(ctx, pool, "fakeEv1"); err != nil || n != 1 {
+		t.Fatalf("coverage: %d, %v", n, err)
+	}
 }
 
 // outboxLeft lists the entities that still have outbox events, and those
@@ -218,6 +224,24 @@ func TestLegacyEraseChannel(t *testing.T) {
 	}
 	if err := registry.List(ctx, pool, s.Sup, ch, registry.Input{Input: ch, AddedBy: "discovery"}); !errors.Is(err, registry.ErrSuppressed) {
 		t.Errorf("an erased channel must not be listed again: %v", err)
+	}
+}
+
+// An erased video goes with its comments, its last comment reading, and
+// every event of theirs; the channel's, its post's and the commenters' stay.
+func TestLegacyEraseVideo(t *testing.T) {
+	pool := dbtest.New(t)
+	seed(t, pool)
+	legacy(t, service(t, pool), privacy.Video, "fakeEv1")
+	for _, table := range []string{"videos", "comment_reads", "comment_versions"} {
+		if n := count(t, pool, `SELECT count(*) FROM `+table); n != 0 {
+			t.Errorf("%s still has %d row(s)", table, n)
+		}
+	}
+	want := []string{ch, authorX, authorY, "UgkxFAKEERASE", "fakeEc3"}
+	slices.Sort(want)
+	if ev, st := outboxLeft(t, pool); ev != strings.Join(want, " ") || st != ev {
+		t.Errorf("outbox events left for %q and state for %q, want %q", ev, st, want)
 	}
 }
 

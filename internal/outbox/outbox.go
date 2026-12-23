@@ -12,6 +12,10 @@
 //     since the last counts event, and at least daily for every item still
 //     read (the contract's volume rule).
 //
+// A video's comment coverage is a third (CommentCoverage): after a reading
+// of its comments, when its state or a count changed, or an hour after the
+// last one.
+//
 // What was last emitted per entity is in outbox_state. Every event carries
 // when it was read (the contract's version) and its provenance: the job,
 // the operations and raw answers read since the previous write, the exit
@@ -46,6 +50,7 @@ const (
 	KindCandidate       = "candidate"        // discovery.candidate
 	KindXCandidate      = "xcandidate"       // discovery.candidate for another platform's collector (xlinks)
 	KindCoverage        = "coverage"         // collection.coverage (an hourly roll-up per job kind)
+	KindCommentCoverage = "comment_coverage" // content.post (partial: a video's comment coverage alone)
 	KindMedia           = "media"            // content.media (the record, kept forever), yt.media
 	KindMediaReady      = "media_ready"      // content.media.ready (a file announced to analysis)
 	KindMediaDeleted    = "media_deleted"    // content.media.deleted (a file removed from storage)
@@ -113,7 +118,10 @@ var (
 	})
 	Videos = build(Table{
 		name: "videos", kind: KindVideo, key: "t.id",
-		payload: "to_jsonb(t)",
+		// The comment coverage as it is now, so the event never carries an
+		// older one than CommentCoverage's (its writers hold the row's lock).
+		payload: `to_jsonb(t) || jsonb_build_object('` + CommentRead + `',
+			(SELECT to_jsonb(r) - 'video_id' FROM comment_reads r WHERE r.video_id = t.id))`,
 		compare: `to_jsonb(t) - ARRAY['views', 'likes_min', 'likes_text', 'comments_min', 'comments_text',
 			'last_checked', 'missed_checks', 'comments_complete_pct']`,
 		metricsKind: KindVideoMetrics,
@@ -302,6 +310,54 @@ func (e *Events) Write(ctx context.Context, q db.Querier, t Table, ids ...string
 	}
 	_, err := e.Metrics(ctx, q, t, ids...)
 	return err
+}
+
+// CommentRead is the payload key of a video's last comment reading
+// (comment_reads), in the video's and the comment coverage's events. It is
+// not a column of videos, and yt.video.v1 doesn't have it.
+const CommentRead = "comment_read"
+
+// coverageEvery is how often a video's coverage goes out when only the
+// time of its last reading moved.
+const coverageEvery = "1 hour"
+
+var commentCoverageSQL = fmt.Sprintf(`WITH cur AS (
+		SELECT v.id, jsonb_build_object('id', v.id, 'channel_id', v.channel_id, 'comments_disabled', v.comments_disabled,
+			'comments_partial', v.comments_partial, 'comments_complete_pct', v.comments_complete_pct,
+			'%[1]s', to_jsonb(r) - 'video_id') AS payload
+		FROM videos v JOIN comment_reads r ON r.video_id = v.id WHERE v.id = ANY($1::text[])
+	), h AS (
+		SELECT id, payload, sha256(convert_to((payload #- '{%[1]s,read_at}' #- '{channel_id}')::text, 'UTF8')) AS mh FROM cur
+	), changed AS (
+		INSERT INTO outbox_state AS s (kind, entity_id, metrics_hash, metrics_at)
+		SELECT '%[2]s', id, mh, $2::timestamptz FROM h
+		ON CONFLICT (kind, entity_id) DO UPDATE SET metrics_hash = EXCLUDED.metrics_hash, metrics_at = EXCLUDED.metrics_at
+			WHERE s.metrics_hash IS DISTINCT FROM EXCLUDED.metrics_hash OR s.metrics_at IS NULL
+				OR s.metrics_at <= EXCLUDED.metrics_at - interval '%[3]s'
+		RETURNING entity_id
+	)
+	INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
+	SELECT '%[2]s', h.id, h.id, $2::timestamptz, h.payload, $3::jsonb
+	FROM h JOIN changed ON changed.entity_id = h.id ORDER BY h.id`, CommentRead, KindCommentCoverage, coverageEvery)
+
+// CommentCoverage adds an event with the comment coverage of each of the
+// videos whose comments were read, when the state or a count changed since
+// its last one, or that one went out an hour or more before. It returns how
+// many it added.
+//
+// The store takes the newest event that carries coverage, and a video's own
+// event carries it too. So the caller first locks the videos' rows, then
+// takes the events' time: a video event written before has an earlier time,
+// and one written after sees this coverage.
+func (e *Events) CommentCoverage(ctx context.Context, q db.Querier, videoIDs ...string) (int64, error) {
+	if len(videoIDs) == 0 {
+		return 0, nil
+	}
+	tag, err := q.Exec(ctx, commentCoverageSQL, videoIDs, e.at, e.prov)
+	if err != nil {
+		return 0, fmt.Errorf("outbox: comment coverage events: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // Coverage adds an hourly roll-up event per job kind (the contract's

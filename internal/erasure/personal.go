@@ -231,7 +231,7 @@ type pstep struct {
 // contentKinds are the outbox kinds whose payload names a channel (the
 // owner of the post) or, for comments, an author.
 const contentKinds = `('video', 'video_metrics', 'post', 'post_metrics', 'playlist', 'comment', 'comment_metrics',
-	'media', 'media_ready', 'media_deleted')`
+	'comment_coverage', 'media', 'media_ready', 'media_deleted')`
 
 var personalSteps = []pstep{
 	// The outbox first: its copies are found through the rows below.

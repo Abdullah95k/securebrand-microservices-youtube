@@ -564,26 +564,6 @@ func badgesJSON(c ytparse.Comment) []byte {
 	return b
 }
 
-// finish records completeness and the partial flag.
-func (e *Engine) finish(ctx context.Context, v video, res readResult, full bool) (float64, error) {
-	var collected int64
-	if err := e.Pool.QueryRow(ctx, `SELECT count(*) FROM comments WHERE parent_kind = 'video' AND parent_id = $1 AND deleted_at IS NULL`,
-		v.id).Scan(&collected); err != nil {
-		return 0, err
-	}
-	pct := 100.0
-	if res.displayed.OK && res.displayed.Min > 0 {
-		pct = 100 * float64(collected) / float64(res.displayed.Min)
-		if pct > 100 {
-			pct = 100
-		}
-	}
-	_, err := e.Pool.Exec(ctx, `UPDATE videos SET comments_complete_pct = $2,
-		comments_partial = CASE WHEN $3 THEN true WHEN $4 THEN false ELSE comments_partial END WHERE id = $1`,
-		v.id, pct, res.capped, full && res.complete)
-	return pct, err
-}
-
 func (e *Engine) age(v video) time.Duration {
 	if !v.hasPublished {
 		return 0

@@ -193,9 +193,28 @@ func views(v *int64, checked bool) *contentv1.Count {
 	return atLeast(v)
 }
 
-// coverage is how completely the video's comments were collected.
+// commentCoverage: content.post for a video whose comments were read, with
+// their coverage alone (the owner's yes, 23 December). It has no content
+// hash: the content is not in it.
+func (b *builder) commentCoverage() ([]Message, error) {
+	var v videoRow
+	if err := b.decode(&v); err != nil {
+		return nil, err
+	}
+	id := postID(v.ID)
+	p := &contentv1.Post{Envelope: b.envelope("post", id, v.ID, true), AccountId: accountID(v.ChannelID), Coverage: coverage(v)}
+	finish(p.Envelope, p, false)
+	return []Message{{Topic: TopicPost, Key: id, Msg: p}}, nil
+}
+
+// coverage is how completely the video's comments were collected, as of the
+// last reading of them: the same in the video's own event and in
+// commentCoverage's.
 func coverage(v videoRow) *contentv1.ItemCoverage {
 	c := &contentv1.ItemCoverage{CommentsReported: v.CommentsMin}
+	if r := v.CommentRead; r != nil {
+		c.CommentsCollected, c.CommentsReported, c.SyncedAt = &r.Collected, r.Reported, exact(r.ReadAt)
+	}
 	switch {
 	case v.CommentsDisabled:
 		c.CommentsState = contentv1.CommentsState_COMMENTS_STATE_DISABLED

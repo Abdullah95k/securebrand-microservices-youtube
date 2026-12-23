@@ -54,6 +54,13 @@ type chapter struct {
 	StartSec int
 }
 
+// commentRead is a row of comment_reads.
+type commentRead struct {
+	ReadAt    *time.Time `json:"read_at"`
+	Collected int64      `json:"collected"`
+	Reported  *int64     `json:"reported"`
+}
+
 type videoRow struct {
 	ID                  string     `json:"id"`
 	ChannelID           string     `json:"channel_id"`
@@ -79,12 +86,15 @@ type videoRow struct {
 	MatchedKeywords     []string   `json:"matched_keywords"`
 	CommentsPartial     bool       `json:"comments_partial"`
 	CommentsCompletePct *float64   `json:"comments_complete_pct"`
-	LastChecked         *time.Time `json:"last_checked"`
-	RemovedAt           *time.Time `json:"removed_at"`
-	Source              *string    `json:"source"`
-	FamilySafe          *bool      `json:"family_safe"`
-	CaptionLangs        []string   `json:"caption_langs"`
-	Chapters            []chapter  `json:"chapters"`
+	// The last reading of its comments (outbox.CommentRead); nil: never read,
+	// or only before yts kept it.
+	CommentRead  *commentRead `json:"comment_read"`
+	LastChecked  *time.Time   `json:"last_checked"`
+	RemovedAt    *time.Time   `json:"removed_at"`
+	Source       *string      `json:"source"`
+	FamilySafe   *bool        `json:"family_safe"`
+	CaptionLangs []string     `json:"caption_langs"`
+	Chapters     []chapter    `json:"chapters"`
 }
 
 type videoMetrics struct {

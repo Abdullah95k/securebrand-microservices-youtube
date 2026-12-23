@@ -72,6 +72,11 @@ source operation (`browse`, `next`, `player`…), the job ID, `raw_ref` (fix 8) 
 - **Partial events:** a removal (two misses) is the keys and `UNAVAILABLE` (logged out, YouTube's deleted, private and removed look
   alike); a comment missing from two complete re-reads is `DELETED`. An item whose publish time isn't known yet (a Short seen in its
   tab) is partial until its own check.
+- **A video's comment coverage** (`ItemCoverage`, 23 December) goes out after each reading of its comments, as a partial event with
+  the coverage alone, and in the video's own event. `synced_at` is when the last reading ended, `comments_collected` the comments
+  and replies held then (deleted ones left out), `comments_reported` the number YouTube showed; the whole group each time. States:
+  `COMPLETE`, `PARTIAL` (stopped at the cap, reason `cap`), `DISABLED`, `NOT_READ`. A reading that fails is not a reading: the job
+  runs again and the last coverage stands. Community posts carry none.
 - **Keyword IDs:** `contracts.KeywordID(group, language, the stored spelling that matched)`. The seed list gives each keyword its
   languages, not each spelling's, so the spelling's script decides: Arabic script with a Sorani letter is `ckb`, else `ar`; Latin with
   a Kurmanji letter (ê î û ç ş) is `kmr`, else `en`. A best effort: "Bexda" counts as English. The Kurdish-language rule goes in
@@ -115,6 +120,9 @@ what is waiting.
     nothing writes nothing.
   - a counts event (metrics, channel snapshots) when a count changed (a comment's likes or replies too), and at least once a day
     for every item still read: the contract's volume rule.
+  - a video's comment coverage (23 December) after a reading of its comments, when the state or a count changed, or an hour after
+    the last one. The reading first locks the video's row, then takes the event's time, and the video's own event reads the
+    coverage from the database; so the newest event that carries coverage always has the newest one.
 - **Provenance (built):**
   - each job carries a trail: the job ID (kind, entity, start time), the operations read, each answer's `raw_ref` (fix 8) and the
     proxies' `country=` tags;

@@ -17,7 +17,8 @@
 //   - Estimated times sit at the start of their unit (owner D-013), and a
 //     count YouTube abbreviated is ROUNDED.
 //   - A removal or deletion is a partial event: the keys and the status. An
-//     item whose publish time isn't known yet is partial too.
+//     item whose publish time isn't known yet is partial too, and so is a
+//     video's comment coverage sent after a reading of its comments.
 //   - Fields YouTube doesn't show logged out stay unset.
 //   - Commenters are NOT_MONITORED accounts, unless they are listed
 //     channels, whose own events describe them.
@@ -142,6 +143,8 @@ func (m *Mapper) Map(r outbox.Row) ([]Message, error) {
 		msgs, err = b.xcandidate()
 	case outbox.KindCoverage:
 		msgs, err = b.coverage()
+	case outbox.KindCommentCoverage:
+		msgs, err = b.commentCoverage()
 	case outbox.KindMedia:
 		msgs, err = b.media()
 	case outbox.KindMediaReady:

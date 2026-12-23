@@ -897,6 +897,20 @@ What is waiting, by kind:
 ytcollect outbox
 ```
 
+**A video's comment coverage** (kind `comment_coverage`) goes out after each reading of its comments, as a partial
+`content.post.v1` with the coverage alone: the state, how many comments are held, how many YouTube shows, and `synced_at`, when
+the reading ended. At once when the state or a count changed; when only the time moved, at most once an hour per video. The
+last reading of each video is in the table `comment_reads`. What `synced_at` says and doesn't:
+- It is when the comments were last read, not when all of them were. A usual reading takes the newest comments and stops at the
+  ones it knows; every comment is read again in the full re-reads (at 7 and 30 days, or at 30 days for tiers C and D).
+- With `worker.commentCountSkip` on, a check that stops because YouTube's comment count hasn't changed reads no comments, so
+  `synced_at` stays, for up to 4 hours.
+- It is empty for a video whose comments were never read.
+
+Videos read before this was sent (before 23 December) are sent once by the scheduler's `comment coverage catch-up`, at most 500
+every 5 minutes; it then stops for good. For them `synced_at` is when the last of their comments was seen, and empty if they had
+none.
+
 Check the waiting events against the contract, without sending anything. It lists any the contract would refuse, with the reason:
 
 ```bash

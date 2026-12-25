@@ -425,12 +425,13 @@ func TestWorkerKeepsAShareForCommentersPictures(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var pictures, videos atomic.Int32
+			var pictures, videos, started atomic.Int32
 			endPicture, endVideo := make(chan struct{}), make(chan struct{})
 			job := func(running *atomic.Int32, end chan struct{}) worker.Handler {
 				return func(ctx context.Context, _ queue.Job) (time.Time, error) {
 					running.Add(1)
 					defer running.Add(-1)
+					started.Add(1)
 					select {
 					case <-end:
 					case <-ctx.Done():
@@ -445,23 +446,31 @@ func TestWorkerKeepsAShareForCommentersPictures(t *testing.T) {
 			go func() { _ = w.Run(wctx); close(done) }()
 			defer func() { cancel(); <-done }()
 
-			settled := func(when string, want int) {
+			// jobs is how many have started by then: a job told to end still
+			// counts as running for a moment, so the running ones alone may
+			// look right before the next has started.
+			settled := func(when string, jobs, want int) {
 				t.Helper()
-				ok := func() bool { return int(pictures.Load()) == want && int(videos.Load()) == 5-want }
+				ok := func() bool {
+					return int(started.Load()) == jobs && int(pictures.Load()) == want && int(videos.Load()) == 5-want
+				}
 				for deadline := time.Now().Add(5 * time.Second); !ok() && time.Now().Before(deadline); {
 					time.Sleep(5 * time.Millisecond)
 				}
 				time.Sleep(50 * time.Millisecond) // and it stays so
 				if !ok() {
-					t.Fatalf("%s: %d pictures and %d videos run; want %d and %d", when, pictures.Load(), videos.Load(), want, 5-want)
+					t.Fatalf("%s: %d pictures and %d videos run, %d started; want %d, %d and %d",
+						when, pictures.Load(), videos.Load(), started.Load(), want, 5-want, jobs)
 				}
 			}
-			settled("at first", tc.want)
+			settled("at first", 5, tc.want)
+			jobs := 6
 			endVideo <- struct{}{}
 			if tc.want > 0 {
 				endPicture <- struct{}{}
+				jobs++
 			}
-			settled("after one of each ended", tc.after)
+			settled("after one of each ended", jobs, tc.after)
 		})
 	}
 }

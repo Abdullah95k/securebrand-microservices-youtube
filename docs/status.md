@@ -8,19 +8,26 @@ The current state of the YouTube collector, for the owner and the master session
   with a new, empty database. The server's facts here are the master's reports of 23 and 25 December; yts's session can't see
   the server.
   - **Settings:** one worker with `worker.workers=10`, `worker.backfillDays=45` (it covers the pause since 15 November), the
-    YouTube Data API key present.
+    YouTube Data API key present. The master raises `worker.workers` to 20 on 25 December (with the owner's yes, the master
+    reports).
   - **Loaded:** the channel lists of tiers A (80) and B (177). At 13:10 on 25 December: 140,650 videos of 257 channels and
     691,392 comments; no dead jobs, about 0.1 blocks per 1,000 requests.
   - **Not loaded yet:** tiers C and D, then the 1,632 mention channels, all found by discovery in November, so all with
-    `-added-by discovery` (runbook §21). They wait for the Shorts fault below.
-  - **Known fault, not fixed yet (found 25 December; the fix is proposed to the owner):** the backfill's 45-day limit doesn't
-    hold for Shorts while the player endpoint rests after a block. The Shorts tab has no dates; yts asks the player for them,
-    and without an answer it reads the list to its end (up to 400 pages). A Short first read in that time has no date and
-    counts as new, so it is read again far too often. Tier A had 66,231 older videos waiting, and none of tier B's 177
-    backfills had run; how much of it is this fault is being counted.
+    `-added-by discovery` (runbook §21). They wait for the Shorts fix below to be pinned and for the queue to
+    come down.
+  - **The queue on 25 December is real work:** tier A had 66,233 older videos waiting (38,033 ordinary videos, 24,742 Shorts,
+    3,458 streams), and none of tier B's 177 backfills had run. Only 36 of those Shorts are certainly outside the 45 days. The
+    limit was the ten jobs at once.
+  - **Shorts fix (the owner's yes, 25 December; no schema or contract change):** the Shorts tab has no dates, so the backfill
+    asks the player for one per page. When the player gave none (resting after a block, an error, no date in the answer), the
+    list was read to its end, up to 400 pages, without a word in the log. Now the watch page's date line is read instead. When
+    that gives none either, the list stops there, what was found is kept and queued, and the backfill runs again later. A Short
+    read without the player gets that date too, give or take a day, instead of counting as new at every reading. Runbook §7.
   - **Ten jobs at once make about 17,000 requests an hour,** about a third of what the 40 exits can do (from the pod's CPU, and
     from November's 12,325 with 7 jobs running). The earlier estimate in `master/yts-ips-discovery-media.md`, 30,000 to 36,000,
-    was too high. 20 is the value to go to after the fix, with the owner's yes.
+    was too high.
+  - **Commenters' pictures:** 402,582 waiting, none stored yet. They stay on (the owner, the master reports). They run at P4, so
+    only once no P0 to P3 job is due.
   - **Before C and D:** in `ytcollect health`, the overdue work of tiers A and B stays near zero at P0 to P2 and falls at P3.
     The oldest overdue job of all kinds is not the signal: candidate checks, playlists, profiles and images wait for A and B.
   - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three

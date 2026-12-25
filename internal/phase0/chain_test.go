@@ -2,12 +2,14 @@ package phase0
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -258,14 +260,98 @@ func TestResolveListSaysWhy(t *testing.T) {
 	}
 }
 
+// TestShortsWindowHoldsWithoutThePlayer: when the player gives no date,
+// whatever the reason, the watch page does, and when neither does, the list
+// stops and says so. Before, it went on through every page the channel has.
+func TestShortsWindowHoldsWithoutThePlayer(t *testing.T) {
+	dates := func(n, recent int) []fakeyt.FakeVideo {
+		var vs []fakeyt.FakeVideo
+		for i := 0; i < n; i++ {
+			age := 24 * time.Hour
+			if i >= recent {
+				age = 400 * 24 * time.Hour
+			}
+			vs = append(vs, fakeyt.FakeVideo{ID: fmt.Sprintf("fakeS%02d", i), Title: "s", Views: 5, Short: true,
+				PublishDate: time.Now().Add(-age).Format(time.RFC3339)})
+		}
+		return vs
+	}
+	noPlayer := map[string]func(map[string]any) (int, any){
+		"blocked":      func(map[string]any) (int, any) { return 429, map[string]any{} },
+		"server error": func(map[string]any) (int, any) { return 500, map[string]any{} },
+		"no date": func(map[string]any) (int, any) {
+			return 200, map[string]any{"playabilityStatus": map[string]any{"status": "OK"}}
+		},
+	}
+	list := func(t *testing.T, vs []fakeyt.FakeVideo, set func(*fakeyt.Server)) (TabResult, Cost) {
+		t.Helper()
+		yt, col := stickyRig(t, []fakeyt.FakeChannel{{ID: chOne, Handle: "@fakeone", Title: "c", Subscribers: "1 subscriber", Videos: vs}})
+		set(yt)
+		// Exits rest for 30 minutes after a block: nothing may wait for that.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var cost Cost
+		res, err := col.Tab(ctx, chOne, "TAB_shorts", time.Now().Add(-45*24*time.Hour), 400, &cost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, cost
+	}
+	for name, h := range noPlayer {
+		// Pages of 2: [s0 s1] ends recent, [s2 s3] ends old, so stop there.
+		res, cost := list(t, dates(20, 3), func(yt *fakeyt.Server) { yt.Handle("player", h) })
+		if res.Pages != 2 || len(res.Items) != 4 || res.DateProbes != 2 || res.NoDate != nil || cost.ByEndpoint["next:date"] != 2 {
+			t.Errorf("player %s: pages %d, items %d, dated %d, NoDate %v, cost %v; want 2 pages, 4 items, 2 dated by the watch page",
+				name, res.Pages, len(res.Items), res.DateProbes, res.NoDate, cost.ByEndpoint)
+		}
+		// No date on the watch pages either: stop after one page, saying why.
+		vs := dates(20, 3)
+		for i := range vs {
+			vs[i].DateLine = "none"
+		}
+		res, cost = list(t, vs, func(yt *fakeyt.Server) { yt.Handle("player", h) })
+		if res.Pages != 1 || len(res.Items) != 2 || !errors.Is(res.NoDate, errNoDate) || res.ReachedLimit || cost.ByEndpoint["next:date"] != 2 {
+			t.Errorf("player %s, no date line: pages %d, items %d, NoDate %v, cost %v; want 1 page, 2 items, errNoDate, 2 watch pages",
+				name, res.Pages, len(res.Items), res.NoDate, cost.ByEndpoint)
+		}
+	}
+	// One Short without a date (private by now, say) doesn't stop the list:
+	// its neighbour stands in for it.
+	vs := dates(20, 3)
+	vs[1].DateLine = "none"
+	res, _ := list(t, vs, func(yt *fakeyt.Server) { yt.Handle("player", noPlayer["blocked"]) })
+	if res.Pages != 2 || len(res.Items) != 4 || res.NoDate != nil {
+		t.Errorf("one undated Short: pages %d, items %d, NoDate %v; want 2 pages, 4 items", res.Pages, len(res.Items), res.NoDate)
+	}
+	// Watch pages blocked too: the reason is the block, which the queue
+	// doesn't count against the channel, and the neighbours aren't asked.
+	var mu sync.Mutex
+	asked := map[any]bool{}
+	res, _ = list(t, dates(20, 3), func(yt *fakeyt.Server) {
+		yt.Handle("player", noPlayer["blocked"])
+		yt.Handle("next", func(body map[string]any) (int, any) {
+			mu.Lock()
+			defer mu.Unlock()
+			asked[body["videoId"]] = true
+			return 429, map[string]any{}
+		})
+	})
+	if res.Pages != 1 || len(res.Items) != 2 || !errors.Is(res.NoDate, proxypool.ErrParked) || len(asked) != 1 {
+		t.Errorf("all blocked: pages %d, items %d, NoDate %v, asked %v; want 1 page, 2 items, the block, one watch page",
+			res.Pages, len(res.Items), res.NoDate, asked)
+	}
+}
+
 // TestBlockedPlayerNeverStallsTheListing: when the player endpoint is
 // blocked, the Shorts date check gives up at once, later checks are skipped
-// while it rests, and the listing carries on page by page. Before, a blocked
-// check waited for the proxy cooldown (30 minutes or more).
+// while it rests, and the listing carries on page by page with the watch
+// page's dates. Before, a blocked check waited for the proxy cooldown (30
+// minutes or more).
 func TestBlockedPlayerNeverStallsTheListing(t *testing.T) {
 	var vs []fakeyt.FakeVideo
+	recent := time.Now().Add(-24 * time.Hour).Format(time.RFC3339)
 	for i := 0; i < 7; i++ {
-		vs = append(vs, fakeyt.FakeVideo{ID: fmt.Sprintf("fakeS%02d", i), Title: "s", Views: 5, Short: true})
+		vs = append(vs, fakeyt.FakeVideo{ID: fmt.Sprintf("fakeS%02d", i), Title: "s", Views: 5, Short: true, PublishDate: recent})
 	}
 	ch := fakeyt.FakeChannel{ID: chOne, Handle: "@fakeone", Title: "c", Subscribers: "1 subscriber", Videos: vs}
 	yt, col := stickyRig(t, []fakeyt.FakeChannel{ch})

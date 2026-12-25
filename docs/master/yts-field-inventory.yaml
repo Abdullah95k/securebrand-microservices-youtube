@@ -401,12 +401,12 @@ entities:
         present: often
         present_pct: 85
         origin: "InnerTube (scraped web API)"
-        source: "player: microformat.publishDate (date-time, exact); else the listing's relative time ('3 hours ago')"
+        source: "player: microformat.publishDate (date-time, exact); else the listing's relative time ('3 hours ago'); else the watch page's date line (next: dateText)"
         stored_at: "videos.published_at, published_precision_s"
         published_at: "webhook video.relevant .published_at"
         history: "latest"
         personal_data: false
-        notes: "precision_s 0 = exact; 43200 = date only; larger = a relative-time estimate. Only replaced by a more precise value. UTC."
+        notes: "precision_s 0 = exact; 43200 = date only; 86400 = a day, from the date line or a relative time; larger = a relative-time estimate. Only replaced by a more precise value. UTC."
       - name: "published_text"
         meaning: "The date line as shown"
         type: "text"

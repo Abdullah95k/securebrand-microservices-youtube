@@ -315,7 +315,11 @@ type TabResult struct {
 	Pages        int
 	ReachedLimit bool // stopped at maxPages before the window ended
 	Undated      int  // regular videos whose date could not be read
-	DateProbes   int  // player requests made to date an undated page
+	DateProbes   int  // undated pages dated through one of their items
+	// NoDate says why the list stopped before the window ended: a page
+	// without dates (Shorts), and no date to be had for its items either.
+	// The items read up to there, that page included, are in Items.
+	NoDate error
 }
 
 // Tab lists a channel tab, newest first, until items are older than since
@@ -359,15 +363,25 @@ func (c *Collector) Tab(ctx context.Context, channelID, params string, since tim
 			res.Items = append(res.Items, v)
 		}
 		// Shorts carry no date on the tab. When a page with more to come
-		// holds no dated item, the player gives its last item's publish
-		// date (one request per page), so the window still ends the list.
-		// The page that crosses the window is kept whole. No probe on the
-		// last page allowed (the player is the endpoint guarded hardest).
+		// holds no dated item, its last item is asked for its publish date
+		// (one request per page, as a rule), so the window still ends the
+		// list. The page that crosses the window is kept whole. Without a
+		// date the list stops here: going on read a channel's whole history
+		// of Shorts whenever the player was resting after a block. No probe
+		// on the last page allowed (the player is the endpoint guarded
+		// hardest).
 		if !old && dated == 0 && len(l.Videos) > 0 && l.NextToken != "" && res.Pages < maxPages {
-			if at, ok := c.publishedAt(ctx, l.Videos[len(l.Videos)-1].VideoID, cost); ok {
-				res.DateProbes++
-				old = at.Before(since)
+			at, err := c.pageDate(ctx, l.Videos, cost)
+			if ctx.Err() != nil {
+				return res, ctx.Err()
 			}
+			if err != nil {
+				res.NoDate = err
+				c.warn("no date for a page of a channel tab; the list stops there", "page", res.Pages, "err", err)
+				return res, nil
+			}
+			res.DateProbes++
+			old = at.Before(since)
 		}
 		if old || l.NextToken == "" {
 			return res, nil
@@ -378,13 +392,37 @@ func (c *Collector) Tab(ctx context.Context, channelID, params string, since tim
 	return res, nil
 }
 
-// publishedAt reads a video's publish date from the player endpoint.
-func (c *Collector) publishedAt(ctx context.Context, id string, cost *Cost) (time.Time, bool) {
-	r, err := c.playerBestEffort(ctx, cost, "player:date", id, "")
-	if err != nil {
-		return time.Time{}, false
+// dateTries is how many of a page's items are asked for their date: one that
+// is private or gone by now has none, and its neighbours stand in for it.
+const dateTries = 3
+
+// errNoDate: the watch page answered, without a date that could be read.
+var errNoDate = errors.New("the watch page shows no publish date")
+
+// pageDate gives a page of undated items the publish date of its last one:
+// the player's, or the date line of the watch page when the player doesn't
+// answer or says none. The items before it are tried only when the watch page
+// answered without a date; a block or a busy pool would meet them too.
+func (c *Collector) pageDate(ctx context.Context, items []ytparse.VideoItem, cost *Cost) (time.Time, error) {
+	last := len(items) - 1
+	if r, err := c.playerBestEffort(ctx, cost, "player:date", items[last].VideoID, ""); err == nil {
+		if at, ok := parsePublishDate(ytparse.ParsePlayer(r.Data).PublishDate); ok {
+			return at, nil
+		}
 	}
-	return parsePublishDate(ytparse.ParsePlayer(r.Data).PublishDate)
+	for i := last; i >= 0 && i > last-dateTries; i-- {
+		r, err := c.call(ctx, cost, innertube.Next, "next:date", map[string]any{"videoId": items[i].VideoID})
+		if errors.Is(err, innertube.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return time.Time{}, err
+		}
+		if te := ytparse.ParseDate(ytparse.ParseWatch(r.Data).DateText, c.Now()); te.OK {
+			return te.At, nil
+		}
+	}
+	return time.Time{}, errNoDate
 }
 
 // parsePublishDate reads the player's publishDate: a date-time with offset,

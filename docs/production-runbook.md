@@ -356,6 +356,8 @@ What to look at (plan §8.13):
 - `yt_capacity_report_timestamp_seconds`: when the newest capacity plan was made; the `yt_capacity_*` values are from it.
   The alert CapacityPlanStale fires when it is over 2 hours old.
 - `yt_fill_rate` against `yt_fill_rate_baseline`: a big drop means YouTube changed a page.
+  `endpoint="watch", field="date"` is the share of videos whose date line under the title could be read. It stands in for the
+  player's date: near 0, the backfill can't tell where a channel's Shorts leave the window while the player is blocked.
 - `yt_erasure_oldest_pending_seconds` and `yt_suppression_violations`: must stay low and 0.
 
 **Refreshing less often when the IPs are full.** Every hour the scheduler's capacity planner compares what the IPs can do with what

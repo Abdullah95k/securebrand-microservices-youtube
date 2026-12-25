@@ -45,7 +45,7 @@ type ChannelRecord struct {
 	TabPages       int             `json:"tab_pages"`
 	TabLimitHit    bool            `json:"tab_limit_hit"`
 	Undated        int             `json:"undated"`     // regular videos without a readable date
-	DateProbes     int             `json:"date_probes"` // player requests to date Shorts pages
+	DateProbes     int             `json:"date_probes"` // Shorts pages dated through one of their items
 	PostsFound     int             `json:"posts_found"`
 	ListCost       Cost            `json:"list_cost"` // channel + about + tabs + posts
 	Elapsed        time.Duration   `json:"elapsed_ns"`
@@ -145,7 +145,7 @@ func crawlChannel(ctx context.Context, col *Collector, input string, o CrawlOpti
 		}
 		tr, err := col.Tab(ctx, id, t.Params, since, o.MaxTabPages, &rec.ListCost)
 		rec.TabPages += tr.Pages
-		rec.TabLimitHit = rec.TabLimitHit || tr.ReachedLimit
+		rec.TabLimitHit = rec.TabLimitHit || tr.ReachedLimit || tr.NoDate != nil
 		rec.Undated += tr.Undated
 		rec.DateProbes += tr.DateProbes
 		if err != nil {

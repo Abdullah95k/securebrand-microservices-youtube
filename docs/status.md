@@ -1,13 +1,31 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **23 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **25 December 2026** (Iraq time).
 
 ## Where it stands
 
-- **Paused since 15 November; the platform is being rebuilt on one dedicated server (D-090).** yts will start on a fresh,
-  empty PostgreSQL with `worker.replicas: 0` until the server is live. What it needs there is in the answers to the master
-  (17 and 20 December): PostgreSQL over TLS, the image from the platform's registry, the old privacy key restored, the
-  proxy list, and the keywords and channel list imported again.
+- **Collecting again since 23 December, about 04:18 Iraq time (01:18Z), at `7d944e7`,** on the new dedicated server (D-090)
+  with a new, empty database. The server's facts here are the master's reports of 23 and 25 December; yts's session can't see
+  the server.
+  - **Settings:** one worker with `worker.workers=10`, `worker.backfillDays=45` (it covers the pause since 15 November), the
+    YouTube Data API key present.
+  - **Loaded:** the channel lists of tiers A (80) and B (177). At 13:10 on 25 December: 140,650 videos of 257 channels and
+    691,392 comments; no dead jobs, about 0.1 blocks per 1,000 requests.
+  - **Not loaded yet:** tiers C and D, then the 1,632 mention channels, all found by discovery in November, so all with
+    `-added-by discovery` (runbook §21). They wait for the Shorts fault below.
+  - **Known fault, not fixed yet (found 25 December; the fix is proposed to the owner):** the backfill's 45-day limit doesn't
+    hold for Shorts while the player endpoint rests after a block. The Shorts tab has no dates; yts asks the player for them,
+    and without an answer it reads the list to its end (up to 400 pages). A Short first read in that time has no date and
+    counts as new, so it is read again far too often. Tier A had 66,231 older videos waiting, and none of tier B's 177
+    backfills had run; how much of it is this fault is being counted.
+  - **Ten jobs at once make about 17,000 requests an hour,** about a third of what the 40 exits can do (from the pod's CPU, and
+    from November's 12,325 with 7 jobs running). The earlier estimate in `master/yts-ips-discovery-media.md`, 30,000 to 36,000,
+    was too high. 20 is the value to go to after the fix, with the owner's yes.
+  - **Before C and D:** in `ytcollect health`, the overdue work of tiers A and B stays near zero at P0 to P2 and falls at P3.
+    The oldest overdue job of all kinds is not the signal: candidate checks, playlists, profiles and images wait for A and B.
+  - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three
+    other services, so watch their blocks too when `worker.workers` goes up.
+- **Paused from 15 November to 23 December** while the platform was rebuilt.
 - **The owner's decisions of 20 December**, given to the master:
   - (b) "Show the names and all information of all accounts/pages not just codes", replacing the writer-hidden and
     pseudonym rule. yts's events already carried commenters' real IDs, handles, names and pictures; PR 1 adds their

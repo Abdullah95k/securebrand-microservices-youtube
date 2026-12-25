@@ -8,13 +8,24 @@ The current state of the YouTube collector, for the owner and the master session
   with a new, empty database. The server's facts here are the master's reports of 23 and 25 December; yts's session can't see
   the server.
   - **Settings:** one worker with `worker.backfillDays=45` (it covers the pause since 15 November), the YouTube Data API key
-    present, and `worker.workers=20` since 14:31 on 25 December (10 before). Since 15:04 that day it runs `9f869e5` (the Shorts
-    fix and the share for commenters' pictures).
+    present, and `worker.workers=20` since 14:31 on 25 December (10 before). **Since 17:50 that day it runs `ea7e313`** (the
+    picture fix and up to 3 jobs at once for one channel), with `worker.channelJobs=3`, `worker.avatarWorkers=1` and
+    `worker.imagesPerMinute=60`; thumbnails are still held. `9f869e5` before it (from 15:04).
+  - **The first full hour of `ea7e313`** (17:53 to 18:53 on 25 December, the master's counts): 18,398 video and 3,738 comment
+    jobs, nothing refused, the pool's speed at 1, and nothing overdue at P0 to P2 except 9 jobs on three busy channels. The
+    hour from 18:00 had 42,004 requests when it was counted at about 18:53, the most so far.
+    - **Older work (P3) falls, but its job count hides it:** each older video that is read adds a comment job. Videos went from
+      65,381 to 54,327 and comments from 22,146 to 32,272. In time per job (24 December: 1.6 s a video, 6.1 s a comment job),
+      about 183 hours of one job's work are left, 6.5 fewer than an hour before: about 28 hours at that pace.
+    - **Tier B's 177 backfills have still not run,** so its older videos aren't in that count. They come after tier A's.
+    - **An estimate to check: tier A alone will need about 34,000 to 42,000 requests an hour** once its older videos are in the
+      rechecks. The planner counts 37,333 for the 40 exits. It rests on about 1,470 uploads a day (66,233 older videos in 45
+      days). The same sum for videos under two days old gives 5,900 video and 2,900 comment jobs an hour; that hour had about
+      7,300 and 2,800 outside P3. The master has a query for the real uploads.
   - **Everything ran at 10–20% from about 15:15 to 17:11 on 25 December:** a few commenters' pictures that YouTube refuses to
     every address fed the pool brake (the counters at first: 5 image requests blocked, 0 got through on another address).
-    Since 17:11 the pictures are paused (`worker.avatarWorkers: "0"`, the owner's yes in the master's session), and the pool's
-    speed is back at 1, the master reports. They stay paused until the picture fix below (merged as `fd693a1`) is on the
-    server. Nothing was lost; the work ran late.
+    The pictures were paused from 17:11 (`worker.avatarWorkers: "0"`, the owner's yes in the master's session), which brought
+    the pool's speed back to 1, until the picture fix below went live at 17:50. Nothing was lost; the work ran late.
   - **The picture fix (the owner's yes, 25 December: "refused pictures are set aside, they never slow down videos and comments,
     and pictures come at 60 a minute"; no schema or contract change).** Images' refusals no longer feed the brake or the
     quarantine. A picture that three addresses were refused is tried again after a day, then a week, then given up until it
@@ -40,16 +51,20 @@ The current state of the YouTube collector, for the owner and the master session
     the 20 workers for commenters' pictures."** Built: `worker.avatarWorkers` jobs download them first, and take other work when
     none is waiting. Migration `0039` adds one index on `schedule` and nothing else. Runbook §7. The pace of 60 a minute
     (above) came the same day.
-  - **Before C and D:** in `ytcollect health`, tier B's overdue work stays near zero at P0 to P2, and the P3 rows of `video`,
-    `comments` and `post_comments` fall without the two busiest channels. Leave `media` out: those are held thumbnails, which go
-    away for a week without being read. Tier A's P2 is not the signal either: it sits on the two busiest channels (next point).
-  - **The two busiest channels can't catch up:** each channel runs one job at a time, and on 24 December that one job was busy 81%
-    and 63% of the day on them (171 and 162 uploads a day). They hold all of tier A's overdue P0 to P2 (1,484) and 24,279 P3
-    jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** Built: `worker.channelJobs` (3 in the
-    production values, 1 by default); two jobs never work on the same video, post or page. The total of jobs and the pacing are
-    unchanged. Migration `0040` adds one small index on `schedule` and nothing else; with it, taking a job no longer reads the
-    whole queue (12 ms instead of about 100 ms on a test copy of production's size). Commenters are now stored in one fixed
-    order, so two jobs that store the same people never block each other. Runbook §7.
+  - **Before C and D:** in `ytcollect health`, nothing overdue at P0 to P2, tier B's 177 backfills done, and the P3 work of
+    `video`, `comments` and `post_comments` falling. Count that work in time, not in jobs: (videos x 7.7 + comments x 6.1 +
+    post_comments x 2.4) / 3,600 = hours of one job, where 7.7 is a video with the comment job it adds. Leave `media` out: those
+    are held thumbnails, which go away for a week without being read. yts's advice at 19:00 on 25 December: not all of tier C
+    yet. A first 100 of its 628 channels would show how much they upload; that is put to the owner.
+  - **The two busiest channels couldn't catch up:** each channel ran one job at a time, and on 24 December that one job was
+    busy 81% and 63% of the day on them (171 and 162 uploads a day). At about 15:00 on 25 December they held all of tier A's overdue
+    P0 to P2 (1,484) and 24,279 P3 jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** Built:
+    `worker.channelJobs` (3 in the production values, 1 by default); two jobs never work on the same video, post or page. The
+    total of jobs and the pacing are unchanged. Migration `0040` adds one small index on `schedule` and nothing else; with it,
+    taking a job no longer reads the whole queue (12 ms instead of about 100 ms on a test copy of production's size).
+    Commenters are now stored in one fixed order, so two jobs that store the same people never block each other. Runbook §7.
+    - **After its first hour:** their new videos and comments are on time (8 jobs overdue at P0 to P2). Their P3 jobs hadn't
+      gone down yet (24,330); the split by kind will tell whether their older videos are being read.
   - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three
     other services, so watch their blocks too when `worker.workers` goes up.
 - **Paused from 15 November to 23 December** while the platform was rebuilt.

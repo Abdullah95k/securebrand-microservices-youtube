@@ -198,7 +198,9 @@ func listingKind(tab string, it ytparse.VideoItem) ytparse.Kind {
 }
 
 // backfill reads the last Window of uploads from the channel's tabs and
-// queues every video found. It runs once per channel.
+// queues every video found. It runs once per channel; when a tab's dates
+// couldn't be read (phase0.TabResult.NoDate), what was found is queued and
+// the whole backfill runs again later.
 func (s *Service) backfill(ctx context.Context, j queue.Job) (time.Time, error) {
 	ci, listed, err := s.channelInfo(ctx, j.EntityID)
 	if err != nil || !listed || ci.kind != registry.Core {
@@ -218,6 +220,7 @@ func (s *Service) backfill(ctx context.Context, j queue.Job) (time.Time, error) 
 		return time.Time{}, err
 	}
 	found, added := 0, 0
+	var noDate error
 	for _, key := range tabKeys {
 		tab, ok := ch.Channel.Tabs[key]
 		if !ok {
@@ -226,6 +229,9 @@ func (s *Service) backfill(ctx context.Context, j queue.Job) (time.Time, error) 
 		tr, err := s.Fetch.Tab(ctx, j.EntityID, tab.Params, since, maxPages, &cost)
 		if err != nil {
 			return time.Time{}, fmt.Errorf("backfill %s tab: %w", key, err)
+		}
+		if tr.NoDate != nil {
+			noDate = fmt.Errorf("backfill %s tab stopped at page %d, where the window ends is unknown: %w", key, tr.Pages, tr.NoDate)
 		}
 		for _, it := range tr.Items {
 			if it.Published.OK && it.Published.At.Before(since) {
@@ -248,6 +254,9 @@ func (s *Service) backfill(ctx context.Context, j queue.Job) (time.Time, error) 
 				return time.Time{}, err
 			}
 		}
+	}
+	if noDate != nil {
+		return time.Time{}, noDate // not done: the queue tries again, later each time
 	}
 	if _, err := s.Pool.Exec(ctx, `UPDATE channels SET backfill_until = $2, backfill_done_at = $3 WHERE id = $1`,
 		j.EntityID, since, s.now()); err != nil {

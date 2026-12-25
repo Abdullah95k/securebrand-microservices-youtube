@@ -207,6 +207,72 @@ func ParseRelativeTime(text string, now time.Time) TimeEstimate {
 	return te
 }
 
+// arabicMonths are the months' names in YouTube's Arabic interface, both the
+// ones used in Iraq and the Levant and the ones used in the Gulf and Egypt.
+// Keys are normalized by normArabic.
+var arabicMonths = map[string]time.Month{
+	"يناير": time.January, "كانون الثاني": time.January, "فبراير": time.February, "شباط": time.February,
+	"مارس": time.March, "اذار": time.March, "ابريل": time.April, "نيسان": time.April, "مايو": time.May, "ايار": time.May,
+	"يونيو": time.June, "حزيران": time.June, "يوليو": time.July, "تموز": time.July, "اغسطس": time.August, "اب": time.August,
+	"سبتمبر": time.September, "ايلول": time.September, "اكتوبر": time.October, "تشرين الاول": time.October,
+	"نوفمبر": time.November, "تشرين الثاني": time.November, "ديسمبر": time.December, "كانون الاول": time.December,
+}
+
+var englishMonths = map[string]time.Month{
+	"jan": time.January, "feb": time.February, "mar": time.March, "apr": time.April, "may": time.May, "jun": time.June,
+	"jul": time.July, "aug": time.August, "sep": time.September, "oct": time.October, "nov": time.November, "dec": time.December,
+}
+
+var (
+	yearLastRe = regexp.MustCompile(`(?:^|\D)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:\D|$)`)
+	yearHeadRe = regexp.MustCompile(`(?:^|\D)(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})(?:\D|$)`)
+	monthDayRe = regexp.MustCompile(`(?i)\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b`)
+	dayMonthRe = regexp.MustCompile(`(?i)\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(\d{4})\b`)
+	arabicDate = regexp.MustCompile(`(\d{1,2})\s+(كانون الثاني|كانون الاول|تشرين الاول|تشرين الثاني|\p{Arabic}+)\s*[،,]?\s*(\d{4})(?:\D|$)`)
+)
+
+// ParseDate reads the date line under a video: a calendar date ("Oct 3,
+// 2026", "Premiered 3 Oct 2026", "03/10/2026" with the day first as the
+// Arabic interface writes it, "3 تشرين الأول 2026") or a time ago
+// ("Streamed live 5 hours ago"). A calendar date is noon UTC, give or take a
+// day: the line doesn't say the hour. A date to come (a premiere or a stream
+// that is only scheduled) is not a publish date and is not OK.
+func ParseDate(text string, now time.Time) TimeEstimate {
+	if te := ParseRelativeTime(text, now); te.OK {
+		return te
+	}
+	te := TimeEstimate{Text: text}
+	s := normArabic(foldDigits(text))
+	var y, m, d string
+	month := time.Month(0)
+	if g := yearHeadRe.FindStringSubmatch(s); g != nil {
+		y, m, d = g[1], g[2], g[3]
+	} else if g := yearLastRe.FindStringSubmatch(s); g != nil {
+		d, m, y = g[1], g[2], g[3]
+	} else if g := monthDayRe.FindStringSubmatch(s); g != nil {
+		month, d, y = englishMonths[strings.ToLower(g[1])], g[2], g[3]
+	} else if g := dayMonthRe.FindStringSubmatch(s); g != nil {
+		d, month, y = g[1], englishMonths[strings.ToLower(g[2])], g[3]
+	} else if g := arabicDate.FindStringSubmatch(s); g != nil {
+		d, month, y = g[1], arabicMonths[g[2]], g[3]
+	}
+	if m != "" {
+		n, _ := strconv.Atoi(m)
+		month = time.Month(n)
+	}
+	year, _ := strconv.Atoi(y)
+	dayOf, _ := strconv.Atoi(d)
+	at := time.Date(year, month, dayOf, 12, 0, 0, 0, time.UTC)
+	if year < 2005 || at.Month() != month || at.Day() != dayOf || at.After(now.Add(day)) {
+		return te // no date, one that doesn't exist, or one to come
+	}
+	if at.After(now) {
+		at = now
+	}
+	te.At, te.Precision, te.OK = at, day, true
+	return te
+}
+
 // ParseClock reads a duration shown as "12:34" or "1:02:03" into seconds.
 func ParseClock(text string) (int, bool) {
 	s := strings.TrimSpace(foldDigits(text))

@@ -450,6 +450,11 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 	if v.HasPlayer && live != "live" && live != "upcoming" {
 		w.Fill.Observe("player", "length", v.Player.LengthSec > 0)
 	}
+	var dateLine ytparse.TimeEstimate
+	if v.Watch.DateText != "" && live != "upcoming" { // that line says when it will start
+		dateLine = ytparse.ParseDate(v.Watch.DateText, now)
+		w.Fill.Observe("watch", "date", dateLine.OK)
+	}
 	var published *time.Time
 	var precision *int
 	if t, p, ok := parsePublish(v.Player.PublishDate); ok {
@@ -459,6 +464,12 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 	} else if v.PublishedEst.OK {
 		published = &v.PublishedEst.At
 		s := int(v.PublishedEst.Precision / time.Second)
+		precision = &s
+	} else if dateLine.OK {
+		// A Short has no date in its channel's list. Without the player's,
+		// it had none at all, and counted as new at every reading.
+		published = &dateLine.At
+		s := int(dateLine.Precision / time.Second)
 		precision = &s
 	}
 	if published != nil {

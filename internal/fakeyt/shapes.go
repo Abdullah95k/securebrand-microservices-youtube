@@ -3,6 +3,7 @@ package fakeyt
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Builders for generated responses in the shapes the parsers read (see
@@ -60,6 +61,7 @@ type FakeVideo struct {
 	Comments    []FakeComment
 	CommentsTxt string           // displayed count, e.g. "12"
 	PublishDate string           // player publishDate (RFC 3339); a fixed date when empty
+	DateLine    string           // the watch page's date line; PublishDate's day when empty, none when "none"
 	Suggested   []FakeSuggestion // the watch page's side list
 }
 
@@ -272,7 +274,7 @@ func Watch(c FakeChannel, v FakeVideo) M {
 	return M{
 		"currentVideoEndpoint": M{"watchEndpoint": M{"videoId": v.ID}},
 		"contents": M{"twoColumnWatchNextResults": M{"results": M{"results": M{"contents": A{
-			M{"videoPrimaryInfoRenderer": M{"title": M{"runs": A{M{"text": v.Title}}}, "dateText": M{"simpleText": "Oct 3, 2026"},
+			M{"videoPrimaryInfoRenderer": M{"title": M{"runs": A{M{"text": v.Title}}}, "dateText": M{"simpleText": dateLine(v)},
 				"viewCount": M{"videoViewCountRenderer": M{"viewCount": M{"simpleText": fmt.Sprintf("%d views", v.Views)}, "originalViewCount": fmt.Sprint(v.Views)}},
 				"videoActions": M{"menuRenderer": M{"topLevelButtons": A{M{"segmentedLikeDislikeButtonViewModel": M{"likeButtonViewModel": M{"likeButtonViewModel": M{"toggleButtonViewModel": M{"toggleButtonViewModel": M{"defaultButtonViewModel": M{"buttonViewModel": M{
 					"title": fmt.Sprint(v.Likes), "accessibilityText": fmt.Sprintf("like this video along with %d other people", v.Likes),
@@ -285,6 +287,20 @@ func Watch(c FakeChannel, v FakeVideo) M {
 		"engagementPanels": A{M{"engagementPanelSectionListRenderer": M{"panelIdentifier": "engagement-panel-comments-section",
 			"header": M{"engagementPanelTitleHeaderRenderer": M{"contextualInfo": M{"runs": A{M{"text": v.CommentsTxt}}}}}}}},
 	}
+}
+
+func dateLine(v FakeVideo) string {
+	if v.DateLine == "none" {
+		return ""
+	}
+	if v.DateLine != "" {
+		return v.DateLine
+	}
+	at, err := time.Parse(time.RFC3339, publishDate(v))
+	if err != nil {
+		return ""
+	}
+	return at.Format("Jan 2, 2006")
 }
 
 func publishDate(v FakeVideo) string {

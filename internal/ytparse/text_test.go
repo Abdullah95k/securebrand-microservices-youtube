@@ -125,3 +125,43 @@ func TestParseClock(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDate(t *testing.T) {
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	for _, in := range []string{
+		"Oct 3, 2026", "October 3, 2026", "Premiered Oct 3, 2026", "Streamed live on Oct 3, 2026", "3 Oct 2026", "2026-10-03",
+		// The Arabic interface: the day first, with direction marks and either
+		// kind of digits, and both sets of month names.
+		"03\u200f/10\u200f/2026", "٠٣\u200f/١٠\u200f/٢٠٢٦", "تم العرض لأول مرة في 03\u200f/10\u200f/2026", "3 أكتوبر 2026",
+		"3 تشرين الأول 2026", "٣ تشرين الأول، ٢٠٢٦", "تم بثه مباشرة في 3 أكتوبر 2026",
+	} {
+		te := ParseDate(in, now)
+		if want := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC); !te.OK || !te.At.Equal(want) || te.Precision != day || te.Text != in {
+			t.Errorf("ParseDate(%q) = %v ±%v ok=%v; want %v ±1 day", in, te.At, te.Precision, te.OK, want)
+		}
+	}
+	// Every Arabic month name, on the 15th.
+	for i, names := range [][]string{{"يناير", "كانون الثاني"}, {"فبراير", "شباط"}, {"مارس", "آذار"}, {"أبريل", "نيسان"}, {"مايو", "أيار"},
+		{"يونيو", "حزيران"}, {"يوليو", "تموز"}, {"أغسطس", "آب"}, {"سبتمبر", "أيلول"}, {"أكتوبر", "تشرين الأول"}, {"نوفمبر", "تشرين الثاني"},
+		{"ديسمبر", "كانون الأول"}} {
+		for _, n := range names {
+			if te := ParseDate("15 "+n+" 2025", now); !te.OK || te.At.Month() != time.Month(i+1) || te.At.Day() != 15 || te.At.Year() != 2025 {
+				t.Errorf("month %q read as %v ok=%v; want month %d", n, te.At, te.OK, i+1)
+			}
+		}
+	}
+	// A time ago keeps its own precision.
+	if te := ParseDate("Streamed live 5 hours ago", now); !te.OK || now.Sub(te.At) != 5*time.Hour || te.Precision != time.Hour {
+		t.Errorf("a time ago: %+v", te)
+	}
+	// Today's date is not in the future.
+	if te := ParseDate("Dec 25, 2026", now); !te.OK || !te.At.Equal(now) {
+		t.Errorf("today: %+v; want now", te)
+	}
+	// No date, one that doesn't exist, or one still to come.
+	for _, in := range []string{"", "1,234 views", "31/02/2026", "10/25/2026", "3 شيء 2026", "Scheduled for Jan 5, 2027", "05/01/2027", "Oct 3, 1999"} {
+		if te := ParseDate(in, now); te.OK {
+			t.Errorf("ParseDate(%q) = %v; want no date", in, te.At)
+		}
+	}
+}

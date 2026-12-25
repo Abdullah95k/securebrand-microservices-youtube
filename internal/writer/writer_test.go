@@ -204,6 +204,26 @@ func TestVideosRelevancePrecisionAndSuppression(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM video_snapshots WHERE video_id = 'fakeVIDw01'`); n != 2 {
 		t.Errorf("want 2 snapshots, got %d", n)
 	}
+	// The watch page's date line is used only when nothing else gives a
+	// date, and never for a stream that hasn't started.
+	line := r.now.Add(-20 * 24 * time.Hour)
+	est := ytparse.TimeEstimate{At: r.now.Add(-19 * 24 * time.Hour), Precision: 7 * 24 * time.Hour, OK: true}
+	for _, tc := range []struct {
+		id   string
+		kind ytparse.Kind
+		est  ytparse.TimeEstimate
+		prec int // -1: no date
+	}{{"fakeVIDd1", ytparse.KindShort, ytparse.TimeEstimate{}, 86400}, {"fakeVIDd2", ytparse.KindVideo, est, 7 * 86400},
+		{"fakeVIDd3", ytparse.KindUpcoming, ytparse.TimeEstimate{}, -1}} {
+		if _, err := r.w.Video(ctx, writer.Video{ID: tc.id, ChannelID: ch, ListingKind: tc.kind, PublishedEst: tc.est,
+			Watch: ytparse.WatchInfo{Title: "t", DateText: line.Format("Jan 2, 2006")}}); err != nil {
+			t.Fatal(err)
+		}
+		if n := r.count(t, `SELECT count(*) FROM videos WHERE id = $1 AND COALESCE(published_precision_s, -1) = $2
+			AND (published_at IS NULL) = ($2 = -1)`, tc.id, tc.prec); n != 1 {
+			t.Errorf("%s (%s): want precision %d (-1: no date)", tc.id, tc.kind, tc.prec)
+		}
+	}
 	// Erased videos are never written.
 	if err := r.sup.Add(ctx, r.pool, privacy.Video, "fakeVIDw02", "erasure request", nil); err != nil {
 		t.Fatal(err)

@@ -2,6 +2,8 @@ package collect_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/writer"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
 
 const chID = "UCfakeCOLLECT00000000001"
@@ -155,6 +158,84 @@ func TestAddByHandleBackfillsAndCollectsVideos(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM channel_inputs WHERE input = '@fakecollect' AND channel_id = $1`, chID); n != 1 {
 		t.Error("the input should record what it resolved to")
+	}
+}
+
+// The backfill of a channel whose Shorts can't be dated is not done: what it
+// read is kept and queued, the other tabs are read, and the job waits for
+// another try, without counting a block against the channel. Before, it took
+// every Short the channel has. With the dates back it ends at the window.
+func TestBackfillWaitsForTheShortsDates(t *testing.T) {
+	ch := fakeyt.FakeChannel{ID: chID, Handle: "@fakecollect", Title: "c", Subscribers: "25K subscribers"}
+	ch.Videos = append(ch.Videos, fakeyt.FakeVideo{ID: "fakeBFvid", Title: "v", Ago: "2 days ago", LengthSec: 60, CommentsTxt: "0"})
+	for i := 0; i < 20; i++ { // one every 10 days
+		ch.Videos = append(ch.Videos, fakeyt.FakeVideo{ID: fmt.Sprintf("fakeBFs%02d", i), Title: "s", Short: true, LengthSec: 30, CommentsTxt: "0",
+			PublishDate: time.Now().Add(-time.Duration(i*10+1) * 24 * time.Hour).Format(time.RFC3339)})
+	}
+	r := newRig(t, []fakeyt.FakeChannel{ch})
+	r.svc.Window = 45 * 24 * time.Hour
+	ctx := context.Background()
+	if err := registry.List(ctx, r.pool, r.sup, chID, registry.Input{Input: chID, Tier: policy.A}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := func(map[string]any) (int, any) { return 429, map[string]any{} }
+	r.yt.Handle("player", blocked)
+	r.yt.Handle("next", blocked)
+	run := r.svc.Handlers()[queue.KindBackfill]
+	job := queue.Job{Kind: queue.KindBackfill, EntityID: chID, ChannelID: chID}
+	_, err := run(ctx, job)
+	if err == nil || !errors.Is(err, proxypool.ErrParked) || !worker.Systemic(err) {
+		t.Fatalf("err %v; want the block, which doesn't count against the channel", err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM channels WHERE id = $1 AND backfill_done_at IS NOT NULL`, chID); n != 0 {
+		t.Error("the backfill must not be done")
+	}
+	if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'video' AND priority = 3`); n != 3 {
+		t.Errorf("%d videos queued; want the video and the first page's 2 Shorts", n)
+	}
+	// The exits rest after the block, so the second try has its own.
+	r2 := newRig(t, []fakeyt.FakeChannel{ch})
+	r2.yt.Handle("player", blocked)
+	r2.svc.Pool, r2.svc.Write.Pool, r2.svc.Window = r.pool, r.pool, r.svc.Window
+	if _, err := r2.svc.Handlers()[queue.KindBackfill](ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	// Days 1, 11, 21, 31, 41 are inside; the page that crosses is kept whole.
+	if n := r.count(t, `SELECT count(*) FROM videos WHERE kind = 'short'`); n != 6 {
+		t.Errorf("%d Shorts stored; want the 5 inside the window and the rest of the last page", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM channels WHERE id = $1 AND backfill_done_at IS NOT NULL`, chID); n != 1 {
+		t.Error("the backfill should be done")
+	}
+}
+
+// A Short's list has no date. When the player gives none either, the watch
+// page's date line does, so an old Short isn't read again as a new one.
+func TestShortDatedByTheWatchPage(t *testing.T) {
+	ch := fakeyt.FakeChannel{ID: chID, Handle: "@fakecollect", Title: "c", Subscribers: "25K subscribers", Videos: []fakeyt.FakeVideo{
+		{ID: "fakeWDs1", Title: "s", Short: true, LengthSec: 30, CommentsTxt: "1", PublishDate: time.Now().Add(-100 * 24 * time.Hour).Format(time.RFC3339)}}}
+	r := newRig(t, []fakeyt.FakeChannel{ch})
+	ctx := context.Background()
+	if err := registry.List(ctx, r.pool, r.sup, chID, registry.Input{Input: chID, Tier: policy.A}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Write.Listed(ctx, chID, ytparse.VideoItem{VideoID: "fakeWDs1", Title: "s", Kind: ytparse.KindShort}); err != nil {
+		t.Fatal(err)
+	}
+	r.yt.Handle("player", func(map[string]any) (int, any) { return 429, map[string]any{} })
+	next, err := r.svc.Handlers()[queue.KindVideo](ctx, queue.Job{Kind: queue.KindVideo, EntityID: "fakeWDs1", ChannelID: chID, Priority: queue.P3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM videos WHERE id = 'fakeWDs1' AND kind = 'short' AND published_precision_s = 86400
+		AND published_at BETWEEN now() - interval '102 days' AND now() - interval '98 days'`); n != 1 {
+		t.Error("the Short should have the watch page's date, give or take a day")
+	}
+	if d := time.Until(next); d < 6*24*time.Hour {
+		t.Errorf("next reading in %v; want a 100-day-old video's pace (a week)", d)
+	}
+	if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'comments' AND entity_id = 'fakeWDs1' AND priority = 3`); n != 1 {
+		t.Error("its comments are an old video's (P3), not a new one's")
 	}
 }
 

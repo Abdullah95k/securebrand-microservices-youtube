@@ -22,7 +22,7 @@ type WatchInfo struct {
 	ChannelName   string
 	Views         Count
 	Likes         Count
-	DateText      string // "Oct 3, 2026" / "Streamed live on …"; kept as text
+	DateText      string // "Oct 3, 2026" / "Streamed live on …"; kept as text (ParseDate reads it)
 	Chapters      []Chapter
 	CommentsToken string // opens the comment section
 	CommentCount  Count

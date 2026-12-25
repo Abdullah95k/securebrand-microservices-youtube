@@ -211,6 +211,9 @@ jobs:
           grep -q -- '-avatar-workers=1$' out/production.yaml || { echo "production must keep a job for commenters' pictures"; exit 1; }
           grep -q -- '-images-per-minute=60$' out/production.yaml || { echo "production must pace images at 60 a minute"; exit 1; }
           grep -q -- '-images-per-minute=60$' out/scheduler-paused.yaml || { echo "worker.imagesPerMinute must be 60 by default"; exit 1; }
+          # The owner, 25 December: up to 3 jobs at once for one channel in production; one by default.
+          grep -q -- '-channel-jobs=3$' out/production.yaml || { echo "production must allow 3 jobs at once for one channel"; exit 1; }
+          grep -q -- '-channel-jobs=1$' out/scheduler-paused.yaml || { echo "worker.channelJobs must be 1 by default"; exit 1; }
           grep -q -- '-avatar-workers=0$' out/scheduler-paused.yaml || { echo "worker.avatarWorkers must be 0 by default"; exit 1; }
           grep -q -- '-fb-daily=-1' out/everything.yaml || { echo "fbDiscovery.dailyLimit=-1 did not reach the scheduler"; exit 1; }
           # The shared keyword list (contracts v1.5.0): production mounts the Secret keyword-list, optional, read-only, at the
@@ -232,6 +235,7 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set worker.replicas=2
           refuses --set image.repository=registry.invalid/yts --set scheduler.replicas=2
           refuses --set image.repository=registry.invalid/yts --set worker.workers=20 --set worker.avatarWorkers=20
+          refuses --set image.repository=registry.invalid/yts --set worker.channelJobs=0
           refuses --set image.repository=registry.invalid/yts --set storage.raw.enabled=true --set storage.raw.fromPlatformCredentials=false
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true --set websub.callback=http://push.invalid/websub --set websub.ingress.enabled=true

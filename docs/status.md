@@ -12,7 +12,7 @@ The current state of the YouTube collector, for the owner and the master session
     fix and the share for commenters' pictures).
   - **Everything ran at 10–15% from about 15:15 on 25 December:** five commenters' pictures that YouTube refuses to every
     address fed the pool brake (the counters: 5 image requests blocked, 0 got through on another address). The master pauses
-    the pictures (`worker.avatarWorkers: "0"`) until the picture fix below is live. Nothing was lost; the work ran late.
+    the pictures (`worker.avatarWorkers: "0"`) until the picture fix below (merged as `fd693a1`) is live. Nothing was lost; the work ran late.
   - **The picture fix (the owner's yes, 25 December: "refused pictures are set aside, they never slow down videos and comments,
     and pictures come at 60 a minute"; no schema or contract change).** Images' refusals no longer feed the brake or the
     quarantine. A picture that three addresses were refused is tried again after a day, then a week, then given up until it
@@ -43,7 +43,11 @@ The current state of the YouTube collector, for the owner and the master session
     away for a week without being read. Tier A's P2 is not the signal either: it sits on the two busiest channels (next point).
   - **The two busiest channels can't catch up:** each channel runs one job at a time, and on 24 December that one job was busy 81%
     and 63% of the day on them (171 and 162 uploads a day). They hold all of tier A's overdue P0 to P2 (1,484) and 24,279 P3
-    jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** It is built next, as a setting.
+    jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** Built: `worker.channelJobs` (3 in the
+    production values, 1 by default); two jobs never work on the same video, post or page. The total of jobs and the pacing are
+    unchanged. Migration `0040` adds one small index on `schedule` and nothing else; with it, taking a job no longer reads the
+    whole queue (12 ms instead of about 100 ms on a test copy of production's size). Commenters are now stored in one fixed
+    order, so two jobs that store the same people never block each other. Runbook §7.
   - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three
     other services, so watch their blocks too when `worker.workers` goes up.
 - **Paused from 15 November to 23 December** while the platform was rebuilt.

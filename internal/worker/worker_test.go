@@ -294,6 +294,39 @@ func TestWorkerPausedTakesNoJobs(t *testing.T) {
 	}
 }
 
+// The worker keeps to ChannelJobs jobs of one channel at once.
+func TestWorkerChannelJobs(t *testing.T) {
+	for limit, want := range map[int]int32{0: 1, 3: 3} {
+		pool := dbtest.New(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		for i := range 12 {
+			if err := queue.Put(ctx, pool, "video", fmt.Sprintf("fakeV%02d", i), "UCfakeA", queue.P2, time.Now().Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var running, most, ran atomic.Int32
+		w := &worker.Worker{Pool: pool, Owner: "test", Concurrency: 8, ChannelJobs: limit, Idle: 5 * time.Millisecond, Lease: time.Minute,
+			Handlers: map[string]worker.Handler{"video": func(context.Context, queue.Job) (time.Time, error) {
+				n := running.Add(1)
+				for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+				}
+				time.Sleep(30 * time.Millisecond)
+				running.Add(-1)
+				if ran.Add(1) == 12 {
+					cancel()
+				}
+				return time.Time{}, nil
+			}}}
+		if err := w.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		if ran.Load() != 12 || most.Load() != want {
+			t.Errorf("limit %d: %d of 12 jobs ran, up to %d at once; want %d", limit, ran.Load(), most.Load(), want)
+		}
+	}
+}
+
 // A kind that rests (images after several refusals) keeps its place, also in
 // the share for commenters' pictures; the other kinds go on.
 func TestWorkerRestingKindWaits(t *testing.T) {

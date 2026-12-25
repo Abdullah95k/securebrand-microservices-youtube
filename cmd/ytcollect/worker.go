@@ -88,6 +88,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	interval := fs.Duration("interval", 4*time.Second, "minimum gap between requests on one proxy IP (Phase 0 E1 measures the safe value)")
 	workers := fs.Int("workers", 10, "jobs at the same time")
 	avatarWorkers := fs.Int("avatar-workers", 0, "how many of -workers download commenters' profile pictures while any are waiting, before other work; with none waiting they do other work (0: pictures wait until nothing else is due)")
+	channelJobs := fs.Int("channel-jobs", 1, "most jobs at the same time for one channel, each on a video, post or page of its own")
 	imagesPerMinute := fs.Int("images-per-minute", 60, "most images (thumbnails, avatars, commenters' and posts' pictures) downloaded a minute, over all proxy IPs together (0: only each IP's own gap)")
 	noPlayer := fs.Bool("no-player", false, "skip the player endpoint (tags, category)")
 	commentCap := fs.Int("comment-cap", comments.DefaultCap, "most comments the first read of a video takes; capped videos are flagged partial")
@@ -108,6 +109,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if *avatarWorkers < 0 || *avatarWorkers > 0 && *avatarWorkers >= *workers {
 		return fmt.Errorf("-avatar-workers must be 0 or more and below -workers (%d), not %d", *workers, *avatarWorkers)
+	}
+	if *channelJobs < 1 {
+		return fmt.Errorf("-channel-jobs must be 1 or more, not %d", *channelJobs)
 	}
 	if *imagesPerMinute < 0 {
 		return fmt.Errorf("-images-per-minute must be 0 or more, not %d", *imagesPerMinute)
@@ -329,7 +333,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		}
 	}()
 	w := &worker.Worker{Pool: pool, Owner: owner, Handlers: handlers, OnResult: monitor.Jobs(reg), OnDead: monitor.Dead(reg),
-		Concurrency: *workers, AvatarShare: *avatarWorkers, Lease: 15 * time.Minute, Drain: *drain, Log: log,
+		Concurrency: *workers, AvatarShare: *avatarWorkers, ChannelJobs: *channelJobs, Lease: 15 * time.Minute, Drain: *drain, Log: log,
 		// With every IP quarantined, jobs wait in the queue instead of
 		// failing (they would be pushed back by up to 6 hours each time).
 		Paused: func() string {
@@ -342,7 +346,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		// everything else goes on.
 		Resting: func(kind string) bool { return kind == queue.KindMedia && pp.ImagesStopped() }}
 	log.Info("worker running", "proxies", len(proxies), "interval", interval.String(), "workers", *workers, "avatar_workers", *avatarWorkers,
-		"images_per_minute", *imagesPerMinute, "push", wsCfg.Enabled(),
+		"channel_jobs", *channelJobs, "images_per_minute", *imagesPerMinute, "push", wsCfg.Enabled(),
 		"raw_responses", raw != nil)
 	return w.Run(ctx)
 }

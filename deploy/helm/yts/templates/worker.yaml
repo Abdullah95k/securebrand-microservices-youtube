@@ -6,6 +6,9 @@
 {{- if and (gt (int .Values.worker.avatarWorkers) 0) (ge (int .Values.worker.avatarWorkers) (int .Values.worker.workers)) -}}
 {{- fail "worker.avatarWorkers must be below worker.workers: the rest of the jobs do all other work" -}}
 {{- end }}
+{{- if lt (int .Values.worker.channelJobs) 1 -}}
+{{- fail "worker.channelJobs must be 1 or more: with 0 no channel's jobs would run" -}}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,6 +48,7 @@ spec:
             - -workers={{ .Values.worker.workers }}
             - -avatar-workers={{ .Values.worker.avatarWorkers }}
             - -images-per-minute={{ .Values.worker.imagesPerMinute }}
+            - -channel-jobs={{ .Values.worker.channelJobs }}
             - -suggested-daily={{ .Values.worker.suggestedDaily }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}

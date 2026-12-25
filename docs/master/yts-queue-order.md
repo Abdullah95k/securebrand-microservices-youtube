@@ -114,7 +114,8 @@ What it means:
 ## Left for later
 
 - **More than one job at a time for an A or B channel**, so a channel with hundreds of waiting jobs drains faster. Not
-  needed until there is room to reach them. I will come back to it if the numbers show it.
+  needed until there is room to reach them. I will come back to it if the numbers show it. **They did on 25 December, and the
+  owner said yes: up to 3 jobs at once for one channel** (`worker.channelJobs`, runbook §7).
 - **Images (86,000 waiting, including the thumbnails, avatars and banners analysis is waiting for) and commenter profiles
   (339,000)** run only in spare time, and there is none. Only more IPs or fewer comment rechecks free it. That is the IP
   decision after tonight's 24-hour capacity plan (about 02:56 Iraq time on 12 November).

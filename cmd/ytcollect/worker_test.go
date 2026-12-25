@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+// At least one job per channel: none would stop the channels' work.
+func TestChannelJobs(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{"-channel-jobs=1": false, "-channel-jobs=3": false, "-channel-jobs=0": true, "-channel-jobs=-1": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%s: started without a proxy list", args)
+		}
+		if got := strings.Contains(err.Error(), "-channel-jobs"); got != refused {
+			t.Errorf("%s: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
 // A negative pace for images is refused; 0 lifts it.
 func TestImagesPerMinute(t *testing.T) {
 	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")

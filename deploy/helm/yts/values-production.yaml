@@ -59,6 +59,10 @@ worker:
   # the pace.
   avatarWorkers: 1
   imagesPerMinute: 60
+  # The owner, 25 December: "up to 3 jobs at once for one channel". The two
+  # busiest channels (about 170 uploads a day) can't be kept up to date one
+  # job at a time.
+  channelJobs: 3
   drain: 20s
   # The pilot starts with 7 days of past uploads per channel (REQ-010 fix
   # 11); raise to 365 after it.

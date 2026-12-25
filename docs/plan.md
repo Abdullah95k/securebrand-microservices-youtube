@@ -736,7 +736,7 @@ hub limits us, RSS intervals are tightened automatically.
 - **Rate limits:**
   - per IP: a token bucket at the measured pace, with random gaps;
   - per subnet and per endpoint type: caps;
-  - per channel: one job at a time;
+  - per channel: one job at a time by default, up to 3 in production (the owner, 25 December 2026), never two on the same item;
   - global: a speed multiplier driven by the pool brake.
 - **Retries:**
 

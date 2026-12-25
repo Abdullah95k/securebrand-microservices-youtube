@@ -18,10 +18,26 @@ The current state of the YouTube collector, for the owner and the master session
       65,381 to 54,327 and comments from 22,146 to 32,272. In time per job (24 December: 1.6 s a video, 6.1 s a comment job),
       about 183 hours of one job's work are left, 6.5 fewer than an hour before: about 28 hours at that pace.
     - **Tier B's 177 backfills have still not run,** so its older videos aren't in that count. They come after tier A's.
-    - **An estimate to check: tier A alone will need about 34,000 to 42,000 requests an hour** once its older videos are in the
-      rechecks. The planner counts 37,333 for the 40 exits. It rests on about 1,470 uploads a day (66,233 older videos in 45
-      days). The same sum for videos under two days old gives 5,900 video and 2,900 comment jobs an hour; that hour had about
-      7,300 and 2,800 outside P3. The master has a query for the real uploads.
+    - **Do 40 exits carry tiers A and B?** Only just, without room to catch up after a bad hour (yts's estimate at 20:00 on
+      25 December; it replaces the 34,000 to 42,000 for tier A given here at 19:00). The master counted 1,383 uploads in 24
+      hours in tier A and 922 in tier B. At the requests per job measured on 24 December (a video 1.06, a comment check 3.26, a
+      full re-read 10.1), a video costs about 540 requests in its first 30 days in tier A and 230 in tier B.
+
+      | Requests an hour, once the older videos are in the rechecks | As it is | With one page for both (below) |
+      |---|---|---|
+      | Tier A | 30,900 | 25,400 |
+      | Tier B | 8,700 | 7,200 |
+      | Feeds, tabs, posts, searches, candidates | 1,800 | 1,800 |
+      | Pictures at 60 a minute | 3,600 | 3,600 |
+      | Together | 45,000 | 38,000 |
+      | Exits at the planner's 70% | 48 | 41 |
+      | Jobs busy, of the 19 for videos and comments | 19 | 16 |
+
+      40 exits make 37,333 at 70% and 53,333 at the very most. Tier C adds about 3 exits for each upload a day per channel. The
+      weekly and monthly rechecks of videos up to a year old add 7 to 9 exits over the coming year.
+    - **Proposed to the owner, not built: one page for both.** A comment check opens the video's page first, and that page has
+      the views, likes and comment count a video reading asks for again. Using it saves up to 7,100 requests an hour, and loses
+      nothing. No chart setting lowers tiers A and B today: the planner slows only C, D and M.
   - **Everything ran at 10–20% from about 15:15 to 17:11 on 25 December:** a few commenters' pictures that YouTube refuses to
     every address fed the pool brake (the counters at first: 5 image requests blocked, 0 got through on another address).
     The pictures were paused from 17:11 (`worker.avatarWorkers: "0"`, the owner's yes in the master's session), which brought
@@ -54,8 +70,8 @@ The current state of the YouTube collector, for the owner and the master session
   - **Before C and D:** in `ytcollect health`, nothing overdue at P0 to P2, tier B's 177 backfills done, and the P3 work of
     `video`, `comments` and `post_comments` falling. Count that work in time, not in jobs: (videos x 7.7 + comments x 6.1 +
     post_comments x 2.4) / 3,600 = hours of one job, where 7.7 is a video with the comment job it adds. Leave `media` out: those
-    are held thumbnails, which go away for a week without being read. yts's advice at 19:00 on 25 December: not all of tier C
-    yet. A first 100 of its 628 channels would show how much they upload; that is put to the owner.
+    are held thumbnails, which go away for a week without being read. Then 100 typical ones of tier C's 628
+    channels first, and the rest after a day's count of their uploads (settled with the master on 25 December).
   - **The two busiest channels couldn't catch up:** each channel ran one job at a time, and on 24 December that one job was
     busy 81% and 63% of the day on them (171 and 162 uploads a day). At about 15:00 on 25 December they held all of tier A's overdue
     P0 to P2 (1,484) and 24,279 P3 jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** Built:
@@ -63,8 +79,9 @@ The current state of the YouTube collector, for the owner and the master session
     total of jobs and the pacing are unchanged. Migration `0040` adds one small index on `schedule` and nothing else; with it,
     taking a job no longer reads the whole queue (12 ms instead of about 100 ms on a test copy of production's size).
     Commenters are now stored in one fixed order, so two jobs that store the same people never block each other. Runbook §7.
-    - **After its first hour:** their new videos and comments are on time (8 jobs overdue at P0 to P2). Their P3 jobs hadn't
-      gone down yet (24,330); the split by kind will tell whether their older videos are being read.
+    - **After two hours:** their new videos and comments are on time (8 jobs overdue at P0 to P2 at 18:53). Their older work hadn't moved
+      at 19:51: 21,931 videos and 2,284 comment jobs. Within P3 the oldest due goes first, and theirs probably came after other
+      channels'. Three jobs are enough for them: once caught up they keep about 1.9 and 1.8 busy.
   - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three
     other services, so watch their blocks too when `worker.workers` goes up.
 - **Paused from 15 November to 23 December** while the platform was rebuilt.

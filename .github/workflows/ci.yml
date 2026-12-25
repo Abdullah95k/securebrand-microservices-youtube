@@ -207,6 +207,9 @@ jobs:
           if grep -q '^kind: Ingress' out/production.yaml; then echo "no public route in values-production.yaml until the address exists"; exit 1; fi
           grep -q -- '-suggested-daily=-1' out/everything.yaml || { echo "worker.suggestedDaily=-1 did not reach the worker"; exit 1; }
           grep -q -- '-suggested-daily=-1' out/production.yaml || { echo "production has no daily cap on suggested videos (D-008, D-092)"; exit 1; }
+          # The owner, 25 December: 3 of the jobs download commenters' pictures; off by default.
+          grep -q -- '-avatar-workers=3$' out/production.yaml || { echo "production must keep 3 jobs for commenters' pictures"; exit 1; }
+          grep -q -- '-avatar-workers=0$' out/scheduler-paused.yaml || { echo "worker.avatarWorkers must be 0 by default"; exit 1; }
           grep -q -- '-fb-daily=-1' out/everything.yaml || { echo "fbDiscovery.dailyLimit=-1 did not reach the scheduler"; exit 1; }
           # The shared keyword list (contracts v1.5.0): production mounts the Secret keyword-list, optional, read-only, at the
           # scheduler's default path; without the value there is no mount.
@@ -226,6 +229,7 @@ jobs:
           refuses() { if helm template yts deploy/helm/yts "$@" >/dev/null 2>&1; then echo "rendered, but must refuse: $*"; exit 1; fi; }
           refuses --set image.repository=registry.invalid/yts --set worker.replicas=2
           refuses --set image.repository=registry.invalid/yts --set scheduler.replicas=2
+          refuses --set image.repository=registry.invalid/yts --set worker.workers=20 --set worker.avatarWorkers=20
           refuses --set image.repository=registry.invalid/yts --set storage.raw.enabled=true --set storage.raw.fromPlatformCredentials=false
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true --set websub.callback=http://push.invalid/websub --set websub.ingress.enabled=true

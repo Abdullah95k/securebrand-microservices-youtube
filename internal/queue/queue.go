@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -110,12 +111,48 @@ func Now(ctx context.Context, q db.Querier, kind, id, channelID string, prio int
 	return Put(ctx, q, kind, id, channelID, prio, time.Now())
 }
 
+// dueJobs selects the due jobs that nobody runs, of channels no other job
+// is reading; Lease and LeaseAuthorAvatars add which ones, and the order.
+const dueJobs = `SELECT kind, entity_id, COALESCE(channel_id, ''), priority, due_at, attempts
+	FROM schedule s
+	WHERE due_at <= now() AND dead_at IS NULL
+	  AND (lease_until IS NULL OR lease_until < now())
+	  AND (channel_id IS NULL OR NOT EXISTS (
+	        SELECT 1 FROM schedule b WHERE b.channel_id = s.channel_id AND b.lease_until >= now()))`
+
 // Lease takes up to n due jobs of the given kinds (all kinds when empty),
 // for the lease duration: highest priority first; within a priority, tier
 // A's jobs, then tier B's, then the rest (the owner, D-052: tier_rank,
 // which migration 18's triggers keep in step with the channel's tier);
 // then oldest due first.
 func Lease(ctx context.Context, pool *pgxpool.Pool, owner string, kinds []string, n int, lease time.Duration) ([]Job, error) {
+	return take(ctx, pool, owner, n, lease, dueJobs+`
+		AND ($2::text[] IS NULL OR cardinality($2::text[]) = 0 OR kind = ANY($2))
+		ORDER BY priority, tier_rank, due_at`, kinds)
+}
+
+// authorAvatar starts the entity ID of a commenter's profile picture's job
+// (kind media; media.JobID).
+const authorAvatar = "author_avatar:"
+
+// IsAuthorAvatar reports whether j downloads a commenter's profile picture.
+func IsAuthorAvatar(j Job) bool {
+	return j.Kind == KindMedia && strings.HasPrefix(j.EntityID, authorAvatar)
+}
+
+// LeaseAuthorAvatars takes up to n due downloads of commenters' profile
+// pictures, oldest due first, whatever else waits (the worker's share for
+// them). Its condition is the one of migration 39's index, which finds them
+// without reading past the rest of the queue.
+func LeaseAuthorAvatars(ctx context.Context, pool *pgxpool.Pool, owner string, n int, lease time.Duration) ([]Job, error) {
+	return take(ctx, pool, owner, n, lease, dueJobs+`
+		AND kind = 'media' AND starts_with(entity_id, 'author_avatar:')
+		ORDER BY due_at`)
+}
+
+// take leases up to n of the jobs that due selects, in its order; args are
+// its parameters from $2 on.
+func take(ctx context.Context, pool *pgxpool.Pool, owner string, n int, lease time.Duration, due string, args ...any) ([]Job, error) {
 	if n <= 0 {
 		return nil, nil
 	}
@@ -124,16 +161,7 @@ func Lease(ctx context.Context, pool *pgxpool.Pool, owner string, kinds []string
 		// Over-select, then keep at most one job per channel: a channel
 		// already leased elsewhere, or taken by another worker's
 		// transaction right now (its advisory lock), is skipped.
-		rows, err := tx.Query(ctx, `SELECT kind, entity_id, COALESCE(channel_id, ''), priority, due_at, attempts
-			FROM schedule s
-			WHERE due_at <= now() AND dead_at IS NULL
-			  AND (lease_until IS NULL OR lease_until < now())
-			  AND ($1::text[] IS NULL OR cardinality($1::text[]) = 0 OR kind = ANY($1))
-			  AND (channel_id IS NULL OR NOT EXISTS (
-			        SELECT 1 FROM schedule b WHERE b.channel_id = s.channel_id AND b.lease_until >= now()))
-			ORDER BY priority, tier_rank, due_at
-			LIMIT $2
-			FOR UPDATE SKIP LOCKED`, kinds, n*4)
+		rows, err := tx.Query(ctx, due+` LIMIT $1 FOR UPDATE SKIP LOCKED`, append([]any{n * 4}, args...)...)
 		if err != nil {
 			return err
 		}

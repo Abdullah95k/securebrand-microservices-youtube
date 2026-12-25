@@ -52,6 +52,9 @@ worker:
   # page after another, so 10 jobs would make at most about 30,000-36,000
   # requests an hour, below what 44 IPs give (about 41,000 at 70% busy).
   workers: 30
+  # The owner, 25 December: "Yes, use 3 of the 20 workers for commenters'
+  # pictures." They run beside the video work, not after it.
+  avatarWorkers: 3
   drain: 20s
   # The pilot starts with 7 days of past uploads per channel (REQ-010 fix
   # 11); raise to 365 after it.

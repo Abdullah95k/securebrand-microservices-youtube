@@ -1,0 +1,29 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+)
+
+// The share for commenters' pictures leaves at least one job for the rest,
+// or the worker doesn't start.
+func TestAvatarWorkersBelowWorkers(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{
+		"-workers=20 -avatar-workers=3":  false,
+		"-workers=1 -avatar-workers=0":   false,
+		"-workers=1":                     false,
+		"-workers=20 -avatar-workers=20": true,
+		"-workers=20 -avatar-workers=-1": true,
+	} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%s: started without a proxy list", args)
+		}
+		if got := strings.Contains(err.Error(), "-avatar-workers"); got != refused {
+			t.Errorf("%s: %v; refused for the share %v, want %v", args, err, got, refused)
+		}
+	}
+}

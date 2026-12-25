@@ -116,6 +116,7 @@ kubectl -n yts exec deploy/yts-scheduler -- ytcollect outbox check
 |---|---|---|
 | `worker.interval` | `2s` | Gap between requests on one proxy IP |
 | `worker.workers` | `10` | Jobs at the same time |
+| `worker.avatarWorkers` | `3` | How many of `worker.workers` download commenters' profile pictures while any are waiting, before other work; with none waiting they do other work (the owner, 25 December). Below `worker.workers`; 0 (the default): pictures wait for spare time (runbook §7) |
 | `worker.backfillDays` | `7` (the pilot) | Days of each channel's past uploads; 365 after the pilot |
 | `worker.drain` | `20s` | On shutdown, running jobs get this long; the grace period is 40 s |
 | `worker.rawSample`, `worker.raw30d` | `0.01`, `true` | Raw responses kept forever, and the 30-day rest |

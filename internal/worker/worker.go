@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,6 +36,11 @@ type Worker struct {
 	Owner       string // this process, for the lease_owner column
 	Handlers    map[string]Handler
 	Concurrency int
+	// AvatarShare is how many of the Concurrency jobs download commenters'
+	// profile pictures while any are waiting, whatever else is due (the
+	// owner, 25 December: 3 of 20); with none waiting they take the queue's
+	// next jobs like the others. Zero: only the queue's order.
+	AvatarShare int
 	Lease       time.Duration // how long a job may run before others may take it
 	// Idle is the longest wait when nothing is due (default 30s): one loop
 	// leases for all of a pod's job slots, and while it finds nothing it
@@ -131,6 +138,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	defer interrupt()
 	slots := make(chan struct{}, w.Concurrency)
 	var wg sync.WaitGroup
+	var avatars atomic.Int32 // commenters' pictures being downloaded
 	defer w.stop(&wg, interrupt)
 	idle := poll.Backoff{Max: w.Idle}
 	paused := ""
@@ -152,11 +160,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		kinds := w.kinds(ctx)
 		var jobs []queue.Job
 		if free > 0 && len(kinds) > 0 {
-			var err error
-			jobs, err = queue.Lease(ctx, w.Pool, w.Owner, kinds, free, w.Lease)
-			if err != nil && ctx.Err() == nil {
-				w.Log.Warn("leasing jobs failed", "err", err)
-			}
+			jobs = w.lease(ctx, kinds, free, int(avatars.Load()))
 		}
 		if len(jobs) == 0 {
 			idle.Wait(ctx)
@@ -166,8 +170,18 @@ func (w *Worker) Run(ctx context.Context) error {
 		for _, j := range jobs {
 			slots <- struct{}{}
 			wg.Add(1)
+			avatar := queue.IsAuthorAvatar(j)
+			if avatar {
+				avatars.Add(1)
+			}
 			go func(j queue.Job) {
-				defer func() { <-slots; wg.Done() }()
+				defer func() {
+					if avatar {
+						avatars.Add(-1) // before the slot is free: the next lease counts it
+					}
+					<-slots
+					wg.Done()
+				}()
 				w.run(work, j)
 			}(j)
 		}
@@ -179,6 +193,28 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// lease takes jobs for the free slots: first commenters' pictures, up to
+// AvatarShare with those already running, then the queue's next jobs, which
+// also take the share's slots when no picture could be leased.
+func (w *Worker) lease(ctx context.Context, kinds []string, free, avatars int) []queue.Job {
+	var jobs []queue.Job
+	if n := min(free, w.AvatarShare-avatars); n > 0 && slices.Contains(kinds, queue.KindMedia) {
+		got, err := queue.LeaseAuthorAvatars(ctx, w.Pool, w.Owner, n, w.Lease)
+		if err != nil && ctx.Err() == nil {
+			w.Log.Warn("leasing commenters' pictures failed", "err", err)
+		}
+		jobs = got
+	}
+	if n := free - len(jobs); n > 0 {
+		got, err := queue.Lease(ctx, w.Pool, w.Owner, kinds, n, w.Lease)
+		if err != nil && ctx.Err() == nil {
+			w.Log.Warn("leasing jobs failed", "err", err)
+		}
+		jobs = append(jobs, got...)
+	}
+	return jobs
 }
 
 // stop is the end of Run: drain, interrupt, hand back.

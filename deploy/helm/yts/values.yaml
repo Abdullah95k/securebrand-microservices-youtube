@@ -98,6 +98,10 @@ worker:
   replicas: 1
   interval: 4s            # gap between requests on one proxy IP
   workers: 10             # jobs at the same time
+  # How many of `workers` download commenters' profile pictures while any are
+  # waiting, before other work; with none waiting they do other work. Below
+  # `workers`. 0: pictures wait until nothing else is due.
+  avatarWorkers: 0
   player: true            # read the player endpoint (tags, category)
   commentCap: 20000       # most comments the first read of a video takes
   drain: 20s              # on shutdown, running jobs get this long

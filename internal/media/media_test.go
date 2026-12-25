@@ -564,3 +564,13 @@ func TestEndpointRule(t *testing.T) {
 		}
 	}
 }
+
+// The queue and the worker know a commenter's picture by its job's ID.
+func TestAuthorAvatarJobsAreTheShares(t *testing.T) {
+	for _, kind := range []string{media.Thumb, media.Avatar, media.Banner, media.AuthorAvatar, media.PostImage} {
+		j := queue.Job{Kind: queue.KindMedia, EntityID: media.JobID(kind, "UCfakeCommenter")}
+		if got, want := queue.IsAuthorAvatar(j), kind == media.AuthorAvatar; got != want {
+			t.Errorf("%s: a commenter's picture %v, want %v", j, got, want)
+		}
+	}
+}

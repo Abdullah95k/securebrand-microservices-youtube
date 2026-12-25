@@ -13,8 +13,8 @@ The current state of the YouTube collector, for the owner and the master session
   - **Loaded:** the channel lists of tiers A (80) and B (177). At 13:10 on 25 December: 140,650 videos of 257 channels and
     691,392 comments; no dead jobs, about 0.1 blocks per 1,000 requests.
   - **Not loaded yet:** tiers C and D, then the 1,632 mention channels, all found by discovery in November, so all with
-    `-added-by discovery` (runbook §21). They wait for the Shorts fix below to be pinned and for the queue to
-    come down.
+    `-added-by discovery` (runbook §21). They wait for the Shorts fix below to be pinned (merged as `dee21d3`)
+    and for the queue to come down.
   - **The queue on 25 December is real work:** tier A had 66,233 older videos waiting (38,033 ordinary videos, 24,742 Shorts,
     3,458 streams), and none of tier B's 177 backfills had run. Only 36 of those Shorts are certainly outside the 45 days. The
     limit was the ten jobs at once.
@@ -26,8 +26,11 @@ The current state of the YouTube collector, for the owner and the master session
   - **Ten jobs at once make about 17,000 requests an hour,** about a third of what the 40 exits can do (from the pod's CPU, and
     from November's 12,325 with 7 jobs running). The earlier estimate in `master/yts-ips-discovery-media.md`, 30,000 to 36,000,
     was too high.
-  - **Commenters' pictures:** 402,582 waiting, none stored yet. They stay on (the owner, the master reports). They run at P4, so
-    only once no P0 to P3 job is due.
+  - **Commenters' pictures:** 402,582 waiting, none stored yet: they run at P4, so only once no P0 to P3 job is due. **The owner,
+    25 December: "Yes, use 3 of the 20 workers for commenters' pictures."** Built: `worker.avatarWorkers` (3 in the production
+    values, 0 by default) jobs download them first, and take other work when none is waiting; the total, the exits and the
+    pacing are unchanged. Estimates: about 10,000 an hour, the waiting ones in about two days, videos about 15% slower
+    meanwhile. Migration `0039` adds one index on `schedule` and nothing else. Runbook §7.
   - **Before C and D:** in `ytcollect health`, the overdue work of tiers A and B stays near zero at P0 to P2 and falls at P3.
     The oldest overdue job of all kinds is not the signal: candidate checks, playlists, profiles and images wait for A and B.
   - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three

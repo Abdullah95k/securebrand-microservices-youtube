@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -289,5 +290,75 @@ func TestWorkerPausedTakesNoJobs(t *testing.T) {
 	<-done
 	if ran.Load() != 1 {
 		t.Errorf("after the pause the job ran %d times; want 1", ran.Load())
+	}
+}
+
+// The owner, 25 December: 3 of the 20 jobs download commenters' pictures
+// while any are waiting, whatever else is due; then they work like the rest.
+func TestWorkerKeepsAShareForCommentersPictures(t *testing.T) {
+	for _, tc := range []struct {
+		share, pictures int
+		switchOff       bool
+		want, after     int // pictures running at first, and after one picture and one video end
+	}{
+		{share: 0, pictures: 9, want: 0, after: 0},
+		{share: 2, pictures: 9, want: 2, after: 2},
+		{share: 2, pictures: 2, want: 2, after: 1}, // none left: the slot takes a video
+		{share: 2, pictures: 0, want: 0, after: 0},
+		{share: 2, pictures: 9, switchOff: true, want: 0, after: 0},
+	} {
+		t.Run(fmt.Sprintf("share %d of 5, %d waiting, off %v", tc.share, tc.pictures, tc.switchOff), func(t *testing.T) {
+			pool := dbtest.New(t)
+			ctx := context.Background()
+			past := time.Now().Add(-time.Minute)
+			for i := range 9 {
+				_ = queue.Put(ctx, pool, "video", fmt.Sprintf("fakeV%d", i), "", queue.P0, past)
+			}
+			for i := range tc.pictures {
+				_ = queue.Put(ctx, pool, queue.KindMedia, fmt.Sprintf("author_avatar:UCfake%d", i), "", queue.P4, past)
+			}
+			if tc.switchOff {
+				if err := worker.SetSwitch(ctx, pool, queue.KindMedia, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var pictures, videos atomic.Int32
+			endPicture, endVideo := make(chan struct{}), make(chan struct{})
+			job := func(running *atomic.Int32, end chan struct{}) worker.Handler {
+				return func(ctx context.Context, _ queue.Job) (time.Time, error) {
+					running.Add(1)
+					defer running.Add(-1)
+					select {
+					case <-end:
+					case <-ctx.Done():
+					}
+					return time.Time{}, ctx.Err()
+				}
+			}
+			w := &worker.Worker{Pool: pool, Owner: "test", Concurrency: 5, AvatarShare: tc.share, Idle: 10 * time.Millisecond, Lease: time.Minute,
+				Handlers: map[string]worker.Handler{queue.KindMedia: job(&pictures, endPicture), "video": job(&videos, endVideo)}}
+			wctx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { _ = w.Run(wctx); close(done) }()
+			defer func() { cancel(); <-done }()
+
+			settled := func(when string, want int) {
+				t.Helper()
+				ok := func() bool { return int(pictures.Load()) == want && int(videos.Load()) == 5-want }
+				for deadline := time.Now().Add(5 * time.Second); !ok() && time.Now().Before(deadline); {
+					time.Sleep(5 * time.Millisecond)
+				}
+				time.Sleep(50 * time.Millisecond) // and it stays so
+				if !ok() {
+					t.Fatalf("%s: %d pictures and %d videos run; want %d and %d", when, pictures.Load(), videos.Load(), want, 5-want)
+				}
+			}
+			settled("at first", tc.want)
+			endVideo <- struct{}{}
+			if tc.want > 0 {
+				endPicture <- struct{}{}
+			}
+			settled("after one of each ended", tc.after)
+		})
 	}
 }

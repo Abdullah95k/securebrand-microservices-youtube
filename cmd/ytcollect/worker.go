@@ -86,6 +86,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
 	interval := fs.Duration("interval", 4*time.Second, "minimum gap between requests on one proxy IP (Phase 0 E1 measures the safe value)")
 	workers := fs.Int("workers", 10, "jobs at the same time")
+	avatarWorkers := fs.Int("avatar-workers", 0, "how many of -workers download commenters' profile pictures while any are waiting, before other work; with none waiting they do other work (0: pictures wait until nothing else is due)")
 	noPlayer := fs.Bool("no-player", false, "skip the player endpoint (tags, category)")
 	commentCap := fs.Int("comment-cap", comments.DefaultCap, "most comments the first read of a video takes; capped videos are flagged partial")
 	metricsAddr := fs.String("metrics-addr", ":9101", "the ops port: /metrics, /healthz and /readyz (empty: off)")
@@ -102,6 +103,12 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	hold, err := media.ParseHold(*mediaHold)
 	if err != nil {
 		return err
+	}
+	if *avatarWorkers < 0 || *avatarWorkers > 0 && *avatarWorkers >= *workers {
+		return fmt.Errorf("-avatar-workers must be 0 or more and below -workers (%d), not %d", *workers, *avatarWorkers)
+	}
+	if hold[media.AuthorAvatar] {
+		*avatarWorkers = 0 // held pictures are not downloaded: nothing to keep jobs for
 	}
 	lines, err := secrets.ReadLines(pathFromEnv(EnvProxiesFile, DefaultProxiesFile))
 	if err != nil {
@@ -306,7 +313,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		}
 	}()
 	w := &worker.Worker{Pool: pool, Owner: owner, Handlers: handlers, OnResult: monitor.Jobs(reg), OnDead: monitor.Dead(reg),
-		Concurrency: *workers, Lease: 15 * time.Minute, Drain: *drain, Log: log,
+		Concurrency: *workers, AvatarShare: *avatarWorkers, Lease: 15 * time.Minute, Drain: *drain, Log: log,
 		// With every IP quarantined, jobs wait in the queue instead of
 		// failing (they would be pushed back by up to 6 hours each time).
 		Paused: func() string {
@@ -315,7 +322,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 			}
 			return ""
 		}}
-	log.Info("worker running", "proxies", len(proxies), "interval", interval.String(), "workers", *workers, "push", wsCfg.Enabled(),
+	log.Info("worker running", "proxies", len(proxies), "interval", interval.String(), "workers", *workers, "avatar_workers", *avatarWorkers, "push", wsCfg.Enabled(),
 		"raw_responses", raw != nil)
 	return w.Run(ctx)
 }

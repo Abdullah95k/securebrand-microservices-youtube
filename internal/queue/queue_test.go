@@ -3,6 +3,7 @@ package queue_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -448,5 +449,56 @@ func TestOverdueWork(t *testing.T) {
 	}
 	if _, ok := byTier["-"]; ok {
 		t.Error("jobs of no listed channel have no concentration row")
+	}
+}
+
+// The worker's share for commenters' pictures finds only those, the oldest
+// due first, whatever else waits.
+func TestLeaseAuthorAvatars(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	past := time.Now().Add(-time.Hour)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(queue.Put(ctx, pool, "video", "fakeV1", "UCfakeA", queue.P0, past.Add(-time.Hour)))
+	must(queue.Put(ctx, pool, queue.KindMedia, "thumb:fakeV1", "UCfakeA", queue.P1, past.Add(-time.Hour)))
+	must(queue.Put(ctx, pool, queue.KindMedia, "avatar:UCfakeA", "UCfakeA", queue.P2, past.Add(-time.Hour)))
+	must(queue.Put(ctx, pool, queue.KindMedia, "author_avatar:UCfakeNew", "", queue.P4, past.Add(time.Minute)))
+	must(queue.Put(ctx, pool, queue.KindMedia, "author_avatar:UCfakeOld", "", queue.P4, past))
+	must(queue.Put(ctx, pool, queue.KindMedia, "author_avatar:UCfakeMid", "", queue.P4, past.Add(time.Second)))
+	must(queue.Put(ctx, pool, queue.KindMedia, "author_avatar:UCfakeLater", "", queue.P4, time.Now().Add(time.Hour)))
+	must(queue.Put(ctx, pool, queue.KindMedia, "author_avatar:UCfakeDead", "", queue.P4, past.Add(-time.Hour)))
+	_, err := pool.Exec(ctx, `UPDATE schedule SET dead_at = now() WHERE entity_id = 'author_avatar:UCfakeDead'`)
+	must(err)
+
+	lease := func(n int) (ids []string) {
+		t.Helper()
+		jobs, err := queue.LeaseAuthorAvatars(ctx, pool, "w", n, time.Minute)
+		must(err)
+		for _, j := range jobs {
+			if !queue.IsAuthorAvatar(j) || j.Attempts != 1 {
+				t.Errorf("leased %s, attempt %d", j, j.Attempts)
+			}
+			ids = append(ids, j.EntityID)
+		}
+		return ids
+	}
+	if got, want := lease(2), []string{"author_avatar:UCfakeOld", "author_avatar:UCfakeMid"}; !slices.Equal(got, want) {
+		t.Errorf("leased %v; want %v", got, want)
+	}
+	if got, want := lease(5), []string{"author_avatar:UCfakeNew"}; !slices.Equal(got, want) {
+		t.Errorf("then leased %v; want %v (the others run, are dead or not due)", got, want)
+	}
+	if got := lease(0); got != nil {
+		t.Errorf("leased %v for no slot", got)
+	}
+	rest, err := queue.Lease(ctx, pool, "w", nil, 10, time.Minute)
+	must(err)
+	if len(rest) != 1 || rest[0].EntityID != "fakeV1" || queue.IsAuthorAvatar(rest[0]) {
+		t.Errorf("the queue's next jobs are %v; want the channel's video alone", rest)
 	}
 }

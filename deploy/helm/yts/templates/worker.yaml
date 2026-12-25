@@ -3,6 +3,9 @@
 {{- if gt (int .Values.worker.replicas) 1 -}}
 {{- fail "worker.replicas must be 1: each worker paces every proxy IP itself, so two would double the rate on the same IPs (fix 15 lifts this)" -}}
 {{- end }}
+{{- if and (gt (int .Values.worker.avatarWorkers) 0) (ge (int .Values.worker.avatarWorkers) (int .Values.worker.workers)) -}}
+{{- fail "worker.avatarWorkers must be below worker.workers: the rest of the jobs do all other work" -}}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -40,6 +43,7 @@ spec:
             - worker
             - -interval={{ .Values.worker.interval }}
             - -workers={{ .Values.worker.workers }}
+            - -avatar-workers={{ .Values.worker.avatarWorkers }}
             - -suggested-daily={{ .Values.worker.suggestedDaily }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}

@@ -63,8 +63,9 @@ func AvatarSized(raw string, px int) string {
 // QueueAuthorAvatars queues the profile picture of each commenter in ids
 // whose picture (by AvatarKey) yts hasn't looked at yet: every commenter's
 // once, and again only when it changes (the owner, D-097). The downloads
-// run in spare time (P4), like commenters' profiles, through the same exits
-// and pacing as everything else. It returns how many it queued.
+// are P4, like commenters' profiles, through the same exits and pacing as
+// everything else; the worker keeps a share of its jobs for them
+// (worker.Worker.AvatarShare). It returns how many it queued.
 func QueueAuthorAvatars(ctx context.Context, q db.Querier, ids []string, now time.Time) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil

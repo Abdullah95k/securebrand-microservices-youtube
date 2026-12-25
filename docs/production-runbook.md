@@ -421,7 +421,16 @@ goes first.
 - **P3:** backfill, the first comment scan and the first thumbnail of a backfilled video or post, a thumbnail's recheck a
   week on, playlists and candidate checks.
 - **P4:** commenter profiles and the other images (older ones queued before D-061, post images, commenters' avatars), in
-  spare time only.
+  spare time only. Commenters' avatars also have a share of the jobs (next paragraph).
+
+**The share for commenters' pictures** (the owner, 25 December: "Yes, use 3 of the 20 workers for commenters' pictures").
+`worker.avatarWorkers` (3 in production, 0 by default) is how many of the `worker.workers` jobs download commenters' profile
+pictures while any are waiting, whatever else is due. The total stays `worker.workers`, on the same exits with the same pacing.
+- With no picture waiting, those jobs take the queue's next work like the others. When pictures come again, each job of the
+  share returns to them as soon as a job ends: a running job is never interrupted.
+- To change it, set the value and deploy (the worker restarts). It must be below `worker.workers`. 0 gives the plain order above.
+- `ytcollect switch media off` and `worker.mediaHold: [author_avatar]` stop the share too.
+- Progress: `yt_commenter_avatars{state="waiting"}` falls and `yt_commenter_avatars_24h` rises.
 
 A job's priority follows what it does each time it runs: after its first reading, a video's next run is a P2 refresh. The
 queue table in `ytcollect health` shows this as most video jobs at P2 and only new ones at P0. If P0 or P1 holds thousands
@@ -951,7 +960,8 @@ media") and commenters' profile pictures (20 December, D-097) by default; kinds 
 **Commenters' profile pictures (the owner, D-097).** Every commenter's and reply author's picture is downloaded once, and again
 only when it changes, and goes out on `content.media.v1` with role `PROFILE_PICTURE`, owned by the commenter's channel
 (`yt:account:<channel>`), as monitored channels' pictures do (D-061).
-- When: each comment read queues its commenters' pictures in spare time (P4); so does a commenter's enrichment. A picture
+- When: each comment read queues its commenters' pictures at P4; so does a commenter's enrichment. `worker.avatarWorkers` jobs
+  download them beside the other work (§7); without that share they wait for spare time. A picture
   is queued only when its path differs from the last one yts looked at (table `author_avatar_checks`). The path is compared
   without the image host and the size options, so the same picture at another size, or from the channel page's host, is not
   a change. A picture the image host says doesn't exist is remembered too, and not asked for again until the path changes.

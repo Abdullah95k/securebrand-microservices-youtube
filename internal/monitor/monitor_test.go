@@ -113,10 +113,10 @@ func TestPoolMetricsAndProxyHealth(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
 	now := time.Now()
-	st := proxypool.Stats{Speed: 0.5, Classes: map[proxypool.Class]proxypool.ClassStats{proxypool.ClassBrowse: {BlockedRequests: 3, FailoverOK: 2}},
+	st := proxypool.Stats{Speed: 0.5, PicturesRefused: 5, ImageStops: 2, ImagesStoppedUntil: now.Add(time.Hour), Classes: map[proxypool.Class]proxypool.ClassStats{proxypool.ClassBrowse: {BlockedRequests: 3, FailoverOK: 2}},
 		Proxies: []proxypool.ProxyStats{
 			{ID: "px-aaaa", Subnet: "sn-1", Kind: "isp", Requests: 100, Blocks: 2, Bytes: 5_000_000,
-				CoolUntil: map[proxypool.Class]time.Time{proxypool.ClassPlayer: now.Add(time.Hour)}},
+				CoolUntil: map[proxypool.Class]time.Time{proxypool.ClassPlayer: now.Add(time.Hour), proxypool.ClassCDN: now.Add(time.Hour)}},
 			{ID: "px-bbbb", Subnet: "sn-2", Kind: "isp", Requests: 50, Quarantined: true},
 			{ID: "px-cccc", Subnet: "sn-3", Kind: "isp", Requests: 10,
 				CoolUntil: map[proxypool.Class]time.Time{proxypool.ClassBrowse: now.Add(time.Hour)}},
@@ -138,9 +138,12 @@ func TestPoolMetricsAndProxyHealth(t *testing.T) {
 	if strings.Contains(b.String(), "@") || strings.Contains(b.String(), "password") {
 		t.Error("metrics must carry no credentials")
 	}
-	// Fix 4: bytes per proxy. Fix 7: a player rest leaves an IP healthy;
-	// quarantine or a page-class rest doesn't.
+	// Fix 4: bytes per proxy. Fix 7: a player or image rest leaves an IP
+	// healthy; quarantine or a page-class rest doesn't.
 	for _, want := range []string{
+		`yt_images_refused_total{worker="w1"} 5`,
+		`yt_images_stops_total{worker="w1"} 2`,
+		`yt_images_stopped{worker="w1"} 1`,
 		`yt_proxy_bytes_total{proxy="px-aaaa",subnet="sn-1",worker="w1"} 5e+06`,
 		`yt_proxies_total{worker="w1"} 3`,
 		`yt_proxies_healthy{worker="w1"} 1`,

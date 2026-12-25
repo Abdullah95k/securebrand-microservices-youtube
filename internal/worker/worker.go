@@ -30,6 +30,19 @@ import (
 // job is finished for good) or an error (the job is retried with backoff).
 type Handler func(ctx context.Context, j queue.Job) (next time.Time, err error)
 
+// Later is a handler's error for an item that a quick retry can't help (a
+// picture that every address was refused): the job is tried again after
+// Wait instead of the backoff, and the failure counts towards the item's
+// limit (queue.MaxFailures).
+type Later struct {
+	Wait time.Duration
+	Err  error
+}
+
+func (l *Later) Error() string { return l.Err.Error() }
+
+func (l *Later) Unwrap() error { return l.Err }
+
 // Worker leases and runs jobs.
 type Worker struct {
 	Pool        *pgxpool.Pool
@@ -59,6 +72,9 @@ type Worker struct {
 	// no job is taken (for example while no proxy IP is usable), so jobs
 	// keep their place instead of failing.
 	Paused func() string
+	// Resting, when set, says that jobs of a kind are not taken now (images
+	// while their downloads have stopped); the other kinds go on.
+	Resting func(kind string) bool
 
 	switches Switches
 	swAt     time.Time
@@ -104,9 +120,10 @@ func (w *Worker) kinds(ctx context.Context) []string {
 	}
 	var ks []string
 	for k := range w.Handlers {
-		if !w.switches[k] {
-			ks = append(ks, k)
+		if w.switches[k] || w.Resting != nil && w.Resting(k) {
+			continue
 		}
+		ks = append(ks, k)
 	}
 	return ks
 }
@@ -290,10 +307,14 @@ func (w *Worker) run(ctx context.Context, j queue.Job) {
 			_ = queue.Release(rctx, w.Pool, j)
 			return
 		}
-		item := !Systemic(err)
+		item, wait := !Systemic(err), queue.Backoff(j.Attempts)
+		var later *Later
+		if errors.As(err, &later) {
+			item, wait = true, later.Wait
+		}
 		w.Log.Warn("job failed", "job", j.String(), "attempt", j.Attempts, "counts", item,
 			"took", took.Round(time.Millisecond), "err", err)
-		dead, ferr := queue.Fail(rctx, w.Pool, j, err, item)
+		dead, ferr := queue.FailFor(rctx, w.Pool, j, err, item, wait)
 		if ferr != nil {
 			w.Log.Error("recording a failure failed", "job", j.String(), "err", ferr)
 		}

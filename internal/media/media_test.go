@@ -2,6 +2,8 @@ package media_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,8 +21,10 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/writer"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
@@ -31,13 +35,17 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 // images is a fake image CDN.
 type images struct {
-	files map[string]string // URL → body ("" with ct "404": not found)
-	ct    string
-	calls []string
+	files   map[string]string // URL → body ("" with ct "404": not found)
+	refused map[string]bool   // URLs that every address is refused
+	ct      string
+	calls   []string
 }
 
 func (f *images) Image(_ context.Context, u string) (*innertube.Response, error) {
 	f.calls = append(f.calls, u)
+	if f.refused[u] {
+		return nil, fmt.Errorf("%w: %w (HTTP 403)", proxypool.ErrPictureRefused, innertube.ErrBlocked)
+	}
 	body, ok := f.files[u]
 	if !ok {
 		return nil, innertube.ErrNotFound
@@ -159,6 +167,9 @@ func TestCommenterAvatars(t *testing.T) {
 		if err != nil || !next.IsZero() {
 			t.Fatalf("%s: next %v, err %v", id, next, err)
 		}
+		if err := queue.Done(ctx, pool, queue.Job{Kind: queue.KindMedia, EntityID: "author_avatar:" + id}, next); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if n := queued(); n != 2 {
@@ -215,6 +226,72 @@ func TestCommenterAvatars(t *testing.T) {
 	run(one)
 	if len(img.calls) != 3 || count(t, pool, `SELECT count(*) FROM author_avatar_checks WHERE author_id = $1 AND found`, one) != 1 {
 		t.Errorf("an already stored picture is not asked for again: %d requests", len(img.calls))
+	}
+}
+
+// A picture that YouTube refuses to every address (the owner, 25 December:
+// "refused pictures are set aside") waits a day, then a week, and is then
+// given up like one that doesn't exist, until it changes. A new comment
+// doesn't bring it forward.
+func TestRefusedPictureIsSetAside(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Now()
+	const id = "UCfakeMEDIArefused000001"
+	if _, err := pool.Exec(ctx, `INSERT INTO authors (id, last_seen, avatar_url)
+		VALUES ($1, now(), 'https://yt3.ggpht.com/fakerefused=s88-c-k-c0x00ffffff-no-rj')`, id); err != nil {
+		t.Fatal(err)
+	}
+	img := &images{ct: "image/jpeg", files: map[string]string{"https://yt3.ggpht.com/fakechanged=s176-c-k-c0x00ffffff-no-rj": "new"},
+		refused: map[string]bool{"https://yt3.ggpht.com/fakerefused=s176-c-k-c0x00ffffff-no-rj": true}}
+	svc := &media.Service{Pool: pool, Images: img, Store: media.FileStore{Dir: t.TempDir()}, Log: quiet}
+	comment := func() int { // a new comment by the same account
+		t.Helper()
+		n, err := media.QueueAuthorAvatars(ctx, pool, []string{id}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	try := func(failures int) (time.Time, error) {
+		return svc.Handlers()[queue.KindMedia](ctx, queue.Job{Kind: queue.KindMedia, EntityID: "author_avatar:" + id, Attempts: failures + 1, Failures: failures})
+	}
+	if n := comment(); n != 1 {
+		t.Fatalf("queued %d, want 1", n)
+	}
+	for failures, want := range []time.Duration{24 * time.Hour, 7 * 24 * time.Hour} {
+		_, err := try(failures)
+		var later *worker.Later
+		if !errors.As(err, &later) || later.Wait != want || !strings.Contains(err.Error(), "HTTP 403") {
+			t.Fatalf("try %d: %v; want a wait of %v and the status", failures+1, err, want)
+		}
+		if _, err := queue.FailFor(ctx, pool, queue.Job{Kind: queue.KindMedia, EntityID: "author_avatar:" + id}, err, true, later.Wait); err != nil {
+			t.Fatal(err)
+		}
+		comment()
+		if n := count(t, pool, `SELECT count(*) FROM schedule WHERE entity_id = 'author_avatar:' || $1 AND failures = $2
+			AND due_at BETWEEN $3::timestamptz - interval '1 hour' AND $3::timestamptz + interval '1 hour'`, id, failures+1, now.Add(want)); n != 1 {
+			t.Errorf("try %d: a new comment must not bring the picture forward", failures+1)
+		}
+	}
+	next, err := try(2)
+	if err != nil || !next.IsZero() {
+		t.Fatalf("third refusal: next %v, err %v; want the job done", next, err)
+	}
+	if err := queue.Done(ctx, pool, queue.Job{Kind: queue.KindMedia, EntityID: "author_avatar:" + id}, next); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM author_avatar_checks WHERE author_id = $1 AND NOT found`, id); n != 1 || comment() != 0 {
+		t.Error("a picture given up is remembered, and not asked for again")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE authors SET avatar_url = 'https://yt3.ggpht.com/fakechanged=s88-c-k-c0x00ffffff-no-rj' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := comment(); n != 1 {
+		t.Errorf("a changed picture queued %d, want 1", n)
+	}
+	if _, err := try(0); err != nil || count(t, pool, `SELECT count(*) FROM media WHERE entity_id = $1`, id) != 1 {
+		t.Errorf("the changed picture is stored: %v", err)
 	}
 }
 
@@ -461,6 +538,17 @@ func TestPostImages(t *testing.T) {
 	run()
 	if len(img.calls) != 3 || count(t, pool, `SELECT count(*) FROM media WHERE kind = 'post_image'`) != 3 {
 		t.Errorf("only the new image is fetched: %d requests", len(img.calls))
+	}
+	// A refused image is set aside; the post's other new images still come.
+	refused, d := "https://yt3.ggpht.com/fakepostR=s1080", "https://yt3.ggpht.com/fakepostD=s1080"
+	img.refused, img.files[d] = map[string]bool{refused: true}, "post-d"
+	write(refused, d)
+	var later *worker.Later
+	if _, err := svc.Handlers()[queue.KindMedia](ctx, queue.Job{Kind: queue.KindMedia, EntityID: media.JobID(media.PostImage, post), Attempts: 1}); !errors.As(err, &later) {
+		t.Errorf("a post with a refused image: %v, want it set aside", err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM media WHERE kind = 'post_image' AND source_url = $1`, d); n != 1 {
+		t.Error("a refused image must not hold up the others")
 	}
 	if kinds, err := media.ParseKinds("thumb,post_image"); err != nil || len(kinds) != 2 {
 		t.Errorf("post_image is an image kind: %v %v", kinds, err)

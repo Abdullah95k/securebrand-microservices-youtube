@@ -44,6 +44,7 @@ spec:
             - -interval={{ .Values.worker.interval }}
             - -workers={{ .Values.worker.workers }}
             - -avatar-workers={{ .Values.worker.avatarWorkers }}
+            - -images-per-minute={{ .Values.worker.imagesPerMinute }}
             - -suggested-daily={{ .Values.worker.suggestedDaily }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +209,28 @@ func TestBlockedEverywhereParks(t *testing.T) {
 	_, err := r.client.Call(context.Background(), Browse, map[string]any{"browseId": "UCfakeCCCCCCCCCCCCCCCCCC"})
 	if !errors.Is(err, proxypool.ErrParked) {
 		t.Fatalf("err = %v, want ErrParked", err)
+	}
+}
+
+// A picture that every address is refused says so, with the status; no
+// address rests for it, and page requests go on.
+func TestPictureRefusedEverywhere(t *testing.T) {
+	r := newRig(t, 4)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	defer cdn.Close()
+	r.client.opt.CDNBase = cdn.URL
+	_, err := r.client.Image(context.Background(), cdn.URL+"/fakepicture=s176")
+	if !errors.Is(err, proxypool.ErrPictureRefused) || !errors.Is(err, proxypool.ErrParked) || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("err = %v, want ErrPictureRefused with the status", err)
+	}
+	st := r.client.opt.Pool.Stats()
+	for _, p := range st.Proxies {
+		if len(p.CoolUntil) > 0 {
+			t.Errorf("%s rests for a picture that every address was refused", p.ID)
+		}
+	}
+	if st.PicturesRefused != 1 {
+		t.Errorf("pictures refused: %d, want 1", st.PicturesRefused)
 	}
 }
 

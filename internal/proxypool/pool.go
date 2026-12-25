@@ -70,11 +70,11 @@ type Config struct {
 	// Quarantine: an IP is set aside after QuarantineDays bad days in a row
 	// (UTC days), a bad day being one with at least QuarantineBlocks blocks
 	// on page requests. Blocks of the QuarantineIgnore classes never count:
-	// nil means the player's (blocked often by design, as for the brake);
-	// an empty, non-nil slice counts every class.
+	// nil means the player's (blocked often by design) and the images', as
+	// for the brake; an empty, non-nil slice counts every class.
 	QuarantineBlocks int           // page blocks that make a bad day (default 3)
 	QuarantineDays   int           // bad days in a row (default 3)
-	QuarantineIgnore []Class       // classes whose blocks never count (default: the player)
+	QuarantineIgnore []Class       // classes whose blocks never count (default: the player and images)
 	QuarantineWindow time.Duration // days older than this are forgotten (default 7 days)
 
 	SubnetThreshold int           // IPs of one subnet cooling for a class that cool the subnet (default 3)
@@ -95,7 +95,8 @@ type Config struct {
 	// count as "100% of IPs blocked".
 	DisableBrake bool
 	// BrakeIgnore lists endpoint classes whose blocks rest only that IP's
-	// class and never slow or pause the pool. Default: player. On 2 November
+	// class and never slow or pause the pool. Default: the player, and
+	// images, which have rules of their own (images.go). On 2 November
 	// 2026 the player endpoint drew most of 20 block signals in 427 requests
 	// across all 10 ISP proxies while browse and next stayed clean, yet each
 	// player block fed the brake and the whole pool fell to 23% speed.
@@ -111,6 +112,10 @@ type Config struct {
 	BrakeRecoverEvery  time.Duration // clean period (default 10 min)
 	BrakePauseMin      time.Duration // default 30 min
 	BrakePauseMax      time.Duration // default 60 min
+
+	ImageGap       time.Duration // between two image requests, over the whole pool (default 0: only each IP's own gap)
+	ImageStopAfter int           // pictures in a row refused by every address that stop images (default 3)
+	ImageStop      time.Duration // how long images then stop (default 1h)
 }
 
 // DefaultConfig returns the plan's default settings.
@@ -141,6 +146,8 @@ func DefaultConfig() Config {
 		BrakeRecoverEvery:  10 * time.Minute,
 		BrakePauseMin:      30 * time.Minute,
 		BrakePauseMax:      60 * time.Minute,
+		ImageStopAfter:     3,
+		ImageStop:          time.Hour,
 	}
 }
 
@@ -156,7 +163,7 @@ func (c Config) withDefaults() Config {
 		c.Jitter = d.Jitter
 	}
 	if c.BrakeIgnore == nil {
-		c.BrakeIgnore = []Class{ClassPlayer}
+		c.BrakeIgnore = []Class{ClassPlayer, ClassCDN}
 	}
 	if len(c.Cooldowns) == 0 {
 		c.Cooldowns = d.Cooldowns
@@ -169,7 +176,7 @@ func (c Config) withDefaults() Config {
 		c.QuarantineBlocks = d.QuarantineBlocks
 	}
 	if c.QuarantineIgnore == nil {
-		c.QuarantineIgnore = []Class{ClassPlayer}
+		c.QuarantineIgnore = []Class{ClassPlayer, ClassCDN}
 	}
 	setDur(&c.QuarantineWindow, d.QuarantineWindow)
 	if c.SubnetThreshold == 0 {
@@ -208,6 +215,10 @@ func (c Config) withDefaults() Config {
 	setDur(&c.BrakeRecoverEvery, d.BrakeRecoverEvery)
 	setDur(&c.BrakePauseMin, d.BrakePauseMin)
 	setDur(&c.BrakePauseMax, d.BrakePauseMax)
+	if c.ImageStopAfter == 0 {
+		c.ImageStopAfter = d.ImageStopAfter
+	}
+	setDur(&c.ImageStop, d.ImageStop)
 	return c
 }
 
@@ -279,6 +290,14 @@ type Pool struct {
 	lastBlockAt    time.Time
 	lastRecoverAt  time.Time
 
+	// Images (images.go).
+	imageNext       time.Time    // when the next image request may start
+	imagesStopped   time.Time    // until when images rest
+	refusedInRow    int          // pictures refused by every address since the last one that came
+	imageBlocks     []blockEvent // addresses resting for images, within BrakeWindow
+	picturesRefused int64
+	imageStops      int64
+
 	// Counters for diagnostics (Stats).
 	pauses      int
 	pausedTotal time.Duration
@@ -328,7 +347,8 @@ func (l *Lease) Release(o Outcome) {
 }
 
 // Acquire waits until a proxy may send a request of class c, skipping the
-// proxy IDs in exclude. It returns ErrNoProxy if no proxy can ever serve it.
+// proxy IDs in exclude. It returns ErrNoProxy if no proxy can ever serve it,
+// and ErrImagesStopped for an image while images rest.
 func (p *Pool) Acquire(ctx context.Context, c Class, exclude map[string]bool) (*Lease, error) {
 	return p.AcquirePrefer(ctx, c, exclude, "")
 }
@@ -342,11 +362,18 @@ func (p *Pool) AcquirePrefer(ctx context.Context, c Class, exclude map[string]bo
 	for {
 		p.mu.Lock()
 		now := p.now()
+		if c == ClassCDN && now.Before(p.imagesStopped) {
+			p.mu.Unlock()
+			return nil, ErrImagesStopped
+		}
 		st, wait := p.pickAt(now, c, exclude, prefer)
 		if st != nil {
 			st.inFlight = true
 			st.requests++
 			p.subnetLastUsed[st.p.subnet] = now
+			if c == ClassCDN {
+				p.imageNext = now.Add(time.Duration(float64(p.cfg.ImageGap) / p.speed))
+			}
 			p.mu.Unlock()
 			return &Lease{pool: p, st: st, class: c}, nil
 		}
@@ -388,6 +415,9 @@ func (p *Pool) pickAt(now time.Time, c Class, exclude map[string]bool, prefer st
 	}
 	if now.Before(p.pausedUntil) {
 		return nil, p.pausedUntil
+	}
+	if c == ClassCDN && now.Before(p.imageNext) {
+		return nil, p.imageNext
 	}
 	if st := p.byID[prefer]; st != nil && !st.quarantined && !exclude[prefer] {
 		cs := st.class(c)
@@ -459,36 +489,43 @@ func (p *Pool) releaseAt(now time.Time, st *proxyState, c Class, o Outcome) {
 			}
 		}
 	case Blocked:
-		cs := st.class(c)
-		if cs.resting {
-			p.counters(c).reblocked++
-		}
-		cs.resting = true
-		if cs.strikes > 0 && now.Sub(cs.coolUntil) >= p.cfg.StrikeReset {
-			cs.strikes = 0 // a clean day after the cooldown ended
-		}
-		cs.strikes++
-		idx := cs.strikes - 1
-		if idx >= len(p.cfg.Cooldowns) {
-			idx = len(p.cfg.Cooldowns) - 1
-		}
-		cs.coolUntil = now.Add(p.cfg.Cooldowns[idx])
-		cs.lastBlock = now
-		cs.blocks++
-		st.blocks++
-
-		if !p.quarantineIgnores(c) {
-			p.countBlockLocked(now, st)
-		}
-
-		p.coolSubnetLocked(now, st.p.subnet, c)
-		if !p.brakeIgnores(c) {
-			p.brakeLocked(now, st.p.id)
-		}
+		p.blockLocked(now, st, c)
 
 	case ProxyFailed:
 		st.proxyErrors++
 		st.proxyErrUntil = now.Add(p.cfg.ProxyErrorCooldown)
+	}
+}
+
+// blockLocked rests st for class c after a block, a longer time after each,
+// and counts the block for the quarantine, the subnet and the brake. Caller
+// holds p.mu.
+func (p *Pool) blockLocked(now time.Time, st *proxyState, c Class) {
+	cs := st.class(c)
+	if cs.resting {
+		p.counters(c).reblocked++
+	}
+	cs.resting = true
+	if cs.strikes > 0 && now.Sub(cs.coolUntil) >= p.cfg.StrikeReset {
+		cs.strikes = 0 // a clean day after the cooldown ended
+	}
+	cs.strikes++
+	idx := cs.strikes - 1
+	if idx >= len(p.cfg.Cooldowns) {
+		idx = len(p.cfg.Cooldowns) - 1
+	}
+	cs.coolUntil = now.Add(p.cfg.Cooldowns[idx])
+	cs.lastBlock = now
+	cs.blocks++
+	st.blocks++
+
+	if !p.quarantineIgnores(c) {
+		p.countBlockLocked(now, st)
+	}
+
+	p.coolSubnetLocked(now, st.p.subnet, c)
+	if !p.brakeIgnores(c) {
+		p.brakeLocked(now, st.p.id)
 	}
 }
 
@@ -543,11 +580,17 @@ func (p *Pool) counters(c Class) *classCounters {
 
 // noteRequest records how a whole request (with its failovers) ended.
 func (p *Pool) noteRequest(c Class, res Result, err error) {
-	if len(res.BlockedOn) == 0 {
+	if len(res.BlockedOn) == 0 && !p.inDoubt(c) {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.inDoubt(c) {
+		p.judgeImage(p.now(), res, err)
+		if len(res.BlockedOn) == 0 {
+			return
+		}
+	}
 	cc := p.counters(c)
 	cc.blockedRequests++
 	switch {
@@ -581,27 +624,8 @@ func (p *Pool) brakeLocked(now time.Time, proxyID string) {
 		return
 	}
 	p.lastBlockAt = now
-	p.events = append(p.events, blockEvent{at: now, proxy: proxyID})
-	cut := 0
-	for cut < len(p.events) && now.Sub(p.events[cut].at) > p.cfg.BrakeWindow {
-		cut++
-	}
-	p.events = p.events[cut:]
-
-	blockedIPs := map[string]bool{}
-	for _, e := range p.events {
-		blockedIPs[e.proxy] = true
-	}
-	active := 0
-	for _, st := range p.states {
-		if !st.quarantined || blockedIPs[st.p.id] {
-			active++
-		}
-	}
-	if active == 0 {
-		return
-	}
-	share := float64(len(blockedIPs)) / float64(active)
+	var share float64
+	p.events, share = p.blockedShare(now, append(p.events, blockEvent{at: now, proxy: proxyID}))
 	switch {
 	case share > p.cfg.BrakePauseFraction:
 		if !now.Before(p.pausedUntil) {
@@ -618,6 +642,30 @@ func (p *Pool) brakeLocked(now time.Time, proxyID string) {
 	case share > p.cfg.BrakeSlowFraction:
 		p.slowLocked()
 	}
+}
+
+// blockedShare drops the events older than BrakeWindow and gives the share
+// of the active IPs that the rest name. Caller holds p.mu.
+func (p *Pool) blockedShare(now time.Time, events []blockEvent) ([]blockEvent, float64) {
+	cut := 0
+	for cut < len(events) && now.Sub(events[cut].at) > p.cfg.BrakeWindow {
+		cut++
+	}
+	events = events[cut:]
+	blockedIPs := map[string]bool{}
+	for _, e := range events {
+		blockedIPs[e.proxy] = true
+	}
+	active := 0
+	for _, st := range p.states {
+		if !st.quarantined || blockedIPs[st.p.id] {
+			active++
+		}
+	}
+	if active == 0 {
+		return events, 0
+	}
+	return events, float64(len(blockedIPs)) / float64(active)
 }
 
 func (p *Pool) slowLocked() {
@@ -751,6 +799,10 @@ type Stats struct {
 	SubnetCooldowns int           // times a whole subnet was rested for a class
 	// Classes holds failover and recovery counters per endpoint class (E2).
 	Classes map[Class]ClassStats
+	// Images (images.go).
+	PicturesRefused    int64     // pictures that every address asked refused
+	ImageStops         int64     // times images stopped for a while
+	ImagesStoppedUntil time.Time // zero: not now
 }
 
 // ClassStats are the failover and recovery counters of one endpoint class.
@@ -778,6 +830,10 @@ func (p *Pool) Stats() Stats {
 	}
 	if now.Before(p.pausedUntil) {
 		s.PausedUntil = p.pausedUntil
+	}
+	s.PicturesRefused, s.ImageStops = p.picturesRefused, p.imageStops
+	if now.Before(p.imagesStopped) {
+		s.ImagesStoppedUntil = p.imagesStopped
 	}
 	for _, st := range p.states {
 		ps := ProxyStats{

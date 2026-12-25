@@ -31,6 +31,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/phase0"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/secrets"
@@ -87,6 +88,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	interval := fs.Duration("interval", 4*time.Second, "minimum gap between requests on one proxy IP (Phase 0 E1 measures the safe value)")
 	workers := fs.Int("workers", 10, "jobs at the same time")
 	avatarWorkers := fs.Int("avatar-workers", 0, "how many of -workers download commenters' profile pictures while any are waiting, before other work; with none waiting they do other work (0: pictures wait until nothing else is due)")
+	imagesPerMinute := fs.Int("images-per-minute", 60, "most images (thumbnails, avatars, commenters' and posts' pictures) downloaded a minute, over all proxy IPs together (0: only each IP's own gap)")
 	noPlayer := fs.Bool("no-player", false, "skip the player endpoint (tags, category)")
 	commentCap := fs.Int("comment-cap", comments.DefaultCap, "most comments the first read of a video takes; capped videos are flagged partial")
 	metricsAddr := fs.String("metrics-addr", ":9101", "the ops port: /metrics, /healthz and /readyz (empty: off)")
@@ -106,6 +108,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if *avatarWorkers < 0 || *avatarWorkers > 0 && *avatarWorkers >= *workers {
 		return fmt.Errorf("-avatar-workers must be 0 or more and below -workers (%d), not %d", *workers, *avatarWorkers)
+	}
+	if *imagesPerMinute < 0 {
+		return fmt.Errorf("-images-per-minute must be 0 or more, not %d", *imagesPerMinute)
 	}
 	if hold[media.AuthorAvatar] {
 		*avatarWorkers = 0 // held pictures are not downloaded: nothing to keep jobs for
@@ -144,7 +149,11 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	stopRaw := raw.Start(5 * time.Second)
 	defer stopRaw()
-	pp := proxypool.New(proxies, proxypool.Config{MinInterval: *interval}, time.Now().UnixNano())
+	poolCfg := proxypool.Config{MinInterval: *interval}
+	if *imagesPerMinute > 0 {
+		poolCfg.ImageGap = time.Minute / time.Duration(*imagesPerMinute)
+	}
+	pp := proxypool.New(proxies, poolCfg, time.Now().UnixNano())
 	fetch := &phase0.Collector{Client: innertube.New(innertube.Options{Pool: pp, Raw: raw}), Store: debug, Now: time.Now, Log: log}
 	rec := &fill.Recorder{}
 	store, err := openStorage(log)
@@ -278,6 +287,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		minute := time.NewTicker(time.Minute)
 		canary := time.NewTicker(15 * time.Minute)
 		daily := time.NewTicker(24 * time.Hour)
+		var imageStops int64
 		defer minute.Stop()
 		defer canary.Stop()
 		defer daily.Stop()
@@ -302,7 +312,13 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 				} else if len(released) > 0 {
 					log.Info("proxy IPs released from quarantine", "ips", released)
 				}
-				if err := monitor.Pool(ctx, pool, reg, owner, pp.Stats(), time.Now()); err != nil && ctx.Err() == nil {
+				st := pp.Stats()
+				if st.ImageStops > imageStops {
+					imageStops = st.ImageStops
+					log.Warn("image downloads stopped for a while after several refusals; other work goes on",
+						"until", st.ImagesStoppedUntil, "pictures_refused", st.PicturesRefused)
+				}
+				if err := monitor.Pool(ctx, pool, reg, owner, st, time.Now()); err != nil && ctx.Err() == nil {
 					log.Warn("saving proxy health failed", "err", err)
 				}
 			case <-canary.C:
@@ -321,8 +337,12 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 				return "every proxy IP is quarantined (ytcollect proxies)"
 			}
 			return ""
-		}}
-	log.Info("worker running", "proxies", len(proxies), "interval", interval.String(), "workers", *workers, "avatar_workers", *avatarWorkers, "push", wsCfg.Enabled(),
+		},
+		// Images that stopped after refusals keep their place in the queue;
+		// everything else goes on.
+		Resting: func(kind string) bool { return kind == queue.KindMedia && pp.ImagesStopped() }}
+	log.Info("worker running", "proxies", len(proxies), "interval", interval.String(), "workers", *workers, "avatar_workers", *avatarWorkers,
+		"images_per_minute", *imagesPerMinute, "push", wsCfg.Enabled(),
 		"raw_responses", raw != nil)
 	return w.Run(ctx)
 }

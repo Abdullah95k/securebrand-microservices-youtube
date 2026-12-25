@@ -21,7 +21,7 @@ func Systemic(err error) bool {
 		return false
 	}
 	for _, e := range []error{
-		proxypool.ErrParked, proxypool.ErrNoProxy, proxypool.ErrProxyFailures, proxypool.ErrTransient,
+		proxypool.ErrParked, proxypool.ErrNoProxy, proxypool.ErrProxyFailures, proxypool.ErrTransient, proxypool.ErrImagesStopped,
 		innertube.ErrBlocked, innertube.ErrConsent,
 		context.DeadlineExceeded, context.Canceled,
 	} {

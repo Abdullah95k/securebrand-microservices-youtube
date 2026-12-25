@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+// A negative pace for images is refused; 0 lifts it.
+func TestImagesPerMinute(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{"-images-per-minute=60": false, "-images-per-minute=0": false, "-images-per-minute=-1": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%s: started without a proxy list", args)
+		}
+		if got := strings.Contains(err.Error(), "-images-per-minute"); got != refused {
+			t.Errorf("%s: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
 // The share for commenters' pictures leaves at least one job for the rest,
 // or the worker doesn't start.
 func TestAvatarWorkersBelowWorkers(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 )
 
 // AuthorAvatarPx is the size of the commenters' profile pictures yts
@@ -90,10 +91,15 @@ func QueueAuthorAvatars(ctx context.Context, q db.Querier, ids []string, now tim
 		if k := AvatarKey(a.avatar); k == "" || k == a.checked {
 			continue
 		}
-		if err := Queue(ctx, q, AuthorAvatar, a.id, now); err != nil {
+		// A picture already queued keeps its time: one set aside after every
+		// address was refused it must not come back with each new comment.
+		added, err := queue.Ensure(ctx, q, queue.KindMedia, JobID(AuthorAvatar, a.id), "", queue.P4, now)
+		if err != nil {
 			return n, err
 		}
-		n++
+		if added {
+			n++
+		}
 	}
 	return n, nil
 }

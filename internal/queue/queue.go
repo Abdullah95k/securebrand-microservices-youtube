@@ -38,6 +38,7 @@ type Job struct {
 	Priority  int
 	DueAt     time.Time
 	Attempts  int // including this run
+	Failures  int // failures of the item itself since its last success (Fail)
 }
 
 func (j Job) String() string { return j.Kind + "/" + j.EntityID }
@@ -113,7 +114,7 @@ func Now(ctx context.Context, q db.Querier, kind, id, channelID string, prio int
 
 // dueJobs selects the due jobs that nobody runs, of channels no other job
 // is reading; Lease and LeaseAuthorAvatars add which ones, and the order.
-const dueJobs = `SELECT kind, entity_id, COALESCE(channel_id, ''), priority, due_at, attempts
+const dueJobs = `SELECT kind, entity_id, COALESCE(channel_id, ''), priority, due_at, attempts, failures
 	FROM schedule s
 	WHERE due_at <= now() AND dead_at IS NULL
 	  AND (lease_until IS NULL OR lease_until < now())
@@ -168,7 +169,7 @@ func take(ctx context.Context, pool *pgxpool.Pool, owner string, n int, lease ti
 		var cand []Job
 		for rows.Next() {
 			var j Job
-			if err := rows.Scan(&j.Kind, &j.EntityID, &j.ChannelID, &j.Priority, &j.DueAt, &j.Attempts); err != nil {
+			if err := rows.Scan(&j.Kind, &j.EntityID, &j.ChannelID, &j.Priority, &j.DueAt, &j.Attempts, &j.Failures); err != nil {
 				rows.Close()
 				return err
 			}
@@ -234,6 +235,12 @@ func Done(ctx context.Context, q db.Querier, j Job, next time.Time) error {
 // (MaxFailures); at the limit the job is dead: it keeps its row and reason,
 // and is never leased again until Requeue. It reports whether the job died.
 func Fail(ctx context.Context, q db.Querier, j Job, cause error, itemFailure bool) (dead bool, err error) {
+	return FailFor(ctx, q, j, cause, itemFailure, Backoff(j.Attempts))
+}
+
+// FailFor is Fail with its own wait before the next try, for an item that a
+// quick retry can't help.
+func FailFor(ctx context.Context, q db.Querier, j Job, cause error, itemFailure bool, wait time.Duration) (dead bool, err error) {
 	add := 0
 	if itemFailure {
 		add = 1
@@ -244,7 +251,7 @@ func Fail(ctx context.Context, q db.Querier, j Job, cause error, itemFailure boo
 		dead_reason = CASE WHEN failures + $5 >= $6 THEN left($3, 500) ELSE NULL END,
 		due_at = LEAST(now() + make_interval(secs => $4), COALESCE(rearm_at, now() + make_interval(secs => $4))), rearm_at = NULL
 		WHERE kind = $1 AND entity_id = $2
-		RETURNING dead_at IS NOT NULL`, j.Kind, j.EntityID, cause.Error(), Backoff(j.Attempts).Seconds(), add,
+		RETURNING dead_at IS NOT NULL`, j.Kind, j.EntityID, cause.Error(), wait.Seconds(), add,
 		MaxFailures(j.Kind)).Scan(&dead)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil // removed while it ran (an erasure, a channel taken off the list)

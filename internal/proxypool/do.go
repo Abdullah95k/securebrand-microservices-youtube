@@ -24,7 +24,8 @@ type Result struct {
 //
 //   - Blocked: the IP cools down (handled by the pool) and the request moves to
 //     a different IP after a random 5–60 s delay. Once ParkAfter different IPs
-//     have blocked it, Do returns ErrParked and the caller retries much later.
+//     have blocked it, Do returns ErrParked (with the last IP's reason) and the
+//     caller retries much later. Images differ (images.go).
 //   - ProxyFailed: the IP rests briefly and another IP is tried at once, up to
 //     MaxProxyFailures times.
 //   - Transient: retried with exponential backoff and jitter, up to
@@ -53,7 +54,11 @@ func (p *Pool) DoPrefer(ctx context.Context, c Class, prefer string, fn Func) (r
 		px := lease.Proxy()
 		res.FinalProxy = px.ID()
 		out, ferr := fn(ctx, px)
-		lease.Release(out)
+		if out == Blocked && p.inDoubt(c) {
+			lease.refused() // the picture's refusal or the address's: judged at the end (noteRequest)
+		} else {
+			lease.Release(out)
+		}
 
 		switch out {
 		case OK:
@@ -68,7 +73,11 @@ func (p *Pool) DoPrefer(ctx context.Context, c Class, prefer string, fn Func) (r
 			blocked[px.ID()] = true
 			res.BlockedOn = append(res.BlockedOn, px.ID())
 			if len(blocked) >= p.cfg.ParkAfter {
-				return res, ErrParked
+				parked := ErrParked
+				if p.inDoubt(c) {
+					parked = ErrPictureRefused
+				}
+				return res, fmt.Errorf("%w: %w", parked, errOrGeneric(ferr))
 			}
 			if err := p.sleep(ctx, p.randBetween(p.cfg.FailoverDelayMin, p.cfg.FailoverDelayMax)); err != nil {
 				return res, err

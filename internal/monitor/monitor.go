@@ -264,15 +264,22 @@ func Pool(ctx context.Context, q db.Querier, reg *metrics.Registry, owner string
 		reg.Set("yt_pool_failover_ok_total", "Blocked requests that succeeded on another IP.", l, float64(cs.FailoverOK))
 		reg.Set("yt_pool_parked_total", "Requests given up after several IPs.", l, float64(cs.Parked))
 	}
+	wl := map[string]string{"worker": owner}
+	reg.Set("yt_images_refused_total", "Pictures that every IP asked was refused (set aside, not an IP's block).", wl, float64(st.PicturesRefused))
+	reg.Set("yt_images_stops_total", "Times image downloads stopped for a while after several refusals.", wl, float64(st.ImageStops))
+	stopped := 0.0
+	if !st.ImagesStoppedUntil.IsZero() {
+		stopped = 1
+	}
+	reg.Set("yt_images_stopped", "1 while image downloads are stopped after several refusals.", wl, stopped)
 	healthy := 0
 	for _, p := range st.Proxies {
 		if Healthy(p) {
 			healthy++
 		}
 	}
-	wl := map[string]string{"worker": owner}
 	reg.Set("yt_proxies_total", "Proxy IPs in this worker's pool.", wl, float64(len(st.Proxies)))
-	reg.Set("yt_proxies_healthy", "Proxy IPs usable for page requests: not quarantined, not resting (player rests don't count).",
+	reg.Set("yt_proxies_healthy", "Proxy IPs usable for page requests: not quarantined, not resting (player and image rests don't count).",
 		wl, float64(healthy))
 	for _, p := range st.Proxies {
 		l := map[string]string{"worker": owner, "proxy": p.ID, "subnet": p.Subnet}
@@ -373,15 +380,15 @@ func ApplyReleases(ctx context.Context, q db.Querier, pp *proxypool.Pool) ([]str
 }
 
 // Healthy reports whether a proxy can serve page requests now: not
-// quarantined, and not resting for any class but the player. The player is
-// blocked often and asked sparingly (Phase 0 E1), so its rests don't make an
-// IP unhealthy.
+// quarantined, and not resting for any class but the player and images. The
+// player is blocked often and asked sparingly (Phase 0 E1), and an image's
+// refusal rests an IP for images only, so neither makes an IP unhealthy.
 func Healthy(p proxypool.ProxyStats) bool {
 	if p.Quarantined {
 		return false
 	}
 	for c := range p.CoolUntil {
-		if c != proxypool.ClassPlayer {
+		if c != proxypool.ClassPlayer && c != proxypool.ClassCDN {
 			return false
 		}
 	}

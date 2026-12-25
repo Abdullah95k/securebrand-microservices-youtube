@@ -102,6 +102,9 @@ worker:
   # waiting, before other work; with none waiting they do other work. Below
   # `workers`. 0: pictures wait until nothing else is due.
   avatarWorkers: 0
+  # Most images (thumbnails, avatars, commenters' and posts' pictures) a
+  # minute, over all proxy IPs together. 0: only each IP's own gap.
+  imagesPerMinute: 60
   player: true            # read the player endpoint (tags, category)
   commentCap: 20000       # most comments the first read of a video takes
   drain: 20s              # on shutdown, running jobs get this long

@@ -140,6 +140,34 @@ func TestParseDate(t *testing.T) {
 			t.Errorf("ParseDate(%q) = %v ±%v ok=%v; want %v ±1 day", in, te.At, te.Precision, te.OK, want)
 		}
 	}
+	// Every form seen on 5 or more of the about 43,000 videos read from 23 to 25
+	// December 2026 (hl=ar), with invented dates and times.
+	for in, want := range map[string]struct{ ago, prec time.Duration }{
+		"03\u200f/10\u200f/2026":                           {0, day},
+		"تاريخ البث المباشر: 03\u200f/10\u200f/2026":       {0, day},
+		"تمّ عرضه للمرّة الأولى في 03\u200f/10\u200f/2026": {0, day},
+		"العرض الأول في 03\u200f/10\u200f/2026":            {0, day},
+		"بدأ البث في 03\u200f/10\u200f/2026.":              {0, day},
+		"تم إجراء بث مباشر قبل 11 ساعة":                    {11 * time.Hour, time.Hour},
+		"تم إجراء بث مباشر قبل 9 ساعات":                    {9 * time.Hour, time.Hour},
+		"تم إجراء بث مباشر قبل 25 دقيقة":                   {25 * time.Minute, time.Minute},
+		"تمّ عرضه للمرّة الأولى قبل 25 دقيقة":              {25 * time.Minute, time.Minute},
+		"تمّ عرضه للمرّة الأولى قبل ساعتان":                {2 * time.Hour, time.Hour},
+		"تمّ عرضه للمرّة الأولى قبل 9 دقائق":               {9 * time.Minute, time.Minute},
+		"بدأ البث المباشر قبل 11 ساعة.":                    {11 * time.Hour, time.Hour},
+		"بدأ البث المباشر قبل 25 دقيقة.":                   {25 * time.Minute, time.Minute},
+	} {
+		at := now.Add(-want.ago)
+		if want.ago == 0 {
+			at = time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
+		}
+		if te := ParseDate(in, now); !te.OK || !te.At.Equal(at) || te.Precision != want.prec {
+			t.Errorf("ParseDate(%q) = %v ±%v ok=%v; want %v ±%v", in, te.At, te.Precision, te.OK, at, want.prec)
+		}
+	}
+	if te := ParseDate("البث المباشر متوقف حاليًا.", now); te.OK {
+		t.Errorf("a stream that is off names no date, got %v", te.At)
+	}
 	// Every Arabic month name, on the 15th.
 	for i, names := range [][]string{{"يناير", "كانون الثاني"}, {"فبراير", "شباط"}, {"مارس", "آذار"}, {"أبريل", "نيسان"}, {"مايو", "أيار"},
 		{"يونيو", "حزيران"}, {"يوليو", "تموز"}, {"أغسطس", "آب"}, {"سبتمبر", "أيلول"}, {"أكتوبر", "تشرين الأول"}, {"نوفمبر", "تشرين الثاني"},

@@ -3,8 +3,11 @@ package queue_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,6 +62,140 @@ func TestLeaseOrderAndOneJobPerChannel(t *testing.T) {
 	must(err)
 	if len(more) != 1 || more[0].String() != "video/fakeV1" {
 		t.Fatalf("after A's comments finished: %v", more)
+	}
+}
+
+// The owner, 25 December: "up to 3 jobs at once for one channel". Never two
+// on the same item: a video's details and comments, or two checks of the
+// channel itself. Jobs already running count.
+func TestLeasePerChannel(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	past := time.Now().Add(-time.Hour)
+	for i, j := range [][3]string{{"video", "fakeV1", "UCfakeA"}, {"comments", "fakeV1", "UCfakeA"}, {"tabs", "UCfakeA", "UCfakeA"},
+		{"posts", "UCfakeA", "UCfakeA"}, {"video", "fakeV2", "UCfakeA"}, {"sweep", "fakeV2", "UCfakeA"}, {"video", "fakeV3", "UCfakeA"},
+		{"video", "fakeV4", "UCfakeB"}} {
+		if err := queue.Put(ctx, pool, j[0], j[1], j[2], queue.P2, past.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running := map[string]queue.Job{}
+	lease := func(what string, n int, want ...string) {
+		t.Helper()
+		jobs, err := queue.LeasePerChannel(ctx, pool, "w", nil, n, 3, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, j := range jobs {
+			got = append(got, j.String())
+			running[j.String()] = j
+		}
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Fatalf("%s: leased %v; want %v", what, got, want)
+		}
+	}
+	done := func(job string) {
+		t.Helper()
+		if err := queue.Done(ctx, pool, running[job], time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lease("first", 1, "video/fakeV1")
+	lease("its comments wait for it", 10, "tabs/UCfakeA", "video/fakeV2", "video/fakeV4")
+	lease("channel A is full", 10)
+	done("video/fakeV2")
+	lease("one place free: the oldest item that nobody reads", 10, "sweep/fakeV2")
+	done("tabs/UCfakeA")
+	done("video/fakeV1")
+	lease("two places free", 10, "comments/fakeV1", "posts/UCfakeA")
+	done("sweep/fakeV2")
+	lease("the last", 10, "video/fakeV3")
+	// The limit holds whatever is asked for: one at a time still means one.
+	if err := queue.Put(ctx, pool, "video", "fakeV5", "UCfakeB", queue.P2, past); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := queue.Lease(ctx, pool, "w", nil, 10, time.Minute); err != nil || len(jobs) != 0 {
+		t.Fatalf("leased %v, %v while channel B is busy", jobs, err)
+	}
+}
+
+// A channel's waiting jobs that can't start now, however many and however
+// old, never hide the other channels' work.
+func TestFullChannelDoesNotHideOthers(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	old := time.Now().Add(-48 * time.Hour)
+	put := func(kind, id, channel string, due time.Time) {
+		t.Helper()
+		if err := queue.Put(ctx, pool, kind, id, channel, queue.P2, due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func(what, want string) {
+		t.Helper()
+		jobs, err := queue.LeasePerChannel(ctx, pool, "w", nil, 1, 3, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) != 1 || jobs[0].String() != want {
+			t.Fatalf("%s: leased %v, want %s", what, jobs, want)
+		}
+	}
+	// One check of channel A runs; its other checks of the channel wait.
+	put("tabs", "UCfakeA", "UCfakeA", old)
+	next("the oldest", "tabs/UCfakeA")
+	for _, kind := range []string{"rss", "posts", "playlists", "channel", "websub", "backfill"} {
+		put(kind, "UCfakeA", "UCfakeA", old)
+	}
+	put("video", "fakeB1", "UCfakeB", time.Now().Add(-time.Minute))
+	next("checks of the same channel wait", "video/fakeB1")
+	// Channel A gets two more jobs and is full, with 40 videos waiting.
+	for i := range 42 {
+		put("video", fmt.Sprintf("fakeA%02d", i), "UCfakeA", old.Add(time.Duration(i)*time.Second))
+	}
+	next("second job of A", "video/fakeA00")
+	next("third job of A", "video/fakeA01")
+	put("video", "fakeB2", "UCfakeB", time.Now().Add(-time.Minute))
+	next("A is full", "video/fakeB2")
+}
+
+// Workers that lease at the same moment never go over the channel's limit.
+func TestLeasePerChannelManyWorkers(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	for i := range 60 {
+		if err := queue.Put(ctx, pool, "video", fmt.Sprintf("fakeV%02d", i), "UCfakeA", queue.P2, time.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var running, most, ran atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for deadline := time.Now().Add(20 * time.Second); ran.Load() < 60 && time.Now().Before(deadline); {
+				jobs, err := queue.LeasePerChannel(ctx, pool, "w", nil, 2, 3, time.Minute)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				for _, j := range jobs {
+					n := running.Add(1)
+					for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+					}
+					time.Sleep(time.Millisecond)
+					running.Add(-1)
+					if err := queue.Done(ctx, pool, j, time.Time{}); err != nil {
+						t.Error(err)
+					}
+					ran.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if ran.Load() != 60 || most.Load() > 3 {
+		t.Errorf("%d of 60 jobs ran, up to %d at once; want all, and at most 3", ran.Load(), most.Load())
 	}
 }
 

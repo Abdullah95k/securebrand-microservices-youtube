@@ -102,6 +102,9 @@ worker:
   # waiting, before other work; with none waiting they do other work. Below
   # `workers`. 0: pictures wait until nothing else is due.
   avatarWorkers: 0
+  # Most jobs at once for one channel, each on a video, post or page of its
+  # own; part of `workers`, not on top.
+  channelJobs: 1
   # Most images (thumbnails, avatars, commenters' and posts' pictures) a
   # minute, over all proxy IPs together. 0: only each IP's own gap.
   imagesPerMinute: 60

@@ -198,7 +198,7 @@ func healthCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
 		}
 	}
 	if len(conc) > 0 {
-		fmt.Fprintln(out, "\nOne job per channel runs at a time. Overdue jobs by tier, and how many the 10 busiest channels hold:")
+		fmt.Fprintln(out, "\nOnly a few jobs of one channel run at a time (worker -channel-jobs). Overdue jobs by tier, and how many the 10 busiest channels hold:")
 		tw = tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(tw, "TIER\tCHANNELS WITH OVERDUE JOBS\tOVERDUE JOBS\tHELD BY THE 10 BUSIEST\tMOST ON ONE CHANNEL")
 		for _, c := range conc {

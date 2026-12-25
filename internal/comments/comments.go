@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -395,6 +396,13 @@ func (e *Engine) readReplies(ctx context.Context, token, prefer string) ([]ytpar
 	return out, nil
 }
 
+// accountWrite is a statement of store about one commenter's account.
+type accountWrite struct {
+	id   string
+	sql  string
+	args []any
+}
+
 // store writes comments, their versions and their authors, and their
 // events, in one transaction.
 func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, knownIDs map[string]*known, seen map[string]bool) (stored, fresh int, err error) {
@@ -403,6 +411,7 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 	newAuthors := map[string]bool{}
 	var ids []string
 	authors := map[string]bool{}
+	var accounts []accountWrite
 	for _, c := range cs {
 		if seen[c.ID] {
 			continue
@@ -486,7 +495,10 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 			if v.relevant {
 				rel = 1
 			}
-			b.Queue(`INSERT INTO authors (id, handle, display_name, avatar_url, first_seen, last_seen, comments_seen, relevant_comments)
+			account := func(sql string, args ...any) {
+				accounts = append(accounts, accountWrite{c.AuthorChannelID, sql, args})
+			}
+			account(`INSERT INTO authors (id, handle, display_name, avatar_url, first_seen, last_seen, comments_seen, relevant_comments)
 				VALUES ($1, $2, $2, $3, $4, $4, 1, $5)
 				ON CONFLICT (id) DO UPDATE SET handle = COALESCE(EXCLUDED.handle, authors.handle),
 					display_name = COALESCE(EXCLUDED.display_name, authors.display_name),
@@ -495,11 +507,11 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 					relevant_comments = authors.relevant_comments + CASE WHEN $6 THEN $5 ELSE 0 END`,
 				c.AuthorChannelID, nz(c.AuthorName), nz(c.AuthorAvatar), now, rel, k == nil)
 			if c.AuthorVerified {
-				b.Queue(`INSERT INTO author_badges (author_id, badge, first_seen, last_seen) VALUES ($1, 'verified', $2, $2)
+				account(`INSERT INTO author_badges (author_id, badge, first_seen, last_seen) VALUES ($1, 'verified', $2, $2)
 					ON CONFLICT (author_id, badge, channel_id) DO UPDATE SET last_seen = EXCLUDED.last_seen`, c.AuthorChannelID, now)
 			}
 			if c.AuthorBadge != "" {
-				b.Queue(`INSERT INTO author_badges (author_id, badge, detail, channel_id, first_seen, last_seen) VALUES ($1, 'member', $2, $3, $4, $4)
+				account(`INSERT INTO author_badges (author_id, badge, detail, channel_id, first_seen, last_seen) VALUES ($1, 'member', $2, $3, $4, $4)
 					ON CONFLICT (author_id, badge, channel_id) DO UPDATE SET detail = EXCLUDED.detail, last_seen = EXCLUDED.last_seen`,
 					c.AuthorChannelID, c.AuthorBadge, v.channelID, now)
 			}
@@ -507,6 +519,13 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 				newAuthors[c.AuthorChannelID] = true
 			}
 		}
+	}
+	// The accounts by ID, whatever the comments' order: jobs that store the
+	// same people at the same time then wait for each other. In different
+	// orders each could wait for the other (a deadlock).
+	slices.SortStableFunc(accounts, func(x, y accountWrite) int { return strings.Compare(x.id, y.id) })
+	for _, a := range accounts {
+		b.Queue(a.sql, a.args...)
 	}
 	if b.Len() == 0 {
 		return stored, fresh, nil

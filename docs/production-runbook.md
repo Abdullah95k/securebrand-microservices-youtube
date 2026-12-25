@@ -425,9 +425,17 @@ goes first.
 - **P4:** commenter profiles and the other images (older ones queued before D-061, post images, commenters' avatars), in
   spare time only. Commenters' avatars also have a share of the jobs (next paragraph).
 
+**Jobs at once for one channel** (the owner, 25 December: "yes to up to 3 jobs at once for one channel"). `worker.channelJobs`
+(3 in production, 1 by default) is the most jobs that run at the same time for one channel, whatever their kind. They are part
+of `worker.workers`, on the same exits with the same pacing, so the total of requests doesn't change. Two jobs never work on
+the same item: a video's details and its comments, or two checks of the channel itself, still take turns. One job at a time was
+not enough for channels with more than about 50 to 70 uploads a day.
+- To change it, set the value and deploy (the worker restarts). 1 gives the old rule back.
+- `ytcollect health` shows how much of a tier's overdue work its 10 busiest channels hold.
+
 **The share for commenters' pictures** (the owner, 25 December: "Yes, use 3 of the 20 workers for commenters' pictures").
-`worker.avatarWorkers` (1 in production since the pace below: one job downloads about 120 a minute; 0 by default) is how many of the `worker.workers` jobs download commenters' profile
-pictures while any are waiting, whatever else is due. The total stays `worker.workers`, on the same exits with the same pacing.
+`worker.avatarWorkers` (1 in production since the pace below: one job downloads about 120 a minute; 0 by default) is how many
+of the `worker.workers` jobs download commenters' profile pictures while any are waiting, whatever else is due. The total stays `worker.workers`, on the same exits with the same pacing.
 - With no picture waiting, those jobs take the queue's next work like the others. When pictures come again, each job of the
   share returns to them as soon as a job ends: a running job is never interrupted.
 - To change it, set the value and deploy (the worker restarts). It must be below `worker.workers`. 0 gives the plain order above.

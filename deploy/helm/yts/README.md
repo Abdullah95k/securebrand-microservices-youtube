@@ -117,6 +117,7 @@ kubectl -n yts exec deploy/yts-scheduler -- ytcollect outbox check
 | `worker.interval` | `2s` | Gap between requests on one proxy IP |
 | `worker.workers` | `10` | Jobs at the same time |
 | `worker.avatarWorkers` | `1` | How many of `worker.workers` download commenters' profile pictures while any are waiting, before other work; with none waiting they do other work (the owner, 25 December). Below `worker.workers`; 0 (the default): pictures wait for spare time (runbook §7) |
+| `worker.channelJobs` | `3` | Most jobs at once for one channel, each on a video, post or page of its own (the owner, 25 December); part of `worker.workers`. 1 (the default): one at a time (runbook §7) |
 | `worker.imagesPerMinute` | `60` | Most images a minute (thumbnails, avatars, commenters' and posts' pictures), over all proxy IPs together (the owner, 25 December). 0: only each IP's own gap (runbook §7) |
 | `worker.backfillDays` | `7` (the pilot) | Days of each channel's past uploads; 365 after the pilot |
 | `worker.drain` | `20s` | On shutdown, running jobs get this long; the grace period is 40 s |

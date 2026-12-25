@@ -4,8 +4,11 @@
 // simply runs again. "Check now" (a new upload seen in a feed) moves a row's
 // due time to now and raises its priority.
 //
-// One job per channel at a time (§8.8): a row that names a channel is not
-// leased while another row of the same channel is.
+// Few jobs per channel at a time (§8.8): a row that names a channel is not
+// leased while as many rows of the same channel are as the caller allows
+// (one unless it says otherwise), nor while another job of the same item
+// is: a video's details and its comments, or two checks of the channel
+// itself, never run side by side.
 package queue
 
 import (
@@ -112,23 +115,36 @@ func Now(ctx context.Context, q db.Querier, kind, id, channelID string, prio int
 	return Put(ctx, q, kind, id, channelID, prio, time.Now())
 }
 
-// dueJobs selects the due jobs that nobody runs, of channels no other job
-// is reading; Lease and LeaseAuthorAvatars add which ones, and the order.
+// dueJobs selects the due jobs that nobody runs, without the channels that
+// have $2 jobs running already and the items another job is reading; Lease
+// and LeaseAuthorAvatars add which ones, and the order. The running jobs
+// are looked up once (migration 40's index), not for every row: a channel
+// may have thousands waiting.
 const dueJobs = `SELECT kind, entity_id, COALESCE(channel_id, ''), priority, due_at, attempts, failures
 	FROM schedule s
 	WHERE due_at <= now() AND dead_at IS NULL
 	  AND (lease_until IS NULL OR lease_until < now())
-	  AND (channel_id IS NULL OR NOT EXISTS (
-	        SELECT 1 FROM schedule b WHERE b.channel_id = s.channel_id AND b.lease_until >= now()))`
+	  AND (channel_id IS NULL
+	    OR channel_id NOT IN (SELECT channel_id FROM schedule
+	        WHERE lease_until >= now() AND channel_id IS NOT NULL GROUP BY 1 HAVING count(*) >= $2)
+	    AND (channel_id, entity_id) NOT IN (SELECT channel_id, entity_id FROM schedule
+	        WHERE lease_until >= now() AND channel_id IS NOT NULL))`
 
 // Lease takes up to n due jobs of the given kinds (all kinds when empty),
 // for the lease duration: highest priority first; within a priority, tier
 // A's jobs, then tier B's, then the rest (the owner, D-052: tier_rank,
 // which migration 18's triggers keep in step with the channel's tier);
-// then oldest due first.
+// then oldest due first. One job per channel at a time.
 func Lease(ctx context.Context, pool *pgxpool.Pool, owner string, kinds []string, n int, lease time.Duration) ([]Job, error) {
-	return take(ctx, pool, owner, n, lease, dueJobs+`
-		AND ($2::text[] IS NULL OR cardinality($2::text[]) = 0 OR kind = ANY($2))
+	return LeasePerChannel(ctx, pool, owner, kinds, n, 1, lease)
+}
+
+// LeasePerChannel is Lease with up to perChannel jobs of one channel at a
+// time, all workers together (the owner, 25 December: "up to 3 jobs at
+// once for one channel"), each on an item of its own.
+func LeasePerChannel(ctx context.Context, pool *pgxpool.Pool, owner string, kinds []string, n, perChannel int, lease time.Duration) ([]Job, error) {
+	return take(ctx, pool, owner, n, perChannel, lease, dueJobs+`
+		AND ($3::text[] IS NULL OR cardinality($3::text[]) = 0 OR kind = ANY($3))
 		ORDER BY priority, tier_rank, due_at`, kinds)
 }
 
@@ -146,23 +162,26 @@ func IsAuthorAvatar(j Job) bool {
 // them). Its condition is the one of migration 39's index, which finds them
 // without reading past the rest of the queue.
 func LeaseAuthorAvatars(ctx context.Context, pool *pgxpool.Pool, owner string, n int, lease time.Duration) ([]Job, error) {
-	return take(ctx, pool, owner, n, lease, dueJobs+`
+	return take(ctx, pool, owner, n, 1, lease, dueJobs+`
 		AND kind = 'media' AND starts_with(entity_id, 'author_avatar:')
 		ORDER BY due_at`)
 }
 
-// take leases up to n of the jobs that due selects, in its order; args are
-// its parameters from $2 on.
-func take(ctx context.Context, pool *pgxpool.Pool, owner string, n int, lease time.Duration, due string, args ...any) ([]Job, error) {
+// take leases up to n of the jobs that due selects, in its order, and up to
+// perChannel of one channel; args are its parameters from $3 on.
+func take(ctx context.Context, pool *pgxpool.Pool, owner string, n, perChannel int, lease time.Duration, due string, args ...any) ([]Job, error) {
 	if n <= 0 {
 		return nil, nil
 	}
+	perChannel = max(perChannel, 1)
 	var out []Job
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		// Over-select, then keep at most one job per channel: a channel
-		// already leased elsewhere, or taken by another worker's
-		// transaction right now (its advisory lock), is skipped.
-		rows, err := tx.Query(ctx, due+` LIMIT $1 FOR UPDATE SKIP LOCKED`, append([]any{n * 4}, args...)...)
+		// Over-select, then keep at most perChannel jobs of a channel, each
+		// on an item of its own. A channel that another worker's
+		// transaction takes from right now (its advisory lock) is skipped;
+		// with the lock held, the channel's running jobs are counted again,
+		// with those just taken here.
+		rows, err := tx.Query(ctx, due+` LIMIT $1 FOR UPDATE SKIP LOCKED`, append([]any{n * 4, perChannel}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -179,15 +198,11 @@ func take(ctx context.Context, pool *pgxpool.Pool, owner string, n int, lease ti
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		taken := map[string]bool{}
 		for _, j := range cand {
 			if len(out) == n {
 				break
 			}
 			if j.ChannelID != "" {
-				if taken[j.ChannelID] {
-					continue
-				}
 				var got bool
 				if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext('queue-channel:' || $1))`, j.ChannelID).Scan(&got); err != nil {
 					return err
@@ -195,14 +210,20 @@ func take(ctx context.Context, pool *pgxpool.Pool, owner string, n int, lease ti
 				if !got {
 					continue
 				}
-				taken[j.ChannelID] = true
 			}
-			j.Attempts++
-			if _, err := tx.Exec(ctx, `UPDATE schedule SET lease_until = now() + make_interval(secs => $3), lease_owner = $4,
-				attempts = attempts + 1, last_run = now() WHERE kind = $1 AND entity_id = $2`,
-				j.Kind, j.EntityID, lease.Seconds(), owner); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE schedule SET lease_until = now() + make_interval(secs => $3), lease_owner = $4,
+				attempts = attempts + 1, last_run = now()
+				WHERE kind = $1 AND entity_id = $2 AND ($5 = '' OR (
+				    SELECT count(*) < $6 AND count(*) FILTER (WHERE b.entity_id = $2) = 0
+				    FROM schedule b WHERE b.channel_id = $5 AND b.lease_until >= now()))`,
+				j.Kind, j.EntityID, lease.Seconds(), owner, j.ChannelID, perChannel)
+			if err != nil {
 				return err
 			}
+			if tag.RowsAffected() == 0 {
+				continue
+			}
+			j.Attempts++
 			out = append(out, j)
 		}
 		return nil
@@ -421,8 +442,8 @@ type Overdue struct {
 }
 
 // Concentration says how much of a tier's overdue work sits with a few
-// channels: one job per channel runs at a time, so a channel with many
-// overdue jobs drains one by one.
+// channels: only a few jobs of one channel run at a time (the worker's
+// -channel-jobs), so a channel with many overdue jobs drains slowly.
 type Concentration struct {
 	Tier       string
 	Channels   int64 // channels with overdue jobs

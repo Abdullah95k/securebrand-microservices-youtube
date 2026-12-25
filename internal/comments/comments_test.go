@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -310,6 +311,66 @@ func TestFirstReadScansEditsRepliesAndDeletions(t *testing.T) {
 	sameCounts(t, "sweeps", r.events(t), map[string]int{"author": 12, "comment": 14, "comment_metrics": 13, "comment_coverage": 4})
 	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE kind = 'comment' AND entity_id = $1 AND payload->>'deleted_at' IS NOT NULL`, gone); n != 1 {
 		t.Error("the deletion event must carry deleted_at")
+	}
+}
+
+// Several jobs of one channel may run at once (the owner, 25 December), and
+// the same people comment on its videos: two jobs that store them at the
+// same time must wait for each other, never block each other.
+func TestTwoVideosWithTheSameCommentersAtOnce(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	const vid2 = "fakeCMv2"
+	if _, err := r.pool.Exec(ctx, `INSERT INTO videos (id, channel_id, kind, title, published_at, published_precision_s, relevant)
+		VALUES ($1, $2, 'video', 'بغداد', now() - interval '2 hours', 0, true)`, vid2, ch); err != nil {
+		t.Fatal(err)
+	}
+	cs := fakeComments(9)
+	back := slices.Clone(cs) // the same people, in the opposite order
+	slices.Reverse(back)
+	for i := range back {
+		back[i].ID = fmt.Sprintf("fakeD%02d", i)
+	}
+	second := r.ch.Videos[0]
+	second.ID, second.Comments, second.CommentsTxt = vid2, back, "9"
+	r.ch.Videos[0].Comments, r.ch.Videos[0].CommentsTxt = cs, "9"
+	r.ch.Videos = append(r.ch.Videos, second)
+	r.yt.ServeChannels([]fakeyt.FakeChannel{r.ch}, 20, 20)
+
+	// A transaction holds the commenter in the middle until both jobs wait.
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `INSERT INTO authors (id, last_seen) VALUES ($1, now())`, author(4)); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	for _, id := range []string{vid, vid2} {
+		go func() {
+			jctx, _ := provenance.With(ctx, provenance.Job{ID: "comments/" + id + "/1", Kind: queue.KindComments})
+			_, err := r.eng.Handlers()[queue.KindComments](jctx, queue.Job{Kind: queue.KindComments, EntityID: id, ChannelID: ch})
+			errs <- err
+		}()
+	}
+	for deadline := time.Now().Add(10 * time.Second); r.count(t, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`) < 2; {
+		if time.Now().After(deadline) {
+			t.Fatal("the two jobs never met")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Errorf("a job failed: %v", err)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM authors WHERE comments_seen = 2 OR id = $1 AND comments_seen >= 2`, author(4)); n != 9 {
+		t.Errorf("%d of 9 commenters counted twice", n)
 	}
 }
 

@@ -54,6 +54,9 @@ type Worker struct {
 	// owner, 25 December: 3 of 20); with none waiting they take the queue's
 	// next jobs like the others. Zero: only the queue's order.
 	AvatarShare int
+	// ChannelJobs is how many jobs of one channel may run at once (the
+	// owner, 25 December: 3), each on an item of its own. Zero: one.
+	ChannelJobs int
 	Lease       time.Duration // how long a job may run before others may take it
 	// Idle is the longest wait when nothing is due (default 30s): one loop
 	// leases for all of a pod's job slots, and while it finds nothing it
@@ -225,7 +228,7 @@ func (w *Worker) lease(ctx context.Context, kinds []string, free, avatars int) [
 		jobs = got
 	}
 	if n := free - len(jobs); n > 0 {
-		got, err := queue.Lease(ctx, w.Pool, w.Owner, kinds, n, w.Lease)
+		got, err := queue.LeasePerChannel(ctx, w.Pool, w.Owner, kinds, n, w.ChannelJobs, w.Lease)
 		if err != nil && ctx.Err() == nil {
 			w.Log.Warn("leasing jobs failed", "err", err)
 		}

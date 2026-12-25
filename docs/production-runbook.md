@@ -350,7 +350,9 @@ ssh -N -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 root@SERVER_IP
 
 What to look at (plan §8.13):
 
-- `yt_pool_speed` below 1: the pool brake is on (many IPs blocked).
+- `yt_pool_speed` below 1: the pool brake is on (many IPs blocked on page requests; the player's and images' refusals don't
+  count).
+- `yt_images_stopped` at 1: images rest for an hour after several refusals ("The pace of images", below). Everything else goes on.
 - `yt_freshness_debt_hours`: work running late, per tier. If it grows, add proxy IPs (`yt_capacity_recommended_ips`).
 - `yt_capacity_stretch`: how many times less often tiers C, D and M are refreshed (1 = as planned). See below.
 - `yt_capacity_report_timestamp_seconds`: when the newest capacity plan was made; the `yt_capacity_*` values are from it.
@@ -424,13 +426,33 @@ goes first.
   spare time only. Commenters' avatars also have a share of the jobs (next paragraph).
 
 **The share for commenters' pictures** (the owner, 25 December: "Yes, use 3 of the 20 workers for commenters' pictures").
-`worker.avatarWorkers` (3 in production, 0 by default) is how many of the `worker.workers` jobs download commenters' profile
+`worker.avatarWorkers` (1 in production since the pace below: one job downloads about 120 a minute; 0 by default) is how many of the `worker.workers` jobs download commenters' profile
 pictures while any are waiting, whatever else is due. The total stays `worker.workers`, on the same exits with the same pacing.
 - With no picture waiting, those jobs take the queue's next work like the others. When pictures come again, each job of the
   share returns to them as soon as a job ends: a running job is never interrupted.
 - To change it, set the value and deploy (the worker restarts). It must be below `worker.workers`. 0 gives the plain order above.
 - `ytcollect switch media off` and `worker.mediaHold: [author_avatar]` stop the share too.
 - Progress: `yt_commenter_avatars{state="waiting"}` falls and `yt_commenter_avatars_24h` rises.
+
+**The pace of images** (the owner, 25 December: "refused pictures are set aside, they never slow down videos and comments, and
+pictures come at 60 a minute"). That day five commenters' pictures, refused by every IP that asked, were each tried again
+within minutes on three more IPs. The refusals fed the pool brake, and everything ran at 10–15%. Now, for every kind of image:
+- **The pace:** at most `worker.imagesPerMinute` (60) a minute over all IPs together, inside each IP's own gap. 0 lifts it. Raise
+  it step by step, after a day without stops, and `worker.avatarWorkers` with it (one job per 100 a minute).
+- **A picture that three IPs were refused** is set aside: it is tried again after a day, then after a week, then given up until it
+  changes. No IP rests for it. The job's error has the status (`HTTP 403`), and `yt_images_refused_total` counts these.
+- **An IP that refused a picture which another IP then got** rests, for images only.
+- **Images stop for an hour** after three pictures in a row that every IP was refused, or when more than a fifth of the IPs rest for
+  images. Their jobs keep their place, and nobody takes them meanwhile. The log says "image downloads stopped for a while", and
+  `yt_images_stops_total` counts the stops. If they keep coming, lower the pace.
+- An image's refusal never slows page requests and never counts towards quarantine.
+
+See the pictures set aside, by status:
+
+```sql
+SELECT split_part(entity_id, ':', 1) AS image, substring(last_error FROM 'HTTP [0-9]+') AS answer, failures AS tries, count(*)
+FROM schedule WHERE kind = 'media' AND last_error LIKE '%refused this picture%' GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
+```
 
 A job's priority follows what it does each time it runs: after its first reading, a video's next run is a P2 refresh. The
 queue table in `ytcollect health` shows this as most video jobs at P2 and only new ones at P0. If P0 or P1 holds thousands
@@ -451,7 +473,7 @@ When the stretch sits at 8 and `yt_freshness_debt_hours` still grows, the work t
 find fewer channels.
 
 **Quarantined IPs.** An IP blocked on page requests at least 3 times in a day (UTC), 3 days in a row, is quarantined: no job
-uses it. Player blocks never count; the player is blocked often by design. A quarantine outlives a restart. See them, with
+uses it. Player blocks never count (the player is blocked often by design), nor do images' refusals. A quarantine outlives a restart. See them, with
 each IP's page and player blocks since the worker started:
 
 ```bash
@@ -966,7 +988,8 @@ only when it changes, and goes out on `content.media.v1` with role `PROFILE_PICT
   without the image host and the size options, so the same picture at another size, or from the channel page's host, is not
   a change. A picture the image host says doesn't exist is remembered too, and not asked for again until the path changes.
 - Size: 176 px, the smallest YouTube offers (48, 88, 176, 900) that is at least 100 px; faces need no more.
-- Exits and pacing: the same client, proxy pool and pacing as comments; one request per new picture.
+- Exits and pacing: the same client and proxy pool as comments, one request per new picture, at most `worker.imagesPerMinute`
+  a minute over all IPs (§7). A picture that YouTube refuses to every IP is set aside and in the end counted as `missing`.
 - Metrics: `yt_commenter_avatars{state}` (`stored`: commenters with a picture; `missing`: the image host had none;
   `waiting`: queued) and `yt_commenter_avatars_24h` (new pictures in the last 24 hours). Counts only.
 - Erasure deletes a commenter's pictures and their check row with the rest.

@@ -326,7 +326,8 @@ func (c *Client) do(ctx context.Context, cl proxypool.Class, build func(*proxypo
 func (c *Client) judge(r *Response, resp *http.Response, px *proxypool.Proxy, isPlayer, isJSON bool) (proxypool.Outcome, error) {
 	switch r.Signal {
 	case SignalBlocked:
-		return proxypool.Blocked, ErrBlocked
+		// With the status, so a job's last error tells a 403 from a 429.
+		return proxypool.Blocked, fmt.Errorf("%w (HTTP %d)", ErrBlocked, resp.StatusCode)
 	case SignalConsent:
 		return proxypool.ProxyFailed, ErrConsent
 	case SignalServerError:

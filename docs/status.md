@@ -7,14 +7,22 @@ The current state of the YouTube collector, for the owner and the master session
 - **Collecting again since 23 December, about 04:18 Iraq time (01:18Z), at `7d944e7`,** on the new dedicated server (D-090)
   with a new, empty database. The server's facts here are the master's reports of 23 and 25 December; yts's session can't see
   the server.
-  - **Settings:** one worker with `worker.workers=10`, `worker.backfillDays=45` (it covers the pause since 15 November), the
-    YouTube Data API key present. The master raises `worker.workers` to 20 on 25 December (with the owner's yes, the master
-    reports).
+  - **Settings:** one worker with `worker.backfillDays=45` (it covers the pause since 15 November), the YouTube Data API key
+    present, and `worker.workers=20` since 14:31 on 25 December (10 before). Since 15:04 that day it runs `9f869e5` (the Shorts
+    fix and the share for commenters' pictures).
+  - **Everything ran at 10–15% from about 15:15 on 25 December:** five commenters' pictures that YouTube refuses to every
+    address fed the pool brake (the counters: 5 image requests blocked, 0 got through on another address). The master pauses
+    the pictures (`worker.avatarWorkers: "0"`) until the picture fix below is live. Nothing was lost; the work ran late.
+  - **The picture fix (the owner's yes, 25 December: "refused pictures are set aside, they never slow down videos and comments,
+    and pictures come at 60 a minute"; no schema or contract change).** Images' refusals no longer feed the brake or the
+    quarantine. A picture that three addresses were refused is tried again after a day, then a week, then given up until it
+    changes. Images come at most at 60 a minute over all addresses (`worker.imagesPerMinute`), and stop by themselves for an
+    hour after several refusals. At 60 a minute the 395,000 waiting ones take about 4.6 days and 7% of the addresses. One job
+    does that, so `worker.avatarWorkers` is 1 in the production values (3 before). Runbook §7.
   - **Loaded:** the channel lists of tiers A (80) and B (177). At 13:10 on 25 December: 140,650 videos of 257 channels and
     691,392 comments; no dead jobs, about 0.1 blocks per 1,000 requests.
   - **Not loaded yet:** tiers C and D, then the 1,632 mention channels, all found by discovery in November, so all with
-    `-added-by discovery` (runbook §21). They wait for the Shorts fix below to be pinned (merged as `dee21d3`)
-    and for the queue to come down.
+    `-added-by discovery` (runbook §21). They wait for the queue to come down ("Before C and D" below).
   - **The queue on 25 December is real work:** tier A had 66,233 older videos waiting (38,033 ordinary videos, 24,742 Shorts,
     3,458 streams), and none of tier B's 177 backfills had run. Only 36 of those Shorts are certainly outside the 45 days. The
     limit was the ten jobs at once.
@@ -26,13 +34,16 @@ The current state of the YouTube collector, for the owner and the master session
   - **Ten jobs at once make about 17,000 requests an hour,** about a third of what the 40 exits can do (from the pod's CPU, and
     from November's 12,325 with 7 jobs running). The earlier estimate in `master/yts-ips-discovery-media.md`, 30,000 to 36,000,
     was too high.
-  - **Commenters' pictures:** 402,582 waiting, none stored yet: they run at P4, so only once no P0 to P3 job is due. **The owner,
-    25 December: "Yes, use 3 of the 20 workers for commenters' pictures."** Built: `worker.avatarWorkers` (3 in the production
-    values, 0 by default) jobs download them first, and take other work when none is waiting; the total, the exits and the
-    pacing are unchanged. Estimates: about 10,000 an hour, the waiting ones in about two days, videos about 15% slower
-    meanwhile. Migration `0039` adds one index on `schedule` and nothing else. Runbook §7.
-  - **Before C and D:** in `ytcollect health`, the overdue work of tiers A and B stays near zero at P0 to P2 and falls at P3.
-    The oldest overdue job of all kinds is not the signal: candidate checks, playlists, profiles and images wait for A and B.
+  - **Commenters' pictures:** 395,602 waiting and 8,325 stored at 15:39 on 25 December. **The owner, 25 December: "Yes, use 3 of
+    the 20 workers for commenters' pictures."** Built: `worker.avatarWorkers` jobs download them first, and take other work when
+    none is waiting. Migration `0039` adds one index on `schedule` and nothing else. Runbook §7. The pace of 60 a minute
+    (above) came the same day.
+  - **Before C and D:** in `ytcollect health`, tier B's overdue work stays near zero at P0 to P2, and the P3 rows of `video`,
+    `comments` and `post_comments` fall without the two busiest channels. Leave `media` out: those are held thumbnails, which go
+    away for a week without being read. Tier A's P2 is not the signal either: it sits on the two busiest channels (next point).
+  - **The two busiest channels can't catch up:** each channel runs one job at a time, and on 24 December that one job was busy 81%
+    and 63% of the day on them (171 and 162 uploads a day). They hold all of tier A's overdue P0 to P2 (1,484) and 24,279 P3
+    jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** It is built next, as a setting.
   - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three
     other services, so watch their blocks too when `worker.workers` goes up.
 - **Paused from 15 November to 23 December** while the platform was rebuilt.

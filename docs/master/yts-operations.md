@@ -255,11 +255,12 @@ Good looks like `ytprobe-detect` shown as "Up", and recent "new upload seen" lin
   - **Quarantine:** an IP blocked on several days in a row is quarantined, with an alert.
   - **Per request:** one that meets blocks on 3 IPs is parked for 6 hours.
   - **Per subnet:** a subnet with several blocked IPs rests.
-  - **Pool brake:** a block storm slows the whole pool. Player blocks don't count towards it.
+  - **Pool brake:** a block storm slows the whole pool. The player's blocks and images' refusals don't count towards it.
   - **Feed outages:** when the RSS service answers "not found" (42% of Phase 0 feed checks, all channels at once), detection reads the
     first page of the tabs instead.
 - **What survives a restart:**
-  - the queue, cooldowns (`proxy_health`) and the API quota ledger, all in Postgres;
+  - the queue, quarantines (`proxy_health`) and the API quota ledger, all in Postgres;
+  - not an IP's rest after a block, nor the pool brake: both start afresh;
   - not the in-memory pacing (it restarts slowly);
   - not the cached tab parameters (re-read from the channel page).
 - **Graceful shutdown:**

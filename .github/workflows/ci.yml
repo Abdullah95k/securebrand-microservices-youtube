@@ -207,8 +207,10 @@ jobs:
           if grep -q '^kind: Ingress' out/production.yaml; then echo "no public route in values-production.yaml until the address exists"; exit 1; fi
           grep -q -- '-suggested-daily=-1' out/everything.yaml || { echo "worker.suggestedDaily=-1 did not reach the worker"; exit 1; }
           grep -q -- '-suggested-daily=-1' out/production.yaml || { echo "production has no daily cap on suggested videos (D-008, D-092)"; exit 1; }
-          # The owner, 25 December: 3 of the jobs download commenters' pictures; off by default.
-          grep -q -- '-avatar-workers=3$' out/production.yaml || { echo "production must keep 3 jobs for commenters' pictures"; exit 1; }
+          # The owner, 25 December: commenters' pictures have a job of their own (off by default), and images come at 60 a minute.
+          grep -q -- '-avatar-workers=1$' out/production.yaml || { echo "production must keep a job for commenters' pictures"; exit 1; }
+          grep -q -- '-images-per-minute=60$' out/production.yaml || { echo "production must pace images at 60 a minute"; exit 1; }
+          grep -q -- '-images-per-minute=60$' out/scheduler-paused.yaml || { echo "worker.imagesPerMinute must be 60 by default"; exit 1; }
           grep -q -- '-avatar-workers=0$' out/scheduler-paused.yaml || { echo "worker.avatarWorkers must be 0 by default"; exit 1; }
           grep -q -- '-fb-daily=-1' out/everything.yaml || { echo "fbDiscovery.dailyLimit=-1 did not reach the scheduler"; exit 1; }
           # The shared keyword list (contracts v1.5.0): production mounts the Secret keyword-list, optional, read-only, at the

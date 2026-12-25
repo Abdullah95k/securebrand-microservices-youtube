@@ -12,6 +12,7 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/provenance"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/usage"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
@@ -290,6 +291,75 @@ func TestWorkerPausedTakesNoJobs(t *testing.T) {
 	<-done
 	if ran.Load() != 1 {
 		t.Errorf("after the pause the job ran %d times; want 1", ran.Load())
+	}
+}
+
+// A kind that rests (images after several refusals) keeps its place, also in
+// the share for commenters' pictures; the other kinds go on.
+func TestWorkerRestingKindWaits(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	past := time.Now().Add(-time.Minute)
+	for kind, id := range map[string]string{"video": "fakeV", queue.KindMedia: "author_avatar:UCfake01"} {
+		if err := queue.Put(ctx, pool, kind, id, "", queue.P2, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var videos, pictures atomic.Int32
+	h := func(n *atomic.Int32) worker.Handler {
+		return func(context.Context, queue.Job) (time.Time, error) { n.Add(1); return time.Time{}, nil }
+	}
+	var resting atomic.Bool
+	resting.Store(true)
+	w := &worker.Worker{Pool: pool, Owner: "test", Concurrency: 2, AvatarShare: 1, Idle: 10 * time.Millisecond, Lease: time.Minute,
+		Resting:  func(kind string) bool { return kind == queue.KindMedia && resting.Load() },
+		Handlers: map[string]worker.Handler{"video": h(&videos), queue.KindMedia: h(&pictures)}}
+	wctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { _ = w.Run(wctx); close(done) }()
+	time.Sleep(200 * time.Millisecond)
+	if videos.Load() != 1 || pictures.Load() != 0 {
+		t.Errorf("while images rest: %d videos, %d pictures; want 1 and 0", videos.Load(), pictures.Load())
+	}
+	resting.Store(false)
+	for deadline := time.Now().Add(3 * time.Second); pictures.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if pictures.Load() != 1 {
+		t.Errorf("after the rest: %d pictures, want 1", pictures.Load())
+	}
+}
+
+// A handler's Later sets the item aside for its own wait, and counts.
+func TestWorkerLaterSetsTheItemAside(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if err := queue.Put(ctx, pool, queue.KindMedia, "thumb:fakeL", "", queue.P3, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE schedule SET failures = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var seen atomic.Int32
+	w := &worker.Worker{Pool: pool, Owner: "test", Concurrency: 1, Idle: 10 * time.Millisecond, Lease: time.Minute,
+		Handlers: map[string]worker.Handler{queue.KindMedia: func(_ context.Context, j queue.Job) (time.Time, error) {
+			seen.Store(int32(j.Failures))
+			return time.Time{}, &worker.Later{Wait: 24 * time.Hour, Err: proxypool.ErrPictureRefused}
+		}}}
+	wctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if err := w.Run(wctx); err != nil {
+		t.Fatal(err)
+	}
+	var failures int
+	var hours float64
+	if err := pool.QueryRow(ctx, `SELECT failures, EXTRACT(EPOCH FROM due_at - now()) / 3600 FROM schedule`).Scan(&failures, &hours); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Load() != 1 || failures != 2 || hours < 23.9 || hours > 24.1 {
+		t.Errorf("the job saw %d earlier failures, has %d now, comes back in %.1f h; want 1, 2 and 24", seen.Load(), failures, hours)
 	}
 }
 

@@ -20,6 +20,8 @@ func TestSystemic(t *testing.T) {
 		fmt.Errorf("player: %w (3): %w", proxypool.ErrTransient, errors.New("innertube: HTTP 503")),
 		fmt.Errorf("watch: %w", innertube.ErrBlocked),
 		innertube.ErrConsent,
+		proxypool.ErrImagesStopped,
+		proxypool.ErrPictureRefused, // unless the handler sets the picture aside (Later)
 		fmt.Errorf("query: %w", context.DeadlineExceeded),
 		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
 	}

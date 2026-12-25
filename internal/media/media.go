@@ -19,6 +19,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 )
@@ -45,6 +46,12 @@ const ThumbRecheck = 7 * 24 * time.Hour
 
 // thumbWait: how long a missing thumbnail of a new video is retried.
 const thumbWait = 24 * time.Hour
+
+// refusedWait is how long a picture that every address was refused (YouTube
+// answers 403 for some, whoever asks) waits before its next tries: a day,
+// then a week. Refused once more, it is given up as if it didn't exist,
+// until it changes.
+var refusedWait = []time.Duration{24 * time.Hour, 7 * 24 * time.Hour}
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -204,7 +211,7 @@ func (s *Service) fetch(ctx context.Context, j queue.Job) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	if kind == PostImage {
-		return s.fetchPost(ctx, id)
+		return s.fetchPost(ctx, j, id)
 	}
 	src, channelID, firstSeen, ok, err := s.source(ctx, kind, id)
 	if err != nil || !ok {
@@ -212,7 +219,7 @@ func (s *Service) fetch(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	now := s.now()
 	if kind == AuthorAvatar {
-		return s.fetchAuthorAvatar(ctx, id, src, now)
+		return s.fetchAuthorAvatar(ctx, j, id, src, now)
 	}
 	next := time.Time{} // avatars and banners: done until the writer sees a new URL
 	if kind == Thumb && now.Before(firstSeen.Add(ThumbRecheck)) {
@@ -229,7 +236,7 @@ func (s *Service) fetch(ctx context.Context, j queue.Job) (time.Time, error) {
 			return time.Time{}, err
 		}
 	}
-	found, err := s.download(ctx, kind, id, channelID, src, now)
+	found, err := s.download(ctx, j, kind, id, channelID, src, now)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -252,7 +259,7 @@ func (s *Service) fetch(ctx context.Context, j queue.Job) (time.Time, error) {
 // a change). It then remembers the picture it looked at, found or not, so
 // the commenter's next comment doesn't ask again (QueueAuthorAvatars). The
 // job is then done; a new picture queues it again.
-func (s *Service) fetchAuthorAvatar(ctx context.Context, id, src string, now time.Time) (time.Time, error) {
+func (s *Service) fetchAuthorAvatar(ctx context.Context, j queue.Job, id, src string, now time.Time) (time.Time, error) {
 	key := AvatarKey(src)
 	if key == "" {
 		return time.Time{}, nil
@@ -265,7 +272,7 @@ func (s *Service) fetchAuthorAvatar(ctx context.Context, id, src string, now tim
 	}
 	found := true
 	if err != nil || AvatarKey(latest) != key {
-		if found, err = s.download(ctx, AuthorAvatar, id, "", AvatarSized(src, AuthorAvatarPx), now); err != nil {
+		if found, err = s.download(ctx, j, AuthorAvatar, id, "", AvatarSized(src, AuthorAvatarPx), now); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -278,8 +285,9 @@ func (s *Service) fetchAuthorAvatar(ctx context.Context, id, src string, now tim
 
 // fetchPost downloads a community post's images (fix 21): each one not
 // stored yet, by its address. The job is then done; the writer queues it
-// again when the post shows new images.
-func (s *Service) fetchPost(ctx context.Context, id string) (time.Time, error) {
+// again when the post shows new images. A refused image doesn't hold up the
+// others.
+func (s *Service) fetchPost(ctx context.Context, j queue.Job, id string) (time.Time, error) {
 	var channelID *string
 	var urls []string
 	err := s.Pool.QueryRow(ctx, `SELECT channel_id, image_urls FROM posts WHERE id = $1`, id).Scan(&channelID, &urls)
@@ -297,6 +305,7 @@ func (s *Service) fetchPost(ctx context.Context, id string) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	now := s.now()
+	var refused error
 	for _, src := range urls {
 		if strings.HasPrefix(src, "//") {
 			src = "https:" + src
@@ -309,21 +318,31 @@ func (s *Service) fetchPost(ctx context.Context, id string) (time.Time, error) {
 		if known {
 			continue
 		}
-		if _, err := s.download(ctx, PostImage, id, ch, src, now); err != nil {
+		_, err := s.download(ctx, j, PostImage, id, ch, src, now)
+		if later := (*worker.Later)(nil); errors.As(err, &later) {
+			refused = err
+		} else if err != nil {
 			return time.Time{}, err
 		}
 	}
-	return time.Time{}, nil
+	return time.Time{}, refused
 }
 
 // download fetches src and stores it as kind's image of id: a new picture
 // gets its file, its row and its record event; a known one (same content)
 // only has its last sighting moved. found is false when the image does not
-// exist.
-func (s *Service) download(ctx context.Context, kind, id, channelID, src string, now time.Time) (found bool, err error) {
+// exist, or when every address was refused it at each of j's tries.
+func (s *Service) download(ctx context.Context, j queue.Job, kind, id, channelID, src string, now time.Time) (found bool, err error) {
 	resp, err := s.Images.Image(ctx, src)
 	if errors.Is(err, innertube.ErrNotFound) {
 		return false, nil
+	}
+	if errors.Is(err, proxypool.ErrPictureRefused) {
+		if j.Failures >= len(refusedWait) {
+			s.Log.Info("picture refused at every try; given up until it changes", "job", j.String(), "err", err)
+			return false, nil
+		}
+		return false, &worker.Later{Wait: refusedWait[j.Failures], Err: err}
 	}
 	if err != nil {
 		return false, err

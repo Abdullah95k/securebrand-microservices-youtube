@@ -10,9 +10,11 @@ The current state of the YouTube collector, for the owner and the master session
   - **Settings:** one worker with `worker.backfillDays=45` (it covers the pause since 15 November), the YouTube Data API key
     present, and `worker.workers=20` since 14:31 on 25 December (10 before). Since 15:04 that day it runs `9f869e5` (the Shorts
     fix and the share for commenters' pictures).
-  - **Everything ran at 10–15% from about 15:15 on 25 December:** five commenters' pictures that YouTube refuses to every
-    address fed the pool brake (the counters: 5 image requests blocked, 0 got through on another address). The master pauses
-    the pictures (`worker.avatarWorkers: "0"`) until the picture fix below (merged as `fd693a1`) is live. Nothing was lost; the work ran late.
+  - **Everything ran at 10–20% from about 15:15 to 17:11 on 25 December:** a few commenters' pictures that YouTube refuses to
+    every address fed the pool brake (the counters at first: 5 image requests blocked, 0 got through on another address).
+    Since 17:11 the pictures are paused (`worker.avatarWorkers: "0"`, the owner's yes in the master's session), and the pool's
+    speed is back at 1, the master reports. They stay paused until the picture fix below (merged as `fd693a1`) is on the
+    server. Nothing was lost; the work ran late.
   - **The picture fix (the owner's yes, 25 December: "refused pictures are set aside, they never slow down videos and comments,
     and pictures come at 60 a minute"; no schema or contract change).** Images' refusals no longer feed the brake or the
     quarantine. A picture that three addresses were refused is tried again after a day, then a week, then given up until it

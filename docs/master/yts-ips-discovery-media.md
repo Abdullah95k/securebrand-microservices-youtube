@@ -30,7 +30,7 @@ worker's own report, within 15 minutes.
   running.
 - With 44 IPs it will be the limit. A job reads one page after another, so 10 jobs make at most about 30,000–36,000
   requests an hour (G). That is below the 41,000 the planner will plan for, so the backlog would keep growing while the
-  IPs sit partly idle.
+  IPs sit partly idle. **Corrected 25 December: about 17,000 an hour** (see `../status.md`).
 - The change is `worker.workers: 30` in the production values: one line, no code. Database connections stay at 4 per
   process (REQ-023). A job holds a connection only while it writes.
 - Best done in the same restart as the new IPs. I'll build it when you say yes.

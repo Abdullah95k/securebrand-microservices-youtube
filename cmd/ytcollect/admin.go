@@ -258,12 +258,24 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	fbURL := fs.String("fb-url", "", "the Facebook collector's API address: send it the Facebook links of listed channels (D-065; empty: off)")
 	fbKeyFile := fs.String("fb-key-file", "/etc/yts-fb-discovery/key", "the file holding the Facebook collector's API key (with -fb-url)")
 	fbDaily := fs.Int("fb-daily", fbdisc.DefaultDaily, "most new Facebook links sent a day (UTC); -1: no daily limit")
+	checksPerDay := fs.Int("candidate-checks-per-day", 0, "candidate checks a day that run ahead of older work, the most promising first (0: they wait for spare time)")
+	followPerDay := fs.Int("follow-per-day", 0, "channels a day to follow from the top of the ranking of all accepted ones (worker -rank-candidates); 0: none")
+	followMin := fs.Float64("follow-min-score", discovery.DefaultFollowMin, "the least follow score (0 to 1) that -follow-per-day follows")
 	rawBudget := fs.Int("raw-scrub-budget", rawscrub.DefaultBudget, "most raw files the raw scrub reads every 10 minutes")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *rawBudget < 1 {
 		return fmt.Errorf("scheduler: -raw-scrub-budget must be at least 1")
+	}
+	if *checksPerDay < 0 || *checksPerDay > discovery.MaxChecksPerDay {
+		return fmt.Errorf("scheduler: -candidate-checks-per-day %d is not between 0 and %d", *checksPerDay, discovery.MaxChecksPerDay)
+	}
+	if *followPerDay < 0 {
+		return fmt.Errorf("scheduler: -follow-per-day must be 0 or more, not %d", *followPerDay)
+	}
+	if *followMin < 0 || *followMin > 1 {
+		return fmt.Errorf("scheduler: -follow-min-score %v is not between 0 and 1", *followMin)
 	}
 	var fb *fbdisc.Sender
 	if *fbURL != "" {
@@ -298,6 +310,13 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	}
 	tasks := []*sched.Task{
 		{Name: "metrics", Every: time.Minute, Run: func() error { return monitor.DB(ctx, pool, reg, time.Now()) }},
+		{Name: "candidate checks", Every: time.Minute, Run: func() error {
+			_, err := discovery.PaceChecks(ctx, pool, *checksPerDay, time.Now())
+			return err
+		}},
+		{Name: "channel following", Every: time.Minute, Run: func() error {
+			return followRanking(ctx, pool, reg, log, *followPerDay, *followMin)
+		}},
 		{Name: "partitions", Every: 24 * time.Hour, Run: func() error { return db.EnsurePartitions(ctx, pool, time.Now(), 3) }},
 		{Name: "rearm", Every: time.Hour, Run: func() error {
 			n, err := registry.Rearm(ctx, pool)
@@ -412,7 +431,7 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			return err
 		}},
 		{Name: "capacity", Every: time.Hour, Run: func() error {
-			r, err := capacity.PlanWith(ctx, pool, time.Now(), capacity.Options{MinStretch: *minStretch})
+			r, err := capacity.PlanWith(ctx, pool, time.Now(), capacity.Options{MinStretch: *minStretch, ChecksPerDay: *checksPerDay})
 			if err == nil {
 				log.Info("capacity plan", "supply_per_hour", int(r.SupplyPerHour), "demand_per_hour", int(r.DemandPerHour),
 					"fixed_per_hour", int(r.FixedPerHour), "stretchable_per_hour", int(r.StretchablePerHour),
@@ -487,6 +506,32 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	}
 	log.Info("scheduler running")
 	runner.Run(ctx)
+	return nil
+}
+
+// followRanking follows the next channels of the ranking and shows, whether
+// any are to be followed or not, if the work already taken on leaves room.
+func followRanking(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, log *slog.Logger, perDay int, least float64) error {
+	var sup *privacy.Suppressor
+	if perDay > 0 {
+		var err error
+		if sup, err = suppressor(ctx, pool); err != nil {
+			return err
+		}
+	}
+	f, err := discovery.Follow(ctx, pool, sup, perDay, least, time.Now())
+	if err != nil {
+		return err
+	}
+	paused := 0.0
+	if f.Paused {
+		paused = 1
+	}
+	reg.Set("yt_discovery_late_jobs", "Jobs at P0 to P2 overdue by more than 30 minutes, without images, commenters, discovery's checks and kinds switched off.", nil, float64(f.Late))
+	reg.Set("yt_discovery_follow_paused", "1 while following channels from the ranking pauses because too many jobs are late (yt_discovery_late_jobs).", nil, paused)
+	if f.Followed > 0 {
+		log.Info("channels followed from the ranking", "channels", f.Followed)
+	}
 	return nil
 }
 

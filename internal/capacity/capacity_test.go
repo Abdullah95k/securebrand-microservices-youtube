@@ -300,3 +300,18 @@ func TestPlanSeesTierAsWork(t *testing.T) {
 		t.Errorf("%.0f requests with each job once, %.0f with its repeats; the test should tell them apart", once, want)
 	}
 }
+
+// With a pace for candidate checks, the plan counts the pace, not the checks
+// that wait behind it: their number only grows and would slow tier C.
+func TestPlanCountsCandidateChecksAtTheirPace(t *testing.T) {
+	f := setup(t)
+	f.exec(`INSERT INTO schedule (kind, entity_id, priority, due_at)
+		SELECT 'candidate', 'UCfakeWAIT' || g, CASE WHEN g <= 40 THEN 1 ELSE 3 END, now() - interval '1 day' FROM generate_series(1, 48000) g`)
+	r := f.plan(capacity.Options{})
+	near(t, "without a pace", r.DemandByKind["candidate"], 6000, 0.01)
+	near(t, "fixed without a pace", r.FixedPerHour, f.first.FixedPerHour+6000, 0.01)
+	r = f.plan(capacity.Options{ChecksPerDay: 480})
+	near(t, "480 a day", r.DemandByKind["candidate"], 60, 0.01)
+	near(t, "fixed at 480 a day", r.FixedPerHour, f.first.FixedPerHour+60, 0.01)
+	near(t, "spare-time work", r.SpareTimePerHour, f.first.SpareTimePerHour+6000, 0.01)
+}

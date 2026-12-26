@@ -66,6 +66,9 @@ type Runner struct {
 	Now      func() time.Time
 	QuotaCap int
 	WebPages int // pages per website search (default 5)
+	// Ranked: a candidate check lists nothing; the channels it accepts wait
+	// in one ranking, and Follow lists the best of them.
+	Ranked bool
 }
 
 func (r *Runner) now() time.Time {
@@ -643,11 +646,12 @@ func MentionToCore(ctx context.Context, q db.Querier, channelID string, matching
 	}
 	var s Signals
 	var newest *time.Time
+	var ranked bool
 	err := q.QueryRow(ctx, `SELECT COALESCE(c.subscribers_min, 0), c.relevance_score, max(v.published_at),
-			count(v.id) FILTER (WHERE v.published_at > $2)
+			count(v.id) FILTER (WHERE v.published_at > $2), `+followedByRanking+`
 		FROM channels c LEFT JOIN videos v ON v.channel_id = c.id
 		WHERE c.id = $1 AND c.status = 'listed' AND c.kind = 'mention' AND c.added_by = 'discovery' AND NOT c.tier_manual
-		GROUP BY c.id`, channelID, now.Add(-90*24*time.Hour)).Scan(&s.Subscribers, &s.Relevance, &newest, &s.Uploads90)
+		GROUP BY c.id`, channelID, now.Add(-90*24*time.Hour)).Scan(&s.Subscribers, &s.Relevance, &newest, &s.Uploads90, &ranked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -658,6 +662,9 @@ func MentionToCore(ctx context.Context, q db.Querier, channelID string, matching
 		s.Newest = *newest
 	}
 	sc := ScoreChannel(s, now)
+	if ranked {
+		sc.Tier = atMostC(sc.Tier)
+	}
 	err = registry.List(ctx, q, nil, channelID, registry.Input{Input: channelID, Kind: registry.Core,
 		Tier: sc.Tier, AddedBy: registry.ByDiscovery})
 	if err == nil {
@@ -693,7 +700,7 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	}
 	var status string
 	if err := r.Pool.QueryRow(ctx, `SELECT status FROM channels WHERE id = $1`, id).Scan(&status); err == nil && status == "listed" {
-		return time.Time{}, r.decide(ctx, id, `UPDATE candidates SET status = 'listed', checked_at = now() WHERE channel_id = $1`, id)
+		return time.Time{}, r.decide(ctx, id, listedElsewhere, id)
 	}
 	var cost phase0.Cost
 	ch, err := r.Fetch.Channel(ctx, id, &cost)
@@ -720,8 +727,10 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 			}
 		}
 	}
+	// Titles from the official API stay out: its terms allow no decision or
+	// score made from its data.
 	var hitTitles []string
-	rows, err := r.Pool.Query(ctx, `SELECT COALESCE(title, '') FROM search_hits WHERE channel_id = $1 LIMIT 50`, id)
+	rows, err := r.Pool.Query(ctx, `SELECT COALESCE(title, '') FROM search_hits WHERE channel_id = $1 AND engine <> 'api' LIMIT 50`, id)
 	if err == nil {
 		for rows.Next() {
 			var t string
@@ -776,6 +785,9 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 		}
 		return r.now().Add(90 * 24 * time.Hour), nil // check again later (plan §5.4)
 	}
+	if r.Ranked {
+		return r.wait(ctx, id, d, sc, ch.Channel.Title, subs)
+	}
 	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: registry.ByDiscovery, Reason: d.Why})
 	if err == nil {
 		_, err = r.Pool.Exec(ctx, `UPDATE channels SET relevance_score = $2, score = CASE WHEN kind = 'core' THEN $3::real END
@@ -811,10 +823,11 @@ func (r *Runner) decide(ctx context.Context, id, sql string, args ...any) error 
 // RecomputeTiers scores every listed core channel and re-assigns the tier
 // of those whose tier was not set by hand and that no client keeps hot
 // (registry.Hot) (weekly, plan §6.1; the channel score, the owner, 20
-// December). It returns how many moved.
+// December). A channel the ranking listed stays in tier C at most. It
+// returns how many moved.
 func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, error) {
 	rows, err := q.Query(ctx, `SELECT c.id, c.tier, c.tier_manual OR EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = c.id),
-			COALESCE(c.subscribers_min, 0), c.relevance_score, c.score,
+			`+followedByRanking+`, COALESCE(c.subscribers_min, 0), c.relevance_score, c.score,
 			max(v.published_at), count(v.id) FILTER (WHERE v.published_at > $1)
 		FROM channels c LEFT JOIN videos v ON v.channel_id = c.id
 		WHERE c.status = 'listed' AND c.kind = 'core'
@@ -825,6 +838,7 @@ func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, erro
 	type row struct {
 		id, tier  string
 		keep      bool // set by hand, or hot
+		ranked    bool // listed by the ranking
 		subs      int64
 		relevance *float64
 		score     *float64
@@ -834,7 +848,7 @@ func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, erro
 	var all []row
 	for rows.Next() {
 		var x row
-		if err := rows.Scan(&x.id, &x.tier, &x.keep, &x.subs, &x.relevance, &x.score, &x.newest, &x.uploads); err != nil {
+		if err := rows.Scan(&x.id, &x.tier, &x.keep, &x.ranked, &x.subs, &x.relevance, &x.score, &x.newest, &x.uploads); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -851,6 +865,9 @@ func RecomputeTiers(ctx context.Context, q db.Querier, now time.Time) (int, erro
 			s.Newest = *x.newest
 		}
 		sc := ScoreChannel(s, now)
+		if x.ranked {
+			sc.Tier = atMostC(sc.Tier)
+		}
 		// Only a score that changed is written (a weekly rewrite of every
 		// row would cost WAL for nothing).
 		if x.score == nil || math.Abs(*x.score-sc.Total) >= 0.01 {

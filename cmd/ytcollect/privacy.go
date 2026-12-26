@@ -23,6 +23,16 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/rawscrub"
 )
 
+// suppressor is the suppression list as it is now.
+func suppressor(ctx context.Context, pool *pgxpool.Pool) (*privacy.Suppressor, error) {
+	keyer, err := privacy.LoadKeyer(pathFromEnv(EnvPrivacyKeyFile, DefaultPrivacyKeyFile))
+	if err != nil {
+		return nil, fmt.Errorf("privacy key: %w", err)
+	}
+	sup := privacy.NewSuppressor(keyer)
+	return sup, sup.Refresh(ctx, pool)
+}
+
 func privacyService(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) (*erasure.Service, error) {
 	keyer, err := privacy.LoadKeyer(pathFromEnv(EnvPrivacyKeyFile, DefaultPrivacyKeyFile))
 	if err != nil {

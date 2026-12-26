@@ -1254,6 +1254,7 @@ channels and dormant ones move down".
   - a 150K channel quiet for two months: C (was B).
 - **When:** at admission (discovery's check, and a mention channel made core), and weekly for every listed core channel
   (the "tiers" task). Only a score that changed is written.
+- **Channels followed from the ranking stay in tier C at most** (§35), whatever their score.
 - **Tiers set by hand stay** (`ytcollect channels set`). Their score is still kept, so you can see what it would give.
   Mention channels stay tier M.
 - **Channels clients watch stay in tier A** (§31) until they are released. They are scored too.
@@ -1283,7 +1284,8 @@ rate limits and proxy budgets.
 | Facebook hand-off to fbs's API (not needed: fbs reads the topic) | (out, fbs's API) | `scheduler.fbDiscovery`, off | fbs's address and a key | §19 |
 | Push notifications (new uploads of listed channels) | — | `websub` | a public https address, `websub_secret`, the Ingress | §12, below |
 
-Every candidate gets the same check, the Iraq filter (§27) and the channel score (§28).
+Every candidate gets the same check, the Iraq filter (§27) and the channel score (§28). When it is checked, and whether an
+accepted channel is followed at once or waits in one ranking, are settings: §35.
 
 **Is each route working?** The scheduler's metrics show it:
 
@@ -1615,3 +1617,61 @@ worker's last start.
 `unknown` for the first month. The counters start again at 0 when the worker restarts, and name no channel or video. The counts
 themselves are in `comment_counts`, one row per video (0 when the page showed none), which no event carries.
 `yt_comment_count_checks_total` (§31) goes on as before.
+
+## 35. One ranking of the channels discovery finds
+
+The owner, 26 December: "make sure that the list is an overall ranking not ranked per each day and pick the top from that list".
+
+**Why:** on 26 December 57,673 channels waited for their check and none had been checked: the check comes behind all older
+work of tiers A and B (P3). Without the settings below they would all be checked once that work is done, and every accepted
+one followed at once.
+
+| Value | Off (default) | What it does |
+|---|---|---|
+| `discovery.ranked` | `false` | `true`: a check lists nothing; an accepted channel waits in the ranking |
+| `discovery.checksPerDay` | `0` | This many checks a day run ahead of older work (P1), spread over the day; at most 20,000 |
+| `discovery.followPerDay` | `0` | This many channels a day are followed, from the top of the ranking, spread over the day |
+| `discovery.followMinScore` | `0.5` | Channels with a lower follow score wait, however few are above it |
+
+The chart refuses the numbers without `ranked: true`.
+
+- **What is checked first:** handles and links that still have to be resolved to a channel (job `handin`, §23 and §24;
+  197 waited on 26 December), then channels never checked, in analysis's order (high first, low last; §30), those found
+  most often first. A check takes about 3 requests: 480 a day are 60 an hour, 4,800 are 600, 20,000 are 2,500. Checks that wait at
+  P1 count, at most an hour's worth, so they never pile up there. About 12,800 new channels are found a day (26 December).
+- **The place in the ranking** (follow score, 0 to 1): the channel score (§28) times its relevance to Iraq (§28's relevance
+  part). The channel score alone is mostly size. With uploads every week:
+  - an Iraqi channel of 100,000 subscribers has 0.83, one of 1,000 has 0.66;
+  - a foreign channel of 10 million with half that relevance has 0.45. It is ranked, and not followed at the minimum of 0.5.
+- **One list:** it holds every accepted channel, whatever day it was checked. A day may bring many good ones or none; the best
+  that wait are followed. Every waiting channel is checked again after 30 days, in spare time.
+- **How they are followed:** in tier C at most. The weekly scoring and a mention channel's move to full collection don't lift
+  them above C. By hand (`ytcollect channels set`), or when a client watches one (§31), a channel goes up as before.
+- **Never followed:** a channel somebody unlisted, and an erased one.
+- **It pauses by itself** while more than 100 jobs at P0 to P2 are over 30 minutes late: what is already followed comes
+  first. A pause isn't made up for: at most an hour's share follows at once.
+- **The official API's titles** no longer count towards a decision, with or without the ranking: its terms allow no score
+  made from its data.
+- **The planner** counts the checks at their pace. The ones that wait count as spare-time work, so they don't slow tier C.
+- **Events:** no contract change. A waiting candidate goes out as pending with its relevance; when it is followed, as added,
+  decided at that time.
+
+**What to watch:**
+
+- `yt_discovery_checked_24h{result}`: checks in the last 24 hours (`accepted`, `no_match`, `gone`, `listed`);
+- `yt_discovery_ranking{kind,score}`: channels waiting, by follow score in tenths;
+- `yt_discovery_followed_24h`: channels followed from the ranking in the last 24 hours;
+- `yt_discovery_late_jobs` and `yt_discovery_follow_paused`. Look at the first before switching following on: over 100, it
+  would pause at once.
+
+**The top of the list,** before anything is followed (`ytcollect` isn't needed; read-only):
+
+```sql
+SELECT round(follow_score::numeric, 2) AS score, title, subscribers, follow_kind, decision,
+       'https://www.youtube.com/channel/' || channel_id AS page
+FROM candidates WHERE status = 'checked' ORDER BY follow_score DESC, hits DESC, channel_id LIMIT 100;
+```
+
+**To stop following,** set `discovery.followPerDay: 0`; the ranking goes on. Don't set `ranked: false` while channels wait:
+each would be followed at once at its next check. Channels already followed stay; `ytcollect
+channels unlist` takes one off.

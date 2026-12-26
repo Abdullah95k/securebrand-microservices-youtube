@@ -314,6 +314,36 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+// The ranking (migration 0043) sends nothing by itself: a new place in it is
+// no event, its columns are in none, and the time a channel was followed
+// comes with the event that says it was.
+func TestCandidateRankingStaysInside(t *testing.T) {
+	pool := dbtest.New(t)
+	const c = "UCfakeCANDIDATE000000002"
+	exec(t, pool, `INSERT INTO candidates (channel_id, sources, status, checked_at, decision) VALUES ($1, '{web_search}', 'checked', $2, 'core: example')`, c, t0)
+	if n, _ := write(t, pool, t0, outbox.Candidates, c); n != 1 {
+		t.Fatalf("checked: %d events", n)
+	}
+	exec(t, pool, `UPDATE candidates SET title = 'example', subscribers = 5, channel_score = 0.7, follow_score = 0.6, follow_kind = 'core',
+		follow_tier = 'C' WHERE channel_id = $1`, c)
+	if n, _ := write(t, pool, t0.Add(time.Hour), outbox.Candidates, c); n != 0 {
+		t.Fatalf("ranked: %d events, want none", n)
+	}
+	exec(t, pool, `UPDATE candidates SET status = 'listed', followed_at = $2 WHERE channel_id = $1`, c, t0.Add(2*time.Hour))
+	if n, _ := write(t, pool, t0.Add(2*time.Hour), outbox.Candidates, c); n != 1 {
+		t.Fatalf("followed: %d events", n)
+	}
+	p := events(t, pool)[1].payload
+	if p["followed_at"] == nil {
+		t.Error("the event doesn't say when the channel was followed")
+	}
+	for _, k := range []string{"title", "subscribers", "channel_score", "follow_score", "follow_kind", "follow_tier"} {
+		if _, ok := p[k]; ok {
+			t.Errorf("the event carries %q", k)
+		}
+	}
+}
+
 // A candidate's event goes out when it is found, gains a source or is
 // decided; more sightings alone are not a change. An official-API hit
 // gives its keyword only.

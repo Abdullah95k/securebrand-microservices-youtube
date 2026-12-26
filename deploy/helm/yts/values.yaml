@@ -146,6 +146,23 @@ worker:
   tolerations: []
   affinity: {}
 
+# Discovery's ranking (the owner, 26 December: "an overall ranking not ranked
+# per each day and pick the top from that list"; runbook §35). All off: a
+# check waits behind older work, and a channel it accepts is followed at once.
+discovery:
+  # true: a channel that a check accepts waits in one ranking of all accepted
+  # channels, by channel score times relevance to Iraq, until it is followed.
+  ranked: false
+  # Candidate checks a day that run ahead of older work, the most promising
+  # first; about 3 requests each. 0 to 20000; above 0 it needs `ranked`.
+  checksPerDay: 0
+  # Channels a day followed from the top of the ranking, spread over the day,
+  # in tier C at most. 0: none. It pauses by itself while more than 100 jobs
+  # at P0 to P2 are over 30 minutes late. Above 0 it needs `ranked`.
+  followPerDay: 0
+  # The least follow score (0 to 1) that is followed.
+  followMinScore: 0.5
+
 # Maintenance: partitions, missing jobs, metrics, capacity, archive,
 # webhooks. One replica (no leader election yet, fix 15).
 scheduler:

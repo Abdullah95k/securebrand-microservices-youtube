@@ -201,12 +201,17 @@ func TestEraseAndExportCommands(t *testing.T) {
 	}
 }
 
-// The scheduler refuses an outbox keep under an hour and a stretch out of
-// range before it starts anything.
+// The scheduler refuses an outbox keep under an hour, and a stretch or a
+// discovery pace out of range, before it starts anything.
 func TestSchedulerRefusesBadFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"-outbox-keep=30m"},
 		{"-min-stretch=9"},
+		{"-candidate-checks-per-day=-1"},
+		{"-candidate-checks-per-day=20001"},
+		{"-follow-per-day=-1"},
+		{"-follow-min-score=1.1"},
+		{"-follow-min-score=-0.1"},
 	} {
 		if err := schedulerCmd(context.Background(), nil, quietLog, append([]string{"-metrics-addr="}, args...)); err == nil {
 			t.Errorf("scheduler %v: want a refusal", args)

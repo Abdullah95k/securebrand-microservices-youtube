@@ -94,6 +94,11 @@ func Withdraw(ctx context.Context, q db.Querier, owner string, w Worker, at time
 type Options struct {
 	// MinStretch is the least stretch for C, D and M; 1 or less: none.
 	MinStretch float64
+	// ChecksPerDay is the pace of candidate checks (discovery.PaceChecks).
+	// Above 0 the plan counts that many a day, and the checks that wait
+	// behind it as spare-time work: their number only grows, and counted as
+	// due they would slow tiers C, D and M for work that isn't done.
+	ChecksPerDay int
 }
 
 // Report is one planner run.
@@ -216,7 +221,7 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 			c = 2
 		}
 		switch {
-		case spare:
+		case spare, kind == queue.KindCandidate && o.ChecksPerDay > 0:
 			r.SpareTimePerHour += next24 * c / 24
 		case stretched:
 			r.StretchablePerHour += next24 * c * current / 24
@@ -227,6 +232,11 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 		}
 	}
 	rows.Close()
+	if o.ChecksPerDay > 0 {
+		perHour := float64(o.ChecksPerDay) * cost[queue.KindCandidate] / 24
+		r.FixedPerHour += perHour
+		r.DemandByKind[queue.KindCandidate] = perHour
+	}
 	r.DemandPerHour = r.FixedPerHour + r.StretchablePerHour
 	// Freshness debt: how far behind the overdue jobs are, per tier. P4 work
 	// runs in spare time, so its backlog is reported apart; "-" is work of

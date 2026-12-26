@@ -737,3 +737,37 @@ func TestCandidateRelevance(t *testing.T) {
 		}
 	}
 }
+
+// A candidate that waits in the ranking is pending, with its relevance; one
+// the ranking followed was decided when it was followed, not when checked.
+func TestCandidateRanking(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	for _, tc := range []struct {
+		name, fields string
+		outcome      discoveryv1.Outcome
+		decided      string
+	}{
+		{"waiting", `"status":"checked","decision":"core: country is Iraq"`, discoveryv1.Outcome_OUTCOME_PENDING, ""},
+		{"followed", `"status":"listed","decision":"core: country is Iraq","followed_at":"2026-12-28T09:00:00+00:00","channel":{"kind":"core","status":"listed"}`,
+			discoveryv1.Outcome_OUTCOME_ADDED, "2026-12-28T09:00:00Z"},
+		{"listed by its check", `"status":"listed","decision":"core: country is Iraq","followed_at":null,"channel":{"kind":"core","status":"listed"}`,
+			discoveryv1.Outcome_OUTCOME_ADDED, "2026-12-26T10:00:00Z"},
+		{"listed by somebody else", `"status":"listed","decision":null,"channel":{"kind":"core","status":"listed"}`,
+			discoveryv1.Outcome_OUTCOME_ALREADY_LISTED, "2026-12-26T10:00:00Z"},
+	} {
+		msgs, err := m.Map(row("candidate", "UCfakeCAND00000000000006", "UCfakeCAND00000000000006",
+			`{"channel_id":"UCfakeCAND00000000000006","first_found":"2026-12-25T09:00:00+00:00","sources":["web_search"],
+			"checked_at":"2026-12-26T10:00:00+00:00","relevance_score":0.8,"relevance_rules":["region-IQ"],"evidence":[],`+tc.fields+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := msgs[0].Msg.(*discoveryv1.Candidate)
+		got := ""
+		if c.DecidedAt != nil {
+			got = c.GetDecidedAt().AsTime().Format(time.RFC3339)
+		}
+		if c.GetOutcome() != tc.outcome || got != tc.decided || !c.GetRelevance().GetRelevant() {
+			t.Errorf("%s: outcome %v, decided %q, relevance %v", tc.name, c.GetOutcome(), got, c.GetRelevance())
+		}
+	}
+}

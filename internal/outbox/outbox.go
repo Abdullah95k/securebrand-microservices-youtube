@@ -181,9 +181,11 @@ var (
 // change. It carries the latest evidence: the keywords and, for the
 // website's search, the videos that matched. Official-API hits give their
 // keyword only, never the API's video IDs or fields (the YouTube terms).
+// The ranking's columns (migration 0043) stay here; of them only the time
+// the channel was followed goes out, as when it was decided.
 var Candidates = build(Table{
 	name: "candidates", kind: KindCandidate, key: "t.channel_id", id: "channel_id",
-	payload: `to_jsonb(t) || jsonb_build_object(
+	payload: `(to_jsonb(t) - ARRAY[` + rankingColumns + `]) || jsonb_build_object(
 		'channel', (SELECT jsonb_build_object('kind', c.kind, 'status', c.status) FROM channels c WHERE c.id = t.channel_id),
 		'evidence', COALESCE((SELECT jsonb_agg(e ORDER BY e.found_at DESC) FROM (
 			SELECT h.engine, k.label AS keyword, h.found_at,
@@ -191,8 +193,10 @@ var Candidates = build(Table{
 				CASE WHEN h.engine IN ('web', 'hashtag', 'trending') THEN h.published_at END AS published_at
 			FROM search_hits h LEFT JOIN keywords k ON k.id = h.keyword_id
 			WHERE h.channel_id = t.channel_id ORDER BY h.found_at DESC LIMIT 20) e), '[]'::jsonb))`,
-	compare: `to_jsonb(t) - ARRAY['last_found', 'hits']`,
+	compare: `to_jsonb(t) - ARRAY['last_found', 'hits', 'followed_at', ` + rankingColumns + `]`,
 })
+
+const rankingColumns = `'title', 'subscribers', 'channel_score', 'follow_score', 'follow_kind', 'follow_tier'`
 
 // PlatformLinks are accounts on the other collectors' platforms seen on
 // YouTube (package xlinks). An event goes out once per account; more

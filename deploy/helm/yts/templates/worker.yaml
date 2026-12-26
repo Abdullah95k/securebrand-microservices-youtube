@@ -56,6 +56,7 @@ spec:
             - -images-per-minute={{ .Values.worker.imagesPerMinute }}
             - -channel-jobs={{ .Values.worker.channelJobs }}
             - -suggested-daily={{ .Values.worker.suggestedDaily }}
+            - -rank-candidates={{ .Values.discovery.ranked }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}

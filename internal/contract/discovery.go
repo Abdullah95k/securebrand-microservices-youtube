@@ -31,6 +31,7 @@ type candidateRow struct {
 	Sources    []string   `json:"sources"`
 	Status     string     `json:"status"`
 	CheckedAt  *time.Time `json:"checked_at"`
+	FollowedAt *time.Time `json:"followed_at"` // listed by the ranking, some time after its check
 	Decision   *string    `json:"decision"`
 	// Who handed it in (another collector), from which platform and how
 	// they found it (the contract's Source name).
@@ -154,11 +155,15 @@ func (b *builder) candidate() ([]Message, error) {
 		} else {
 			m.Outcome, m.OutcomeReason = discoveryv1.Outcome_OUTCOME_NOT_RELEVANT, "not_relevant"
 		}
-	default: // new, checked
+	default: // new, or checked and waiting in the ranking
 		m.Outcome = discoveryv1.Outcome_OUTCOME_PENDING
 	}
-	if c.CheckedAt != nil && m.Outcome != discoveryv1.Outcome_OUTCOME_PENDING {
-		m.DecidedAt = timestamppb.New(*c.CheckedAt)
+	if m.Outcome != discoveryv1.Outcome_OUTCOME_PENDING {
+		if c.FollowedAt != nil {
+			m.DecidedAt = timestamppb.New(*c.FollowedAt)
+		} else if c.CheckedAt != nil {
+			m.DecidedAt = timestamppb.New(*c.CheckedAt)
+		}
 	}
 	return []Message{{Topic: TopicCandidate, Key: id, Msg: m}}, nil
 }

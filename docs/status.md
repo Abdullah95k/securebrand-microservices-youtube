@@ -22,6 +22,18 @@ The current state of the YouTube collector, for the owner and the master session
       are of videos that show no comment count and 38,233 of videos with 1 to 20 comments. Tier B's 177 backfills wait.
     - **Next, 27 December at about 05:30:** if the day of comparing is good, `worker.commentPageNumbers: on` and 24 jobs at once
       (the master brings the 24 to the owner first).
+  - **None of the channels discovery found had been checked: 57,673 waited on 26 December (the master's count).** The check comes
+    behind all older work of tiers A and B, so with those tiers on 40 exits it never got its turn. About 12,800 new ones come
+    every day. Once that work was done, all would have been checked, and every accepted one followed at once.
+    **Built (the owner's answer of 26 December, through the master: one overall ranking, not one per day, and the top of
+    it):** a set number of checks a day runs ahead of older work; accepted channels wait in one ranking (channel score times
+    relevance to Iraq); the best of the whole list are followed, a set number a day, in tier C at most. Following pauses by
+    itself while other work is late. **All of it is off until the values `discovery.*` are set**; the release alone changes only
+    that titles from the official API no longer count towards a decision. Migration `0043` adds columns to `candidates`,
+    yts's own table; no contract change. Runbook §35.
+    - **Suggested first values:** `ranked: true`, `checksPerDay: 480`, `followPerDay: 0`. After a day with the ranking looked
+      at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800, then at most 20,000.
+    - **Using the official API for more than today's searches waits** for the owner's word here and the text of the approval.
   - **How many comment checks find nothing new is counted from the next release on (the master's yes, 26 December).** Tier A's
     videos under 3 days old already had such a count: in 35,680 of 42,324 checks in 24 hours (84%) YouTube's comment count was
     the same as before, and 79 of those found something new. A check that stops at the first page then would save about 3 of its 4

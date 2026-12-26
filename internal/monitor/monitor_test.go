@@ -60,6 +60,16 @@ func TestDatabaseMetrics(t *testing.T) {
 	_, _ = pool.Exec(ctx, `INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, created_at, failure) VALUES
 		('channel', 'UCfakeMONITOR00000000001', 'UCfakeMONITOR00000000001', now(), '{}', now() - interval '85 hours', 'refused'),
 		('comment', 'fakeMONc1', 'fakeMv1', now(), '{}', now() - interval '10 minutes', NULL)`)
+	// The ranking: two wait (one exactly at 0.7), one was followed today, one
+	// two days ago; one check found nothing.
+	if _, err := pool.Exec(ctx, `INSERT INTO candidates (channel_id, sources, status, checked_at, decision, follow_score, follow_kind, followed_at) VALUES
+		('UCfakeRANK1', '{web_search}', 'checked', now(), 'core: x', 0.7, 'core', NULL),
+		('UCfakeRANK2', '{web_search}', 'checked', now() - interval '3 days', 'core: x', 1, 'core', NULL),
+		('UCfakeRANK3', '{web_search}', 'listed', now() - interval '9 days', 'core: x', 0.9, 'core', now()),
+		('UCfakeRANK4', '{web_search}', 'listed', now() - interval '9 days', 'core: x', 0.9, 'core', now() - interval '2 days'),
+		('UCfakeRANK5', '{web_search}', 'no_match', now(), 'channel not found', NULL, NULL, NULL)`); err != nil {
+		t.Fatal(err)
+	}
 	reg := metrics.New()
 	if err := monitor.DB(ctx, pool, reg, now); err != nil {
 		t.Fatal(err)
@@ -99,6 +109,11 @@ func TestDatabaseMetrics(t *testing.T) {
 		`yt_media_handoff{kind="thumb",state="deleted_processed"} 1`,
 		`yt_media_handoff{kind="thumb",state="announced"} 1`,
 		"yt_media_past_deadline 1",
+		`yt_discovery_checked_24h{result="accepted"} 1`,
+		`yt_discovery_checked_24h{result="gone"} 1`,
+		`yt_discovery_ranking{kind="core",score="0.7"} 1`,
+		`yt_discovery_ranking{kind="core",score="0.9"} 1`,
+		"yt_discovery_followed_24h 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics miss %q", want)

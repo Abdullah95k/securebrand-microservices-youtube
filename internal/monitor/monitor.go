@@ -80,6 +80,14 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 		{"yt_suppression_entries", "Active suppression list entries.", `SELECT kind, count(*) FROM suppression_list WHERE override_at IS NULL GROUP BY 1`, nil, []string{"kind"}},
 		{"yt_enrichment_backlog", "Commenters waiting for enrichment.", `SELECT count(*) FROM schedule WHERE kind = 'enrich' AND due_at <= now() AND dead_at IS NULL`, nil, nil},
 		{"yt_discovery_candidates", "Discovery candidates by status.", `SELECT status, count(*) FROM candidates GROUP BY 1`, nil, []string{"status"}},
+		{"yt_discovery_checked_24h", "Candidates checked in the last 24 hours, by what became of them (accepted: waiting in the ranking).", `SELECT CASE
+				WHEN status = 'checked' THEN 'accepted' WHEN status = 'no_match' AND decision = 'channel not found' THEN 'gone'
+				ELSE status END, count(*) FROM candidates WHERE checked_at >= $1 GROUP BY 1`, []any{day}, []string{"result"}},
+		{"yt_discovery_ranking", "Accepted channels waiting to be followed, by kind and follow score (0.7: 0.7 to under 0.8).", `SELECT follow_kind,
+				to_char(LEAST(floor((follow_score + 1e-6) * 10), 9) / 10, 'FM0.0'), count(*)
+			FROM candidates WHERE status = 'checked' GROUP BY 1, 2`, nil, []string{"kind", "score"}},
+		{"yt_discovery_followed_24h", "Channels followed from the ranking in the last 24 hours.",
+			`SELECT count(*) FROM candidates WHERE followed_at >= $1`, []any{day}, nil},
 		{"yt_discovery_listed_24h", "Channels discovery listed in the last 24 hours.", `SELECT kind, count(*) FROM channels
 			WHERE added_by = 'discovery' AND first_seen >= $1 GROUP BY 1`, []any{day}, []string{"kind"}},
 		{"yt_fb_candidates", "Facebook links of listed channels for the Facebook collector, by its answer (unsent: not sent yet).",

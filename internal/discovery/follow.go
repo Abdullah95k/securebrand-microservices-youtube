@@ -113,7 +113,8 @@ const (
 // handles and addresses that still have to be resolved to a channel (job
 // handin, a few dozen a day), then new candidates before ones checked
 // before: the owner's own lists, then analysis's order (high first, low
-// last), those found most often first. It returns how many it moved. Checks
+// last), the best at the first look over the official API (look), and those
+// found most often first. It returns how many it moved. Checks
 // that wait at P1 count against an hour's worth, so they never pile up there
 // while P0 and P1 are full. A check whose next turn is in the future goes
 // back to P3: its next run is a repeat, in spare time. 0 changes nothing.
@@ -142,7 +143,8 @@ func PaceChecks(ctx context.Context, pool *pgxpool.Pool, perDay int, now time.Ti
 				LEFT JOIN candidates c ON s.kind = 'candidate' AND c.channel_id = s.entity_id
 				WHERE s.kind IN ('candidate', 'handin') AND s.priority = 3 AND s.due_at <= $2 AND s.dead_at IS NULL
 				  AND (s.lease_until IS NULL OR s.lease_until < $2)
-				ORDER BY s.kind <> 'handin', c.status <> 'new', c.list_kind IS NULL, s.tier_rank, c.hits DESC NULLS LAST, c.first_found, s.entity_id LIMIT $1)`, n, now)
+				ORDER BY s.kind <> 'handin', c.status <> 'new', c.list_kind IS NULL, s.tier_rank,
+					COALESCE(c.look_score, `+lookUnknown+`) DESC, c.hits DESC NULLS LAST, c.first_found, s.entity_id LIMIT $1)`, n, now)
 			if err != nil {
 				return err
 			}

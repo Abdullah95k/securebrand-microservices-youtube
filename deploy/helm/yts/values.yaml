@@ -167,6 +167,19 @@ discovery:
   # any of them wait. Otherwise all places go to new finds.
   ownerShare: 0.5
 
+# The official YouTube Data API beside the website (the owner, 26 December: to
+# speed things up, with every other method kept and the website as the backup;
+# runbook §36). Needs youtube_api_key in the `yts` Secret. The searches over
+# the API are apart: they run whenever the key is there.
+api:
+  # Most units a day (midnight to midnight US Pacific time) for everything but
+  # the searches. Google's allowance is 10,000; 500 stay in reserve. When they
+  # are used up, or Google refuses, the website goes on alone.
+  unitsPerDay: 9500
+  # A first look at the channels that wait for their check, 50 for one unit:
+  # it sets the order of the checks. Needs discovery.checksPerDay above 0.
+  firstLook: false
+
 # Maintenance: partitions, missing jobs, metrics, capacity, archive,
 # webhooks. One replica (no leader election yet, fix 15).
 scheduler:

@@ -305,12 +305,20 @@ func TestExpireAPIData(t *testing.T) {
 		('api', 'fakeApiNew', 'UCfake0000000000000001', 'example title', $2),
 		('web', 'fakeWebOld', 'UCfake0000000000000001', 'example title', $1)`, old, recent)
 
+	// First looks: an old one and a recent one.
+	exec(`UPDATE candidates SET look_score = 0.7, looked_at = CASE channel_id WHEN 'UCfakeCandWeb000000000001' THEN $1::timestamptz ELSE $2 END
+		WHERE channel_id IN ('UCfakeCandWeb000000000001', 'UCfakeCandNew000000000001')`, old, recent)
+
 	e, err := discovery.ExpireAPIData(ctx, pool, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e != (discovery.APIExpiry{Hits: 1, Videos: 1, Candidates: 1, Prioritised: 1}) {
-		t.Errorf("expiry %+v; want 1 hit, 1 video, 1 candidate removed, 1 moved up", e)
+	if e != (discovery.APIExpiry{Hits: 1, Videos: 1, Candidates: 1, Prioritised: 1, Looks: 1}) {
+		t.Errorf("expiry %+v; want 1 hit, 1 video, 1 candidate removed, 1 moved up, 1 first look cleared", e)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id = 'UCfakeCandWeb000000000001' AND looked_at IS NULL AND look_score IS NULL`) +
+		count(t, pool, `SELECT count(*) FROM candidates WHERE look_score IS NOT NULL AND looked_at IS NOT NULL`); n != 2 {
+		t.Error("the old first look must be cleared, the recent one kept")
 	}
 	title := func(id string) *string {
 		var s *string

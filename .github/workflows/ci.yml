@@ -233,6 +233,14 @@ jobs:
           for a in rank-candidates=true candidate-checks-per-day=20000 follow-per-day=200 follow-min-score=0.6 follow-owner-share=1; do
             grep -q -- "-$a\$" out/ranked.txt || { echo "discovery's values didn't become -$a"; exit 1; }
           done
+          for a in api-units-per-day=9500 api-first-look=false; do
+            grep -q -- "-$a\$" out/production.yaml || { echo "the API beside the website must be off by default (-$a)"; exit 1; }
+          done
+          helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set discovery.ranked=true \
+            --set discovery.checksPerDay=480 --set api.firstLook=true --set api.unitsPerDay=900 > out/api.txt
+          for a in api-units-per-day=900 api-first-look=true; do
+            grep -q -- "-$a\$" out/api.txt || { echo "the API's values didn't become -$a"; exit 1; }
+          done
           grep -q -- '-avatar-workers=0$' out/scheduler-paused.yaml || { echo "worker.avatarWorkers must be 0 by default"; exit 1; }
           grep -q -- '-fb-daily=-1' out/everything.yaml || { echo "fbDiscovery.dailyLimit=-1 did not reach the scheduler"; exit 1; }
           # The shared keyword list (contracts v1.5.0): production mounts the Secret keyword-list, optional, read-only, at the
@@ -262,6 +270,9 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.followPerDay=-1
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.followMinScore=1.5
           refuses --set image.repository=registry.invalid/yts --set discovery.ownerShare=1.5
+          refuses --set image.repository=registry.invalid/yts --set api.firstLook=true
+          refuses --set image.repository=registry.invalid/yts --set api.unitsPerDay=-1
+          refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.checksPerDay=480 --set api.firstLook=true --set api.unitsPerDay=0
           refuses --set image.repository=registry.invalid/yts --set storage.raw.enabled=true --set storage.raw.fromPlatformCredentials=false
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true --set websub.callback=http://push.invalid/websub --set websub.ingress.enabled=true

@@ -169,3 +169,31 @@ tests:
       - eval_time: 30m
         alertname: HotChannelsAtCap
         exp_alerts: []
+  # The official API beside the website: used up, or refused.
+  - interval: 1m
+    input_series:
+      - series: 'yt_api_units_used'
+        values: '9499x20 9500x30'
+      - series: 'yt_api_units_cap'
+        values: '9500x50'
+      - series: 'yt_api_units_refused'
+        values: '0x20 1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: APIUnitsUsedUp
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: APIUnitsUsedUp
+        exp_alerts:
+          - exp_annotations:
+              summary: "The official API's units for today are used up; the website goes on alone until midnight Pacific time"
+              runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#36-the-official-api-beside-the-website"
+      - eval_time: 20m
+        alertname: APIRefused
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: APIRefused
+        exp_alerts:
+          - exp_annotations:
+              summary: "Google refuses calls to the official API; the website goes on alone"
+              runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#36-the-official-api-beside-the-website"

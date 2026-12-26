@@ -35,6 +35,20 @@ func TestImagesPerMinute(t *testing.T) {
 	}
 }
 
+// A negative number of API units is refused; 0 makes no call.
+func TestAPIUnitsPerDay(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{"-api-units-per-day=9500": false, "-api-units-per-day=0": false, "-api-units-per-day=-1": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%s: started without a proxy list", args)
+		}
+		if got := strings.Contains(err.Error(), "-api-units-per-day"); got != refused {
+			t.Errorf("%s: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
 // The share for commenters' pictures leaves at least one job for the rest,
 // or the worker doesn't start.
 func TestAvatarWorkersBelowWorkers(t *testing.T) {

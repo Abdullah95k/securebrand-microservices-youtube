@@ -92,6 +92,9 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 			[]any{day}, []string{"list"}},
 		{"yt_discovery_owner_unchecked", "Channels of the owner's lists that wait for their check before the ranking.",
 			`SELECT count(*) FROM candidates WHERE status = 'new' AND list_kind IS NOT NULL`, nil, nil},
+		{"yt_discovery_looks", "Channels waiting for their check, by the first look over the official API (done, waiting).",
+			`SELECT CASE WHEN looked_at IS NULL THEN 'waiting' ELSE 'done' END, count(*) FROM candidates WHERE status = 'new' GROUP BY 1`,
+			nil, []string{"look"}},
 		{"yt_discovery_listed_24h", "Channels discovery listed in the last 24 hours.", `SELECT kind, count(*) FROM channels
 			WHERE added_by = 'discovery' AND first_seen >= $1 GROUP BY 1`, []any{day}, []string{"kind"}},
 		{"yt_fb_candidates", "Facebook links of listed channels for the Facebook collector, by its answer (unsent: not sent yet).",
@@ -181,6 +184,16 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 	}
 	reg.Set("yt_api_quota_used_units", "Official API units used today (Pacific day).", nil, float64(used))
 	reg.Set("yt_api_quota_cap_units", "Today's official API ceiling.", nil, float64(cap))
+	// Google counts all other methods apart from the searches.
+	var refused int
+	err = pool.QueryRow(ctx, `SELECT COALESCE(sum(used), 0), COALESCE(max(cap), 0), count(*) FILTER (WHERE refused_until > $2)
+		FROM api_units WHERE day = $1::date`, ytapi.PacificDay(now), now).Scan(&used, &cap, &refused)
+	if err != nil {
+		return err
+	}
+	reg.Set("yt_api_units_used", "Official API units used today (Pacific day) by all methods but the search and the most-popular chart.", nil, float64(used))
+	reg.Set("yt_api_units_cap", "Today's limit for yt_api_units_used (worker -api-units-per-day); 0: no call yet today.", nil, float64(cap))
+	reg.Set("yt_api_units_refused", "1 while no call is made because Google refused one; the website goes on alone.", nil, float64(refused))
 	// Capacity: the latest planner report.
 	var supply, demand float64
 	var stretch float32

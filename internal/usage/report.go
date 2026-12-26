@@ -58,7 +58,7 @@ func Group(kind string) string {
 		return GroupBackfill
 	case queue.KindEnrich, queue.KindMedia:
 		return GroupFollows
-	case queue.KindSearch, queue.KindCandidate, queue.KindResolve, queue.KindHandIn, queue.KindTrending:
+	case queue.KindSearch, queue.KindCandidate, queue.KindResolve, queue.KindHandIn, queue.KindTrending, queue.KindLook:
 		return GroupDiscovery
 	}
 	return GroupChannel

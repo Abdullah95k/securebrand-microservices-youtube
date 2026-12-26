@@ -18,6 +18,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytapi"
 )
 
 func TestDatabaseMetrics(t *testing.T) {
@@ -72,6 +73,11 @@ func TestDatabaseMetrics(t *testing.T) {
 		('UCfakeRANK6', '{import}', 'new', NULL, NULL, NULL, NULL, NULL, 'mention')`); err != nil {
 		t.Fatal(err)
 	}
+	// The official API: refused since a while today; yesterday's row is past.
+	if _, err := pool.Exec(ctx, `INSERT INTO api_units (day, used, cap, refused_until) VALUES ($1::date, 120, 9500, now() + interval '30 minutes'),
+		($1::date - 1, 9000, 9500, now() + interval '30 minutes')`, ytapi.PacificDay(time.Now())); err != nil {
+		t.Fatal(err)
+	}
 	reg := metrics.New()
 	if err := monitor.DB(ctx, pool, reg, now); err != nil {
 		t.Fatal(err)
@@ -117,6 +123,10 @@ func TestDatabaseMetrics(t *testing.T) {
 		`yt_discovery_ranking{kind="core",list="owner",score="0.9"} 1`,
 		`yt_discovery_followed_24h{list="owner"} 1`,
 		"yt_discovery_owner_unchecked 1",
+		`yt_discovery_looks{look="waiting"} 1`,
+		"yt_api_units_used 120",
+		"yt_api_units_cap 9500",
+		"yt_api_units_refused 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics miss %q", want)

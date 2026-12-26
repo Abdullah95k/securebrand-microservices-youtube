@@ -99,6 +99,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	raw30d := fs.Bool("raw-30d", true, "also write every other raw response under yts/30d/ (the bucket may expire them after 30 days)")
 	suggestedDaily := fs.Int("suggested-daily", discovery.DefaultSuggestedDaily, "most new discovery candidates a day from suggested videos (0: off; -1: no daily limit)")
 	skipByCount := fs.Bool("comment-count-skip", false, "stop the comment scan of a client's channel's video after one page when YouTube's comment count has not changed (switch on once yt_comment_count_checks_total shows the count keeps up)")
+	pageNumbers := fs.String("comment-page-numbers", string(collect.PagesOff), "a video's views, likes and comment count from the page its comment check opens: off, compare (only compared with the video's last reading and counted) or on (stored; the video's own refresh then comes an interval later)")
 	mediaHold := fs.String("media-hold", "", "image kinds not downloaded for now, comma-separated (thumb, avatar, banner, author_avatar, post_image): their jobs stay queued")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -106,6 +107,10 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	hold, err := media.ParseHold(*mediaHold)
 	if err != nil {
 		return err
+	}
+	pages, err := collect.ParsePageNumbers(*pageNumbers)
+	if err != nil {
+		return fmt.Errorf("-comment-page-numbers: %w", err)
 	}
 	if *avatarWorkers < 0 || *avatarWorkers > 0 && *avatarWorkers >= *workers {
 		return fmt.Errorf("-avatar-workers must be 0 or more and below -workers (%d), not %d", *workers, *avatarWorkers)
@@ -170,7 +175,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		return fmt.Errorf("-backfill-days must be between 1 and 3650, not %d", *backfillDays)
 	}
 	svc := &collect.Service{Pool: pool, Fetch: fetch, Sup: sup, Log: log, WithPlayer: !*noPlayer, Write: wr, Stretch: stretch.Value,
-		Window: time.Duration(*backfillDays) * 24 * time.Hour, Raw: raw, SuggestedDaily: *suggestedDaily}
+		Window: time.Duration(*backfillDays) * 24 * time.Hour, Raw: raw, SuggestedDaily: *suggestedDaily,
+		Pages: pages, Metrics: reg}
 	handlers := svc.Handlers()
 	rss := &detect.RSS{Pool: pool, Feeds: feeds.NewFetcher(fetch.Client), Write: wr, Log: log,
 		Recent: svc.RecentUploads,
@@ -187,7 +193,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		handlers[k] = h
 	}
 	eng := &comments.Engine{Pool: pool, Client: fetch.Client, Sup: sup, Log: log, Cap: *commentCap, Stretch: stretch.Value, Fill: rec,
-		Media: store != nil, SkipByCount: *skipByCount, Metrics: reg}
+		Media: store != nil, SkipByCount: *skipByCount, Metrics: reg, Videos: svc}
 	for k, h := range eng.Handlers() {
 		handlers[k] = h
 	}

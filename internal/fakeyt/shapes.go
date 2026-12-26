@@ -63,6 +63,11 @@ type FakeVideo struct {
 	PublishDate string           // player publishDate (RFC 3339); a fixed date when empty
 	DateLine    string           // the watch page's date line; PublishDate's day when empty, none when "none"
 	Suggested   []FakeSuggestion // the watch page's side list
+	Watching    string           // the watch page shows this ("12 watching now") in place of the views: live now
+	ViewsTxt    string           // the watch page's views ("1.2M views") in place of the exact number; "none": none shown
+	LikesTxt    string           // the like button's text ("1.2K") in place of the exact number; "none": no number
+	CommentsOff bool             // the watch page has no comment section and no count
+	Partial     bool             // the watch page came without the video's owner and description
 }
 
 // FakeSuggestion is a video in a watch page's side list.
@@ -271,21 +276,48 @@ func Watch(c FakeChannel, v FakeVideo) M {
 	for _, s := range v.Suggested {
 		side = append(side, suggestedLockup(s))
 	}
+	views := M{"viewCount": M{"simpleText": fmt.Sprintf("%d views", v.Views)}, "originalViewCount": fmt.Sprint(v.Views)}
+	switch v.ViewsTxt {
+	case "":
+	case "none":
+		views = M{}
+	default:
+		views = M{"viewCount": M{"simpleText": v.ViewsTxt}}
+	}
+	if v.Watching != "" {
+		views = M{"viewCount": M{"runs": A{M{"text": v.Watching}}}, "isLive": true}
+	}
+	likes := M{"title": fmt.Sprint(v.Likes), "accessibilityText": fmt.Sprintf("like this video along with %d other people", v.Likes)}
+	switch v.LikesTxt {
+	case "":
+	case "none":
+		likes = M{"title": "Like", "accessibilityText": "Like"}
+	default:
+		likes = M{"title": v.LikesTxt, "accessibilityText": "Like"}
+	}
+	contents := A{
+		M{"videoPrimaryInfoRenderer": M{"title": M{"runs": A{M{"text": v.Title}}}, "dateText": M{"simpleText": dateLine(v)},
+			"viewCount": M{"videoViewCountRenderer": views},
+			"videoActions": M{"menuRenderer": M{"topLevelButtons": A{M{"segmentedLikeDislikeButtonViewModel": M{"likeButtonViewModel": M{
+				"likeButtonViewModel": M{"toggleButtonViewModel": M{"toggleButtonViewModel": M{"defaultButtonViewModel": M{
+					"buttonViewModel": likes}}}}}}}}}}}},
+	}
+	if !v.Partial {
+		contents = append(contents, M{"videoSecondaryInfoRenderer": M{"owner": M{"videoOwnerRenderer": M{"title": M{"runs": A{M{"text": c.Title}}},
+			"navigationEndpoint": M{"browseEndpoint": M{"browseId": c.ID}}}},
+			"attributedDescription": M{"content": "Description of " + v.Title}}})
+	}
+	panels := A{}
+	if !v.CommentsOff {
+		contents = append(contents, M{"itemSectionRenderer": M{"sectionIdentifier": "comment-item-section", "contents": A{Token("COMMENTS_" + v.ID)}}})
+		panels = append(panels, M{"engagementPanelSectionListRenderer": M{"panelIdentifier": "engagement-panel-comments-section",
+			"header": M{"engagementPanelTitleHeaderRenderer": M{"contextualInfo": M{"runs": A{M{"text": v.CommentsTxt}}}}}}})
+	}
 	return M{
 		"currentVideoEndpoint": M{"watchEndpoint": M{"videoId": v.ID}},
-		"contents": M{"twoColumnWatchNextResults": M{"results": M{"results": M{"contents": A{
-			M{"videoPrimaryInfoRenderer": M{"title": M{"runs": A{M{"text": v.Title}}}, "dateText": M{"simpleText": dateLine(v)},
-				"viewCount": M{"videoViewCountRenderer": M{"viewCount": M{"simpleText": fmt.Sprintf("%d views", v.Views)}, "originalViewCount": fmt.Sprint(v.Views)}},
-				"videoActions": M{"menuRenderer": M{"topLevelButtons": A{M{"segmentedLikeDislikeButtonViewModel": M{"likeButtonViewModel": M{"likeButtonViewModel": M{"toggleButtonViewModel": M{"toggleButtonViewModel": M{"defaultButtonViewModel": M{"buttonViewModel": M{
-					"title": fmt.Sprint(v.Likes), "accessibilityText": fmt.Sprintf("like this video along with %d other people", v.Likes),
-				}}}}}}}}}}}}},
-			M{"videoSecondaryInfoRenderer": M{"owner": M{"videoOwnerRenderer": M{"title": M{"runs": A{M{"text": c.Title}}}, "navigationEndpoint": M{"browseEndpoint": M{"browseId": c.ID}}}},
-				"attributedDescription": M{"content": "Description of " + v.Title}}},
-			M{"itemSectionRenderer": M{"sectionIdentifier": "comment-item-section", "contents": A{Token("COMMENTS_" + v.ID)}}},
-		}}},
+		"contents": M{"twoColumnWatchNextResults": M{"results": M{"results": M{"contents": contents}},
 			"secondaryResults": M{"secondaryResults": M{"results": side}}}},
-		"engagementPanels": A{M{"engagementPanelSectionListRenderer": M{"panelIdentifier": "engagement-panel-comments-section",
-			"header": M{"engagementPanelTitleHeaderRenderer": M{"contextualInfo": M{"runs": A{M{"text": v.CommentsTxt}}}}}}}},
+		"engagementPanels": panels,
 	}
 }
 

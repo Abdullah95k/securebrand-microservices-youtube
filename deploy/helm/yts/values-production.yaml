@@ -63,6 +63,10 @@ worker:
   # busiest channels (about 170 uploads a day) can't be kept up to date one
   # job at a time.
   channelJobs: 3
+  # The owner, 26 December: "take a video's numbers from the page the comment
+  # check already opens, in compare mode first". "on" once the counts agree
+  # (runbook §32), "off" at any time.
+  commentPageNumbers: "compare"
   drain: 20s
   # The pilot starts with 7 days of past uploads per channel (REQ-010 fix
   # 11); raise to 365 after it.

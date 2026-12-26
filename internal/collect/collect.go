@@ -21,6 +21,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/discovery"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/phase0"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
@@ -49,6 +50,10 @@ type Service struct {
 	// SuggestedDaily caps the new discovery candidates a day from suggested
 	// videos (the owner, 14 November); 0 = off, negative = no daily limit.
 	SuggestedDaily int
+	// Pages: what the watch pages that comment checks open are used for
+	// (comments.Engine.Videos passes them on; "" is PagesOff).
+	Pages   PageNumbers
+	Metrics *metrics.Registry // nil: none
 
 	recentTabs tabCache // tab parameters for RecentUploads
 }
@@ -339,20 +344,17 @@ func (s *Service) tabs(ctx context.Context, j queue.Job) (time.Time, error) {
 // video reads a video's watch page (and player), stores it with a
 // snapshot, and schedules its next check and its comments.
 func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
-	var channelID, kind, live string
-	var published, lastChecked *time.Time
-	var precision *int
-	var category *string
-	firstSeen := s.now()
+	old := storedVideo{id: j.EntityID, firstSeen: s.now()}
 	err := s.Pool.QueryRow(ctx, `SELECT channel_id, kind, COALESCE(live_status, 'none'), published_at, published_precision_s,
 			last_checked, category, first_seen
-		FROM videos WHERE id = $1`, j.EntityID).Scan(&channelID, &kind, &live, &published, &precision, &lastChecked, &category, &firstSeen)
+		FROM videos WHERE id = $1`, j.EntityID).Scan(&old.channelID, &old.kind, &old.live, &old.published, &old.precision,
+		&old.lastChecked, &old.category, &old.firstSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
-		channelID = j.ChannelID // first seen in a feed: the job names the channel
+		old.channelID = j.ChannelID // first seen in a feed: the job names the channel
 	} else if err != nil {
 		return time.Time{}, err
 	}
-	ci, listed, err := s.channelInfo(ctx, channelID)
+	ci, listed, err := s.channelInfo(ctx, old.channelID)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -364,8 +366,8 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 	// the numbers. Ask it only when it adds something: a video's first
 	// check (exact publish time, category, tags), a stream that is or may
 	// be live, and a first week's retry when it has not answered yet.
-	usePlayer := s.WithPlayer && (lastChecked == nil || kind == "live" && (live == "live" || live == "upcoming") ||
-		category == nil && s.now().Sub(firstSeen) < 7*24*time.Hour)
+	usePlayer := s.WithPlayer && (old.lastChecked == nil || old.kind == "live" && (old.live == "live" || old.live == "upcoming") ||
+		old.category == nil && s.now().Sub(old.firstSeen) < playerRetry)
 	var cost phase0.Cost
 	res, err := s.Fetch.Video(ctx, j.EntityID, usePlayer, &cost)
 	if err != nil && !errors.Is(err, innertube.ErrNotFound) {
@@ -384,25 +386,8 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 		}
 		return s.now().Add(time.Hour), nil
 	}
-	v := writer.Video{ID: j.EntityID, ChannelID: channelID, Watch: res.Watch, Player: res.Player,
-		HasPlayer: res.PlayerErr == "" && res.Player.VideoID != "", SkippedPlayer: !usePlayer, ListingKind: ytparse.KindVideo}
-	switch {
-	case kind == "short":
-		v.ListingKind = ytparse.KindShort
-	case kind == "live" && live == "upcoming":
-		v.ListingKind = ytparse.KindUpcoming
-	case kind == "live":
-		// Live at the last check, or a past stream: the watch page's
-		// "watching now" or the player says whether it is live now.
-		v.ListingKind = writer.WasLive
-	}
-	if published != nil {
-		p := time.Duration(0)
-		if precision != nil {
-			p = time.Duration(*precision) * time.Second
-		}
-		v.PublishedEst = ytparse.TimeEstimate{At: *published, Precision: p, OK: true}
-	}
+	v := old.written(res.Watch)
+	v.Player, v.HasPlayer, v.SkippedPlayer = res.Player, res.PlayerErr == "" && res.Player.VideoID != "", !usePlayer
 	out, err := s.Write.Video(ctx, v)
 	if errors.Is(err, writer.ErrSuppressed) {
 		return time.Time{}, nil
@@ -420,7 +405,7 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	// A video's first full reading: its suggested videos' channels feed
 	// discovery (the owner, 14 November), from the page already read.
-	if lastChecked == nil && s.SuggestedDaily != 0 && len(res.Watch.Suggested) > 0 {
+	if old.lastChecked == nil && s.SuggestedDaily != 0 && len(res.Watch.Suggested) > 0 {
 		n, err := discovery.Suggested(ctx, s.Pool, s.Write.Match, res.Watch.Suggested, s.SuggestedDaily, s.now())
 		if err != nil {
 			return time.Time{}, err
@@ -432,8 +417,8 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 	// The first reading moves the thumbnail queued at first sight up: a new
 	// video's at P1, a backfilled one's at P3, with the channel for the
 	// tier order (the owner, D-061: "youtube thumbnails turned on").
-	if s.Write.Media && lastChecked == nil {
-		if err := media.QueueFor(ctx, s.Pool, media.Thumb, j.EntityID, channelID, media.FirstThumbPriority(age), s.now()); err != nil {
+	if s.Write.Media && old.lastChecked == nil {
+		if err := media.QueueFor(ctx, s.Pool, media.Thumb, j.EntityID, old.channelID, media.FirstThumbPriority(age), s.now()); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -442,7 +427,7 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 		if age > queue.NewFor {
 			prio = queue.P3 // backfilled videos: comments after the new ones
 		}
-		if _, err := queue.Ensure(ctx, s.Pool, queue.KindComments, j.EntityID, channelID, prio, s.now()); err != nil {
+		if _, err := queue.Ensure(ctx, s.Pool, queue.KindComments, j.EntityID, old.channelID, prio, s.now()); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -451,12 +436,15 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	// Read once: its later readings are refreshes (P2), not new-video reads
 	// (D-052). A stream about to start keeps its priority until it starts.
-	if out.LiveStatus != "upcoming" {
-		if err := queue.Reprioritize(ctx, s.Pool, j, queue.P2); err != nil {
-			return time.Time{}, err
-		}
+	d := s.refreshIn(ci.tier, out.Published)
+	next := s.now().Add(d)
+	if out.LiveStatus == "upcoming" {
+		return next, nil
 	}
-	return s.now().Add(s.stretch(policy.VideoStats(ci.tier, age), ci.tier)), nil
+	if err := queue.Reprioritize(ctx, s.Pool, j, queue.P2); err != nil {
+		return time.Time{}, err
+	}
+	return s.behindScan(ctx, j.EntityID, next, d)
 }
 
 // parseFailure records a page the parsers could not read (its scrubbed

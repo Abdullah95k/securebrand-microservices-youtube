@@ -228,7 +228,15 @@ func ExpireAPIData(ctx context.Context, q db.Querier, now time.Time) (APIExpiry,
 // hit is one search result.
 type hit struct {
 	videoID, channelID, title string
-	published                 time.Time
+	published                 ytparse.TimeEstimate // as precise as the list's text ("1 year ago"), with it
+}
+
+// apiDate is the publish time in an official-API answer. It counts as less
+// precise than any date on the website, also one known only to the day: the
+// video's first website read then replaces it, and the platform's events
+// carry the website's date.
+func apiDate(t time.Time) ytparse.TimeEstimate {
+	return ytparse.TimeEstimate{At: t, Precision: 48 * time.Hour, OK: !t.IsZero()}
 }
 
 func (r *Runner) search(ctx context.Context, j queue.Job) (time.Time, error) {
@@ -293,7 +301,7 @@ func (r *Runner) search(ctx context.Context, j queue.Job) (time.Time, error) {
 			} else if res != nil {
 				var hs []hit
 				for _, h := range res.Hits {
-					hs = append(hs, hit{videoID: h.VideoID, channelID: h.ChannelID, title: h.Title, published: h.PublishedAt})
+					hs = append(hs, hit{videoID: h.VideoID, channelID: h.ChannelID, title: h.Title, published: apiDate(h.PublishedAt)})
 				}
 				if nAPI, err = r.record(ctx, "api", keywordID, hs); err != nil {
 					return time.Time{}, err
@@ -346,10 +354,7 @@ func (r *Runner) webSearch(ctx context.Context, query string) ([]hit, error) {
 			if v.VideoID == "" || v.ChannelID == "" {
 				continue
 			}
-			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title}
-			if v.Published.OK {
-				h.published = v.Published.At
-			}
+			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title, published: v.Published}
 			out = append(out, h)
 			var seen bool
 			_ = r.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM search_hits WHERE engine = 'web' AND video_id = $1)`, v.VideoID).Scan(&seen)
@@ -395,10 +400,7 @@ func (r *Runner) trending(ctx context.Context, j queue.Job) (time.Time, error) {
 			if v.VideoID == "" || v.ChannelID == "" {
 				continue
 			}
-			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title}
-			if v.Published.OK {
-				h.published = v.Published.At
-			}
+			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title, published: v.Published}
 			hs = append(hs, h)
 		}
 		if _, err := r.record(ctx, "trending", 0, hs); err != nil {
@@ -424,7 +426,7 @@ func (r *Runner) trending(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	var hs []hit
 	for _, v := range vs {
-		hs = append(hs, hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title, published: v.PublishedAt})
+		hs = append(hs, hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title, published: apiDate(v.PublishedAt)})
 	}
 	_, err = r.record(ctx, "api", 0, hs)
 	return next, err
@@ -473,10 +475,7 @@ func (r *Runner) hashtagSearch(ctx context.Context, tag string) ([]hit, error) {
 			if v.VideoID == "" || v.ChannelID == "" {
 				continue
 			}
-			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title}
-			if v.Published.OK {
-				h.published = v.Published.At
-			}
+			h := hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title, published: v.Published}
 			out = append(out, h)
 			var seen bool
 			_ = r.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM search_hits WHERE engine = 'hashtag' AND video_id = $1)`, v.VideoID).Scan(&seen)
@@ -501,8 +500,8 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 			continue
 		}
 		var published *time.Time
-		if !h.published.IsZero() {
-			published = &h.published
+		if h.published.OK {
+			published = &h.published.At
 		}
 		var kw *int64 // none for trending
 		if keywordID != 0 {
@@ -524,10 +523,8 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 		switch {
 		case err == nil && status == "listed":
 			// A listed channel's upload seen in search: make sure we have it.
-			item := ytparse.VideoItem{VideoID: h.videoID, Title: h.title, Kind: ytparse.KindVideo}
-			if !h.published.IsZero() {
-				item.Published = ytparse.TimeEstimate{At: h.published, OK: true, Precision: 24 * time.Hour}
-			}
+			item := ytparse.VideoItem{VideoID: h.videoID, Title: h.title, Kind: ytparse.KindVideo,
+				Published: h.published, PublishedText: h.published.Text}
 			isNew, err := r.Write.ListedVia(ctx, h.channelID, item, sourceOf(engine))
 			if err != nil && !errors.Is(err, writer.ErrSuppressed) {
 				return fresh, err

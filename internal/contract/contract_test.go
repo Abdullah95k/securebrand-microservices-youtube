@@ -378,7 +378,8 @@ func TestCandidates(t *testing.T) {
 		{"website, added as mention", `{"channel_id":"UCfakeCAND00000000000001","first_found":"2026-11-01T09:00:00+00:00",
 			"sources":["web_search","api_search"],"status":"listed","checked_at":"2026-11-02T09:00:00+00:00","decision":"mention: Iraq",
 			"channel":{"kind":"mention","status":"listed"},
-			"evidence":[{"engine":"web","keyword":"baghdad","video_id":"fakeCANDv1","published_at":"2026-10-31T12:00:00+00:00"}]}`,
+			"evidence":[{"engine":"web","keyword":"baghdad","video_id":"fakeCANDv1","published_at":"2026-10-31T12:00:00+00:00",
+				"found_at":"2026-11-02T12:00:00+00:00"}]}`,
 			discoveryv1.Outcome_OUTCOME_ADDED_RELEVANT_ONLY, discoveryv1.Source_SOURCE_KEYWORD_SEARCH, false},
 		{"commenter, gone", `{"channel_id":"UCfakeCAND00000000000001","first_found":"2026-11-01T09:00:00+00:00","sources":["commenter"],
 			"status":"no_match","checked_at":"2026-11-02T09:00:00+00:00","decision":"channel not found","evidence":[]}`,
@@ -402,6 +403,48 @@ func TestCandidates(t *testing.T) {
 			}
 			if e.GetVia() == "web_search" && (e.GetContentId() != "yt:post:fakeCANDv1" || e.GetContentTime().GetPrecision() != contentv1.TimePrecision_TIME_PRECISION_DAY) {
 				t.Errorf("%s: website evidence %v", tc.name, e)
+			}
+		}
+	}
+}
+
+// The date of a video that a search found is as precise as the text the
+// search showed ("1 year ago" can be a year off), never "to the day" for all.
+func TestEvidenceDatesArePreciseAsTheTextWas(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	found := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		ago  time.Duration
+		want contentv1.TimePrecision
+	}{
+		{0, contentv1.TimePrecision_TIME_PRECISION_MINUTE},
+		{59 * time.Minute, contentv1.TimePrecision_TIME_PRECISION_MINUTE},
+		{time.Hour, contentv1.TimePrecision_TIME_PRECISION_HOUR},
+		{23 * time.Hour, contentv1.TimePrecision_TIME_PRECISION_HOUR},
+		{day, contentv1.TimePrecision_TIME_PRECISION_DAY},
+		{6 * day, contentv1.TimePrecision_TIME_PRECISION_DAY},
+		{7 * day, contentv1.TimePrecision_TIME_PRECISION_WEEK},
+		{28 * day, contentv1.TimePrecision_TIME_PRECISION_WEEK},
+		{30 * day, contentv1.TimePrecision_TIME_PRECISION_MONTH},
+		{11 * 30 * day, contentv1.TimePrecision_TIME_PRECISION_MONTH},
+		{365 * day, contentv1.TimePrecision_TIME_PRECISION_YEAR},
+		{5 * 365 * day, contentv1.TimePrecision_TIME_PRECISION_YEAR},
+		{-1, contentv1.TimePrecision_TIME_PRECISION_YEAR}, // -1: not said when it was found
+	} {
+		at, seen := found.Add(-tc.ago), `"`+found.Format(time.RFC3339)+`"`
+		if tc.ago == -1 {
+			at, seen = found, "null"
+		}
+		for _, engine := range []string{"web", "hashtag", "trending"} {
+			msgs, err := m.Map(row("candidate", "UCfakeCAND00000000000001", "UCfakeCAND00000000000001",
+				`{"channel_id":"UCfakeCAND00000000000001","first_found":"2026-11-01T09:00:00+00:00","sources":["web_search"],"status":"new",
+				"evidence":[{"engine":"`+engine+`","video_id":"fakeCANDv1","published_at":"`+at.Format(time.RFC3339)+`","found_at":`+seen+`}]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := msgs[0].Msg.(*discoveryv1.Candidate).GetEvidence()[0].GetContentTime().GetPrecision(); got != tc.want {
+				t.Errorf("%s, %v ago: %s, want %s", engine, tc.ago, got, tc.want)
 			}
 		}
 	}

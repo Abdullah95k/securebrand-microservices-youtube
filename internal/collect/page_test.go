@@ -324,6 +324,41 @@ func TestCommentPageIsStoredLikeARefresh(t *testing.T) {
 	}
 }
 
+// A video that only its tags tie to Iraq stays relevant when it is read
+// again without the player, by its own reading or by its comment check's
+// page. In a channel collected only for what matches, losing the mark would
+// end its readings too.
+func TestTagsKeepAVideoRelevant(t *testing.T) {
+	for _, kind := range []string{registry.Core, registry.Mention} {
+		for _, job := range []string{queue.KindVideo, queue.KindComments} {
+			t.Run(kind+" "+job, func(t *testing.T) {
+				t.Parallel()
+				r := newPageRig(t, collect.PagesOn)
+				r.exec(t, `UPDATE channels SET kind = $1, tier = CASE $1 WHEN 'mention' THEN 'M' ELSE 'A' END`, kind)
+				r.show(func(v *fakeyt.FakeVideo) { v.Title, v.Tags = "episode 12", []string{"talk", "بغداد"} })
+				r.published(t, 5*24*time.Hour)
+				r.check(t, queue.KindVideo)
+				for i := 1; i <= 3; i++ {
+					r.pass(t, 6*time.Hour)
+					r.check(t, job)
+					if n := r.count(t, `SELECT count(*) FROM videos WHERE relevant AND cardinality(matched_keywords) = 1`); n != 1 {
+						t.Fatalf("reading %d without the player took the mark away", i)
+					}
+					if n := r.count(t, readings); n != i+1 {
+						t.Fatalf("%d readings, want %d", n, i+1)
+					}
+					if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'video' AND due_at > now() + interval '5 hours'`); n != 1 {
+						t.Fatalf("reading %d ended the video's readings", i)
+					}
+				}
+				if n := endpointCount(r.yt, "player"); n != 1 {
+					t.Errorf("%d player requests, want the first reading's only", n)
+				}
+			})
+		}
+	}
+}
+
 // Where the page can't stand for the video's own refresh, nothing is stored
 // from it (never a 0 for a number it lacks) and the refresh stays as it is.
 func TestCommentPageFallsBackToTheRefresh(t *testing.T) {

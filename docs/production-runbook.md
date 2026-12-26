@@ -1483,3 +1483,64 @@ the queue, at most an interval and a tenth away.
 **After switching it on:** `video` jobs and requests fall while `comments` stays as it is. The capacity plan's `video` line
 doesn't fall by itself: it counts each video's refresh by its interval, whether a comment check replaces it or not, so it asks
 for more exits than needed until yts's session adapts it to the share measured here.
+
+## 33. Videos that are about Iraq only by their tags
+
+A video is marked relevant when its title, description or tags match the keywords. The tags come only from the player, which is
+asked at a video's first reading. Until 26 December every reading matched on what it had read itself, so a video that only its
+tags tie to Iraq lost the mark, and its matched keywords, at its second reading. Now every reading matches on what is stored
+after it: a reading without the player uses the tags stored before, and a page without a description the description stored
+before. When the player says the tags changed, the new ones count.
+
+**The marks that were lost come back at each video's next reading,** without an extra request. In tiers A and B that is within
+half a day for a video under 30 days old, a week under a year, a month after that. Its `content.post` event then goes out again
+with the keywords, and a `video.relevant` webhook, where one is configured, a second time.
+
+**How many are lost,** as counts (read-only; about 3 seconds on 200,000 videos). `webhook_events` has a row for every time a
+video became relevant, also when no webhook is configured:
+
+```sql
+WITH marked AS (
+  SELECT entity_id AS id, max(created_at) AS at FROM webhook_events WHERE type = 'video.relevant' GROUP BY 1
+), lost AS (
+  SELECT c.kind, v.removed_at, s.due_at,
+         EXISTS (SELECT 1 FROM video_changes ch WHERE ch.video_id = v.id AND ch.changed_at > m.at
+                 AND ch.field IN ('title', 'description', 'tags')) AS edited
+  FROM marked m JOIN videos v ON v.id = m.id JOIN channels c ON c.id = v.channel_id
+       LEFT JOIN schedule s ON s.kind = 'video' AND s.entity_id = v.id AND s.dead_at IS NULL
+  WHERE NOT v.relevant AND cardinality(v.tags) > 0 AND c.status = 'listed'
+)
+SELECT kind AS channels, count(*) FILTER (WHERE NOT edited) AS lost_by_tags,
+       count(*) FILTER (WHERE NOT edited AND removed_at IS NULL AND due_at <= now() + interval '1 day') AS back_within_a_day,
+       count(*) FILTER (WHERE NOT edited AND removed_at IS NULL AND due_at > now() + interval '1 day'
+                        AND due_at <= now() + interval '8 days') AS back_within_8_days,
+       count(*) FILTER (WHERE NOT edited AND removed_at IS NULL AND due_at > now() + interval '8 days') AS back_later,
+       count(*) FILTER (WHERE NOT edited AND removed_at IS NULL AND due_at IS NULL) AS no_reading_left,
+       count(*) FILTER (WHERE NOT edited AND removed_at IS NOT NULL) AS removed,
+       count(*) FILTER (WHERE edited) AS text_changed_since
+FROM lost GROUP BY 1 ORDER BY 1;
+```
+
+- `lost_by_tags`: had the mark, lost it, and its title, description and tags haven't changed since. A keyword that was switched
+  off since counts here too, and those marks don't come back.
+- `back_…`: when the next reading is due, which gives the mark back. `no_reading_left`: none is planned. `removed`: gone from
+  YouTube, so never read again.
+- `text_changed_since`: an edit may have ended the mark, rightly.
+
+Run it again a week after the fix is live: `lost_by_tags` should be close to `removed`.
+
+**If `no_reading_left` isn't 0:** those are in channels collected only for what matches, where losing the mark also ended the
+video's own readings. This gives each of them one reading (one request each); the ones that match go on as before:
+
+```sql
+INSERT INTO schedule (kind, entity_id, channel_id, priority, due_at)
+SELECT 'video', v.id, v.channel_id, 2, now()
+FROM videos v JOIN channels c ON c.id = v.channel_id
+WHERE NOT v.relevant AND cardinality(v.tags) > 0 AND v.removed_at IS NULL AND c.status = 'listed'
+  AND EXISTS (SELECT 1 FROM webhook_events e WHERE e.type = 'video.relevant' AND e.entity_id = v.id)
+ON CONFLICT (kind, entity_id) DO NOTHING;
+```
+
+**What this doesn't change:** in a channel collected only for what matches, a new upload is opened when its title or its
+description in the feed matches, or when a search finds it. Its tags can't be seen before it is opened, so one that matches only
+by its tags is noted and not collected, unless a search finds it.

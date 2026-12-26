@@ -47,8 +47,9 @@ The current state of the YouTube collector, for the owner and the master session
       - **Live in `compare` since about 04:28 on 26 December, with `36f99d7`.** That version often compared a new video's page with
         the numbers of its channel's feed, which can lag, and not with the video's own reading. Fixed the same morning; the full
         day of counts starts when the fix is live.
-      - **Not known yet:** on the first pages, over a third of the videos showed no comment count (191 of about 530). Those keep
-        their separate reading, so the saving would be smaller. Being looked into with the master's counts.
+      - **Videos without comments count too (the master's yes, 26 December).** YouTube shows no comment count on them: 6,551 of the
+        17,806 videos checked in 24 hours. The video's own reading finds none either, so it is skipped for them as well, unless
+        yts holds a comment of the video or a reading once showed a count. Counted apart as `no_count_either`.
     - **Jobs at once (`worker.workers`):** 20 while comparing. About 24 once it is `on` (16 busy, plus room to catch up), or
       about 28 without it.
     - No other chart setting lowers tiers A and B: the planner slows only C, D and M.

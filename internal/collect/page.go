@@ -56,6 +56,7 @@ type storedVideo struct {
 	channelKind   string
 	tier          policy.Tier
 	refreshDue    *time.Time // when its waiting refresh is due; nil: none waits
+	noCount       bool       // no reading ever showed a comment count, and no comment of it is stored
 }
 
 // written is what a reading of the video gives the writer: the page, and
@@ -106,8 +107,14 @@ func (s *Service) Opened(ctx context.Context, videoID string, page ytparse.Watch
 	if err == nil {
 		if result = s.pageResult(v, page); s.Pages == PagesCompare {
 			err = s.comparePage(ctx, v, page)
-		} else if result == "usable" {
-			result, err = s.takePage(ctx, v, page)
+		} else if result == "usable" || result == "no_count_either" {
+			var stored bool
+			switch stored, err = s.takePage(ctx, v, page); {
+			case !stored:
+				result = "suppressed"
+			case result == "usable":
+				result = "taken"
+			}
 		}
 	}
 	if err != nil {
@@ -118,7 +125,7 @@ func (s *Service) Opened(ctx context.Context, videoID string, page ytparse.Watch
 	}
 	if s.Metrics != nil {
 		s.Metrics.Add("yt_comment_page_numbers_total",
-			"Watch pages opened by comment checks, by whether they give the video's numbers too: usable (compare mode), taken (on), or why not",
+			"Watch pages opened by comment checks, by whether they give the video's numbers too: usable (compare mode), taken (on), no_count_either (the same, for a video that never had a comment count), or why not",
 			map[string]string{"type": v.pageType(page), "result": result}, 1)
 	}
 }
@@ -127,13 +134,15 @@ func (s *Service) loadStored(ctx context.Context, id string) (storedVideo, error
 	v := storedVideo{id: id}
 	var tier string
 	err := s.Pool.QueryRow(ctx, `SELECT v.channel_id, v.kind, COALESCE(v.live_status, 'none'), COALESCE(v.comments_disabled, false),
-			v.published_at, v.published_precision_s, v.last_checked, v.category, v.first_seen, c.kind, c.tier, s.due_at
+			v.published_at, v.published_precision_s, v.last_checked, v.category, v.first_seen, c.kind, c.tier, s.due_at,
+			v.comments_min IS NULL AND NOT EXISTS (SELECT 1 FROM comments m
+				WHERE m.parent_kind = 'video' AND m.parent_id = v.id AND m.deleted_at IS NULL)
 		FROM videos v JOIN channels c ON c.id = v.channel_id
 			LEFT JOIN schedule s ON s.kind = $2 AND s.entity_id = v.id AND s.priority = $3 AND s.dead_at IS NULL
 				AND (s.lease_until IS NULL OR s.lease_until < now())
 		WHERE v.id = $1`, id, queue.KindVideo, queue.P2).
 		Scan(&v.channelID, &v.kind, &v.live, &v.commentsOff, &v.published, &v.precision, &v.lastChecked, &v.category, &v.firstSeen,
-			&v.channelKind, &tier, &v.refreshDue)
+			&v.channelKind, &tier, &v.refreshDue, &v.noCount)
 	v.tier = policy.Tier(tier)
 	return v, err
 }
@@ -163,6 +172,12 @@ func (v storedVideo) pageType(page ytparse.WatchInfo) string {
 // refresh, or why it can't: then the refresh stays as it is. A number that
 // is missing or rounded on the page is a reason, so nothing is ever stored
 // from it.
+//
+// YouTube shows no comment count on a video without comments, and its own
+// refresh, which opens the same page, finds none either. So that is no
+// reason when no reading ever showed a count and no comment of the video is
+// stored: "no_count_either" is as good as "usable". (26 December: 6,551 of
+// 17,806 videos had no count. No comment was stored of 6,524 of them.)
 func (s *Service) pageResult(v storedVideo, page ytparse.WatchInfo) string {
 	number := func(name string, c ytparse.Count) string {
 		switch {
@@ -174,6 +189,7 @@ func (s *Service) pageResult(v storedVideo, page ytparse.WatchInfo) string {
 		return ""
 	}
 	views, likes, comments := number("views", page.Views), number("likes", page.Likes), number("comments", page.CommentCount)
+	noCount := v.noCount && !v.commentsOff && !page.CommentCount.OK
 	switch {
 	case v.refreshDue == nil || v.lastChecked == nil:
 		return "no_refresh" // not read yet, a check-now, or no more checks
@@ -189,7 +205,7 @@ func (s *Service) pageResult(v storedVideo, page ytparse.WatchInfo) string {
 		return likes
 	case commentsOff(page) != v.commentsOff:
 		return "comments_switched"
-	case !v.commentsOff && comments != "":
+	case !v.commentsOff && comments != "" && !noCount:
 		return comments
 	}
 	var published time.Time
@@ -199,25 +215,29 @@ func (s *Service) pageResult(v storedVideo, page ytparse.WatchInfo) string {
 	if s.now().Sub(*v.lastChecked) < s.refreshIn(v.tier, published)/10 {
 		return "just_read" // the same numbers again, a moment later
 	}
+	if noCount {
+		return "no_count_either"
+	}
 	return "usable"
 }
 
 // takePage stores the page as a reading of the video, the way its own
-// refresh does, and moves that refresh on by its interval.
-func (s *Service) takePage(ctx context.Context, v storedVideo, page ytparse.WatchInfo) (string, error) {
+// refresh does, and moves that refresh on by its interval. It reports
+// whether it was stored: not when the video is suppressed.
+func (s *Service) takePage(ctx context.Context, v storedVideo, page ytparse.WatchInfo) (bool, error) {
 	w := v.written(page)
 	w.SkippedPlayer = true
 	out, err := s.Write.Video(ctx, w)
 	if errors.Is(err, writer.ErrSuppressed) {
-		return "suppressed", nil
+		return false, nil
 	}
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	if v.channelKind == registry.Mention && !out.Relevant {
-		return "taken", nil // no longer about Iraq: its own refresh ends its checks
+		return true, nil // no longer about Iraq: its own refresh ends its checks
 	}
-	return "taken", queue.Postpone(ctx, s.Pool, queue.KindVideo, v.id, *v.refreshDue, s.now().Add(s.refreshIn(v.tier, out.Published)))
+	return true, queue.Postpone(ctx, s.Pool, queue.KindVideo, v.id, *v.refreshDue, s.now().Add(s.refreshIn(v.tier, out.Published)))
 }
 
 // ScanDue gets the time of a video's next comment check (comments.Videos).

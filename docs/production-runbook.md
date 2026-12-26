@@ -1441,7 +1441,10 @@ numbers from the page the comment check already opens, in compare mode first"):
   their job ID names the comment check.
 
 **When the page isn't used, even with `on`,** the video's own refresh stays as it is and nothing is stored from the page:
-- a number is missing or rounded on it ("1.2K"), so a missing number is never stored as 0;
+- a number is missing or rounded on it ("1.2K"), so a missing number is never stored as 0. One exception: YouTube shows no
+  comment count on a video without comments, and the video's own refresh finds none either. So a missing comment count is no
+  reason when no reading of the video ever showed one and yts holds no comment of it (the master's yes, 26 December: of 17,806
+  videos checked in 24 hours 6,551 had no count, and yts held no comment of 6,524 of those);
 - the page is partial (no title, or no channel), or comments were turned on or off since the last reading;
 - the video is live or about to start, still needs the player (its first reading, or no category in its first week), or was read
   a moment ago (less than a tenth of its interval);
@@ -1465,7 +1468,7 @@ sum by (type, field, result) (increase(yt_comment_page_compare_total{gap="0-2m"}
 - `differs`: more than that. For `video`, `short`, `was_live` and `comments_off` it should be close to none at `0-2m`. A new
   video's numbers can really grow that fast; if it is more than about 1 in 100, tell yts's session before switching on;
 - `missing` (from the page only), `rounded` (on the page), `extra` (missing from the reading only), `absent` (from both). With
-  `on` the first two keep the separate refresh.
+  `on` the first two keep the separate refresh. `absent` for `comments` is mostly videos without comments.
 
 And how many pages could be used, by reason:
 
@@ -1473,9 +1476,11 @@ And how many pages could be used, by reason:
 sum by (type, result) (increase(yt_comment_page_numbers_total[24h]))
 ```
 
-`usable` in compare mode, `taken` with `on`, or why not (`no_refresh`, `live`, `player`, `partial`, `views_missing`,
-`views_rounded` and the same for likes and comments, `comments_switched`, `just_read`, `suppressed`, `error`). `error` should
-be 0. Both counters start again at 0 when the worker restarts; they name no channel or video.
+`usable` in compare mode, `taken` with `on`; `no_count_either`, which is used the same way, for a video that never had a
+comment count; or why not (`no_refresh`, `live`, `player`, `partial`, `views_missing`, `views_rounded` and the same for likes
+and comments, `comments_switched`, `just_read`, `suppressed`, `error`). `error` should be 0. The share that saves a request is
+`usable` and `no_count_either` together. Both counters start again at 0 when the worker restarts; they name no channel or
+video.
 
 **To switch it on or off:** set `worker.commentPageNumbers` and deploy (the worker restarts). An unquoted `on` or `off`, which
 YAML reads as true or false, works too. Going back to `compare` or `off` needs nothing else: each video's own refresh is still in

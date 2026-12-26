@@ -171,6 +171,9 @@ func (r *pageRig) refresh(t *testing.T) string {
 
 const readings = `SELECT count(*) FROM video_snapshots`
 
+// noComments: YouTube then shows no count, neither "0".
+func noComments(v *fakeyt.FakeVideo) { v.Comments, v.CommentsTxt = nil, "" }
+
 // aday runs the video's two jobs as they come due for d, each 2 seconds
 // after it is due, and counts them. Every reading must come within its
 // interval and a tenth of the one before.
@@ -211,15 +214,20 @@ func TestCommentPagesReplaceTheVideosOwnReadings(t *testing.T) {
 		interval      time.Duration
 		off, on       int // the video's own readings
 		commentChecks int
+		show          func(v *fakeyt.FakeVideo)
 	}{
-		{"five days old", 5 * 24 * time.Hour, 25 * time.Hour, 6 * time.Hour, 4, 0, 4},
-		{"new", 2 * time.Hour, 10*time.Hour + 20*time.Minute, 30 * time.Minute, 20, 10, 10},
+		{"five days old", 5 * 24 * time.Hour, 25 * time.Hour, 6 * time.Hour, 4, 0, 4, nil},
+		{"new", 2 * time.Hour, 10*time.Hour + 20*time.Minute, 30 * time.Minute, 20, 10, 10, nil},
+		{"without comments", 5 * 24 * time.Hour, 25 * time.Hour, 6 * time.Hour, 4, 0, 4, noComments},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for mode, want := range map[collect.PageNumbers]int{collect.PagesOff: c.off, collect.PagesCompare: c.off, collect.PagesOn: c.on} {
 				t.Run(string(mode), func(t *testing.T) {
 					t.Parallel()
 					r := newPageRig(t, mode)
+					if c.show != nil {
+						r.show(c.show)
+					}
 					r.published(t, c.age)
 					ran := r.aday(t, c.run, c.interval)
 					if ran["video"] != want || ran["comments"] != c.commentChecks {
@@ -279,10 +287,16 @@ func TestCommentPageIsStoredLikeARefresh(t *testing.T) {
 		"was_live": {nil, `UPDATE videos SET kind = 'live', live_status = 'was_live'`},
 		"comments_off": {func(v *fakeyt.FakeVideo) { v.CommentsOff = true },
 			`UPDATE videos SET comments_disabled = true`},
+		"video without comments": {nil, ""},
 	} {
 		t.Run(typ, func(t *testing.T) {
 			t.Parallel()
 			r := newPageRig(t, collect.PagesOn)
+			result := "taken"
+			if typ == "video without comments" {
+				typ, result = "video", "no_count_either"
+				r.show(noComments)
+			}
 			r.published(t, 5*24*time.Hour)
 			r.check(t, queue.KindVideo)
 			if setup.sql != "" {
@@ -296,7 +310,7 @@ func TestCommentPageIsStoredLikeARefresh(t *testing.T) {
 				}
 			})
 			r.check(t, queue.KindComments)
-			r.wantMetric(t, fmt.Sprintf(`yt_comment_page_numbers_total{result="taken",type=%q} 1`, typ))
+			r.wantMetric(t, fmt.Sprintf(`yt_comment_page_numbers_total{result=%q,type=%q} 1`, result, typ))
 			if n := r.count(t, readings); n != 2 {
 				t.Fatalf("%d readings; want the first one and the comment check's", n)
 			}
@@ -421,6 +435,53 @@ func TestCommentPageFallsBackToTheRefresh(t *testing.T) {
 				t.Errorf("%d comments; the comment check goes on", n)
 			}
 		})
+	}
+}
+
+// A video without comments shows no count, to its own refresh neither: the
+// page stands for it. Not once a reading showed a count or a comment is
+// stored: then the count is missing.
+func TestCommentPageOfAVideoWithoutComments(t *testing.T) {
+	for name, c := range map[string]struct{ sql, result string }{
+		"never a count":       {"", "no_count_either"},
+		"a count before":      {`UPDATE videos SET comments_min = 3`, "comments_missing"},
+		"a stored comment":    {`UPDATE comments SET parent_id = '` + pageVid + `', deleted_at = NULL`, "comments_missing"},
+		"a deleted comment":   {`UPDATE comments SET parent_id = '` + pageVid + `', deleted_at = now()`, "no_count_either"},
+		"another's comment":   {`UPDATE comments SET deleted_at = NULL`, "no_count_either"},
+		"comments were off":   {`UPDATE videos SET comments_disabled = true`, "comments_switched"},
+		"read a moment ago":   {`UPDATE videos SET last_checked = now() - interval '35 minutes'`, "just_read"},
+		"its refresh is dead": {`UPDATE schedule SET dead_at = now() WHERE kind = 'video'`, "no_refresh"},
+	} {
+		for _, mode := range []collect.PageNumbers{collect.PagesCompare, collect.PagesOn} {
+			t.Run(name+" "+string(mode), func(t *testing.T) {
+				t.Parallel()
+				r := newPageRig(t, mode)
+				r.show(noComments)
+				r.published(t, 5*24*time.Hour)
+				r.exec(t, `INSERT INTO comments (id, parent_kind, parent_id, channel_id, text, text_hash, first_seen, last_seen)
+					VALUES ('fakePGc9', 'video', 'fakeOTHER', $1, 'x', 'x', now(), now())`, chID)
+				r.check(t, queue.KindVideo)
+				r.pass(t, 3*time.Hour)
+				if c.sql != "" {
+					r.exec(t, c.sql)
+				}
+				r.check(t, queue.KindComments)
+				typ, want := "video", 1
+				if name == "comments were off" {
+					typ = "comments_off"
+				}
+				if c.result == "no_count_either" && mode == collect.PagesOn {
+					want = 2
+				}
+				r.wantMetric(t, fmt.Sprintf(`yt_comment_page_numbers_total{result=%q,type=%q} 1`, c.result, typ))
+				if n := r.count(t, readings); n != want {
+					t.Errorf("%d readings, want %d", n, want)
+				}
+				if n := r.count(t, `SELECT count(*) FROM video_snapshots WHERE comments_min IS NOT NULL`); n != 0 {
+					t.Error("a comment count was stored that YouTube never showed")
+				}
+			})
+		}
 	}
 }
 

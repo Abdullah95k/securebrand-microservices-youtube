@@ -83,11 +83,15 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 		{"yt_discovery_checked_24h", "Candidates checked in the last 24 hours, by what became of them (accepted: waiting in the ranking).", `SELECT CASE
 				WHEN status = 'checked' THEN 'accepted' WHEN status = 'no_match' AND decision = 'channel not found' THEN 'gone'
 				ELSE status END, count(*) FROM candidates WHERE checked_at >= $1 GROUP BY 1`, []any{day}, []string{"result"}},
-		{"yt_discovery_ranking", "Accepted channels waiting to be followed, by kind and follow score (0.7: 0.7 to under 0.8).", `SELECT follow_kind,
+		{"yt_discovery_ranking", "Channels waiting to be followed, by list (owner: imported into the ranking; found: by discovery), kind and follow score (0.7: 0.7 to under 0.8).", `SELECT
+				CASE WHEN list_kind IS NULL THEN 'found' ELSE 'owner' END, follow_kind,
 				to_char(LEAST(floor((follow_score + 1e-6) * 10), 9) / 10, 'FM0.0'), count(*)
-			FROM candidates WHERE status = 'checked' GROUP BY 1, 2`, nil, []string{"kind", "score"}},
-		{"yt_discovery_followed_24h", "Channels followed from the ranking in the last 24 hours.",
-			`SELECT count(*) FROM candidates WHERE followed_at >= $1`, []any{day}, nil},
+			FROM candidates WHERE status = 'checked' GROUP BY 1, 2, 3`, nil, []string{"list", "kind", "score"}},
+		{"yt_discovery_followed_24h", "Channels followed from the ranking in the last 24 hours, by list (owner, found).",
+			`SELECT CASE WHEN list_kind IS NULL THEN 'found' ELSE 'owner' END, count(*) FROM candidates WHERE followed_at >= $1 GROUP BY 1`,
+			[]any{day}, []string{"list"}},
+		{"yt_discovery_owner_unchecked", "Channels of the owner's lists that wait for their check before the ranking.",
+			`SELECT count(*) FROM candidates WHERE status = 'new' AND list_kind IS NOT NULL`, nil, nil},
 		{"yt_discovery_listed_24h", "Channels discovery listed in the last 24 hours.", `SELECT kind, count(*) FROM channels
 			WHERE added_by = 'discovery' AND first_seen >= $1 GROUP BY 1`, []any{day}, []string{"kind"}},
 		{"yt_fb_candidates", "Facebook links of listed channels for the Facebook collector, by its answer (unsent: not sent yet).",

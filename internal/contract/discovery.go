@@ -86,6 +86,8 @@ func candidateSource(sources []string) discoveryv1.Source {
 		return discoveryv1.Source_SOURCE_PROFILE_LINK
 	case "mention":
 		return discoveryv1.Source_SOURCE_MENTION
+	case "import":
+		return discoveryv1.Source_SOURCE_IMPORT
 	}
 	return discoveryv1.Source_SOURCE_RELATED
 }

@@ -683,6 +683,20 @@ func TestHandedInCandidate(t *testing.T) {
 	}
 }
 
+// A channel of the owner's list that waits in the ranking: source IMPORT.
+func TestImportedCandidate(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	msgs, err := m.Map(row("candidate", "UCfakeCAND00000000000007", "UCfakeCAND00000000000007",
+		`{"channel_id":"UCfakeCAND00000000000007","first_found":"2026-12-26T09:00:00+00:00","sources":["import"],"status":"new","evidence":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := msgs[0].Msg.(*discoveryv1.Candidate); c.GetSource() != discoveryv1.Source_SOURCE_IMPORT || c.GetOutcome() != discoveryv1.Outcome_OUTCOME_PENDING ||
+		c.GetFoundBy() != "yts" {
+		t.Errorf("imported candidate %v", c)
+	}
+}
+
 // A candidate found on a hashtag page: source HASHTAG_PAGE, with the video
 // as evidence.
 func TestHashtagCandidate(t *testing.T) {

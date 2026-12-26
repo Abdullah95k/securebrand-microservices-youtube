@@ -162,6 +162,10 @@ discovery:
   followPerDay: 0
   # The least follow score (0 to 1) that is followed.
   followMinScore: 0.5
+  # The share (0 to 1) of followPerDay for the owner's own lists, imported with
+  # "ytcollect channels import -ranked": best first, without the minimum, while
+  # any of them wait. Otherwise all places go to new finds.
+  ownerShare: 0.5
 
 # Maintenance: partitions, missing jobs, metrics, capacity, archive,
 # webhooks. One replica (no leader election yet, fix 15).

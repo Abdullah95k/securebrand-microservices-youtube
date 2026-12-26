@@ -337,6 +337,27 @@ func TestUnknownHandleAndErasedChannel(t *testing.T) {
 	}
 }
 
+// A list imported with -ranked: its channels are resolved, but wait in the
+// ranking instead of being listed.
+func TestRankedInputWaits(t *testing.T) {
+	r := newRig(t, []fakeyt.FakeChannel{fakeChannel()})
+	ctx := context.Background()
+	if err := registry.AddInput(ctx, r.pool, registry.Input{Input: "@fakecollect", Kind: registry.Mention, AddedBy: registry.ByDiscovery, Reason: "example", Ranked: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.work(t, 2*time.Second)
+	if n := r.count(t, `SELECT count(*) FROM channels`); n != 0 {
+		t.Error("the channel was listed at once")
+	}
+	if n := r.count(t, `SELECT count(*) FROM candidates WHERE channel_id = $1 AND list_kind = 'mention' AND list_added_by = 'discovery'
+		AND list_reason = 'example'`, chID); n != 1 {
+		t.Error("the channel waits, as the list has it")
+	}
+	if n := r.count(t, `SELECT count(*) FROM channel_inputs WHERE channel_id = $1 AND error IS NULL AND resolved_at IS NOT NULL`, chID); n != 1 {
+		t.Error("the input is resolved")
+	}
+}
+
 func TestTabCheckQueuesOnlyNewUploads(t *testing.T) {
 	c := fakeChannel()
 	r := newRig(t, []fakeyt.FakeChannel{c})

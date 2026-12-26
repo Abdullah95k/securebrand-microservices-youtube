@@ -46,6 +46,9 @@ type Input struct {
 	Tier    policy.Tier
 	AddedBy string // ByAdmin when empty
 	Reason  string
+	// Ranked: AddInput's channel isn't listed once it is resolved; it waits
+	// in discovery's ranking (discovery.Enlist). List itself ignores it.
+	Ranked bool
 }
 
 func (in *Input) check() error {
@@ -82,15 +85,15 @@ func (in *Input) check() error {
 }
 
 // AddInput records the input and queues a job that resolves it to a
-// channel ID and lists the channel.
+// channel ID and lists the channel (Ranked: puts it into the ranking).
 func AddInput(ctx context.Context, q db.Querier, in Input) error {
 	if err := in.check(); err != nil {
 		return err
 	}
-	if _, err := q.Exec(ctx, `INSERT INTO channel_inputs (input, kind, tier, added_by, reason) VALUES ($1, $2, $3, $4, $5)
+	if _, err := q.Exec(ctx, `INSERT INTO channel_inputs (input, kind, tier, added_by, reason, ranked) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (input) DO UPDATE SET kind = EXCLUDED.kind, tier = EXCLUDED.tier, added_by = EXCLUDED.added_by,
-			reason = EXCLUDED.reason, error = NULL`,
-		in.Input, in.Kind, string(in.Tier), in.AddedBy, in.Reason); err != nil {
+			reason = EXCLUDED.reason, ranked = EXCLUDED.ranked, error = NULL`,
+		in.Input, in.Kind, string(in.Tier), in.AddedBy, in.Reason, in.Ranked); err != nil {
 		return err
 	}
 	return queue.Now(ctx, q, queue.KindResolve, in.Input, "", queue.P0)
@@ -101,8 +104,8 @@ func PendingInput(ctx context.Context, q db.Querier, input string) (Input, error
 	in := Input{Input: input}
 	var tier string
 	var reason *string
-	err := q.QueryRow(ctx, `SELECT kind, tier, added_by, reason FROM channel_inputs WHERE input = $1`, input).
-		Scan(&in.Kind, &tier, &in.AddedBy, &reason)
+	err := q.QueryRow(ctx, `SELECT kind, tier, added_by, reason, ranked FROM channel_inputs WHERE input = $1`, input).
+		Scan(&in.Kind, &tier, &in.AddedBy, &reason, &in.Ranked)
 	if reason != nil {
 		in.Reason = *reason
 	}

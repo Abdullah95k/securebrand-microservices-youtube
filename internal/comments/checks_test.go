@@ -21,11 +21,12 @@ type checks struct {
 	t   *testing.T
 	reg *metrics.Registry
 	was map[string]string
+	of  string // the metrics that check looks at, by their first letters
 }
 
 func newChecks(t *testing.T, tier string, age time.Duration) *checks {
 	t.Helper()
-	c := &checks{rig: newRig(t), t: t, reg: metrics.New(), was: map[string]string{}}
+	c := &checks{rig: newRig(t), t: t, reg: metrics.New(), was: map[string]string{}, of: "yt_comment_"}
 	c.eng.Metrics = c.reg
 	ctx := context.Background()
 	// The client's first request also reads the site's configuration.
@@ -68,7 +69,7 @@ func (c *checks) check(want ...string) int {
 	moved := map[string]string{}
 	for _, l := range strings.Split(b.String(), "\n") {
 		i := strings.LastIndex(l, " ")
-		if strings.HasPrefix(l, "#") || i < 0 || !strings.HasPrefix(l, "yt_comment_") {
+		if strings.HasPrefix(l, "#") || i < 0 || !strings.HasPrefix(l, c.of) {
 			continue
 		}
 		var now, was float64

@@ -101,6 +101,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	rankCandidates := fs.Bool("rank-candidates", false, "a candidate check lists nothing: the channels it accepts wait in one ranking, and the scheduler follows the best (scheduler -follow-per-day)")
 	apiUnits := fs.Int("api-units-per-day", apiunits.DefaultPerDay, "most units a day of the official API for everything but searches, which Google counts apart (Google's allowance: 10,000)")
 	apiLook := fs.Bool("api-first-look", false, "with an API key: a first look over the official API at the channels that wait for their check, 50 a unit, sets the order of the checks (scheduler -candidate-checks-per-day)")
+	apiCounts := fs.String("api-comment-counts", "off", "with an API key: compare reads the official API's numbers of 50 videos a unit before their comment checks and counts whether they would have told what each check finds; every check still runs")
 	suggestedDaily := fs.Int("suggested-daily", discovery.DefaultSuggestedDaily, "most new discovery candidates a day from suggested videos (0: off; -1: no daily limit)")
 	skipByCount := fs.Bool("comment-count-skip", false, "stop the comment scan of a client's channel's video after one page when YouTube's comment count has not changed (switch on once yt_comment_count_checks_total shows the count keeps up)")
 	pageNumbers := fs.String("comment-page-numbers", string(collect.PagesOff), "a video's views, likes and comment count from the page its comment check opens: off, compare (only compared with the video's last reading and counted) or on (stored; the video's own refresh then comes an interval later)")
@@ -127,6 +128,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if *apiUnits < 0 {
 		return fmt.Errorf("-api-units-per-day must be 0 or more, not %d", *apiUnits)
+	}
+	if *apiCounts != "off" && *apiCounts != "compare" {
+		return fmt.Errorf("-api-comment-counts must be off or compare, not %q", *apiCounts)
 	}
 	if hold[media.AuthorAvatar] {
 		*avatarWorkers = 0 // held pictures are not downloaded: nothing to keep jobs for
@@ -215,8 +219,18 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		ledger, _ := ytapi.NewLedger("", 1<<30) // the database ledger is the real ceiling
 		api = ytapi.New(key, "", ledger)
 	}
+	units := apiunits.Budget{Pool: pool, PerDay: *apiUnits}
 	disc := &discovery.Runner{Pool: pool, Fetch: fetch, API: api, Write: wr, Sup: sup, Log: log, Ranked: *rankCandidates,
-		Look: *apiLook, Units: apiunits.Budget{Pool: pool, PerDay: *apiUnits}}
+		Look: *apiLook, Units: units}
+	eng.API, eng.Units, eng.APICounts = api, units, *apiCounts == "compare"
+	if eng.APICounts && api == nil {
+		log.Warn("comment counts over the official API are on, but there is no API key: nothing is compared")
+	}
+	if eng.APICounts && api != nil {
+		if _, err := queue.Ensure(ctx, pool, queue.KindCounts, comments.CountsEntity, "", queue.P1, time.Now()); err != nil {
+			return err
+		}
+	}
 	if *apiLook && api == nil {
 		log.Warn("the first look over the official API is on, but there is no API key: the checks keep their order")
 	}

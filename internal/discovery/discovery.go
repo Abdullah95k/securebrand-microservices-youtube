@@ -179,6 +179,7 @@ type APIExpiry struct {
 	Candidates  int64 // API-only candidates removed, unchecked after 30 days
 	Prioritised int64 // API-only candidate checks moved to the front of the queue
 	Looks       int64 // first looks cleared; a channel still waiting gets a new one
+	Counts      int64 // videos' numbers from the API deleted (api_counts)
 }
 
 // ExpireAPIData keeps the official Data API's 30-day rule for everything yts
@@ -194,7 +195,8 @@ type APIExpiry struct {
 //     page, after which its ID is scraped data. A check still waiting after
 //     20 days is moved to the front of the queue; a candidate still
 //     unchecked after 30 days is removed, with its job;
-//   - the score of a first look (look) is cleared after 30 days.
+//   - the score of a first look (look) is cleared after 30 days, and a
+//     video's numbers read for its comment checks (api_counts) are deleted.
 //
 // Data read from the website is never touched.
 func ExpireAPIData(ctx context.Context, q db.Querier, now time.Time) (APIExpiry, error) {
@@ -238,6 +240,10 @@ func ExpireAPIData(ctx context.Context, q db.Querier, now time.Time) (APIExpiry,
 		return e, err
 	}
 	e.Looks = tag.RowsAffected()
+	if tag, err = q.Exec(ctx, `DELETE FROM api_counts WHERE read_at < $1`, cutoff); err != nil {
+		return e, err
+	}
+	e.Counts = tag.RowsAffected()
 	return e, nil
 }
 

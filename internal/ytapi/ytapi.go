@@ -1,7 +1,8 @@
 // Package ytapi is a minimal client for the official YouTube Data API v3,
 // used for keyword search (D4), the most-popular chart, the first look at
-// channels that wait for their check (the owner, 26 December), and the
-// one-time Phase 0 accuracy check (D13).
+// channels that wait for their check and the numbers compared with comment
+// checks (the owner, 26 December), and the one-time Phase 0 accuracy check
+// (D13).
 //
 // The API key is sent in the X-Goog-Api-Key header, never in the URL, so it
 // can't leak through logged URLs (plan §7.3). Every call is charged to a
@@ -262,6 +263,55 @@ func (c *Client) VideosList(ctx context.Context, ids []string) ([]VideoStats, er
 			v.Comments, v.HasComments = atoi(it.Statistics.CommentCount), true
 		}
 		out = append(out, v)
+	}
+	return out, nil
+}
+
+// Counts are a video's public numbers; nil: the API gives none (likes
+// hidden, comments switched off).
+type Counts struct {
+	Views, Likes, Comments *int64
+}
+
+// VideoCounts fetches the numbers of up to 50 videos in one call (1 unit). A
+// video that is private or deleted is left out of the answer.
+func (c *Client) VideoCounts(ctx context.Context, ids []string) (map[string]Counts, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > MaxIDs {
+		return nil, errors.New("ytapi: at most 50 IDs per videos.list call")
+	}
+	p := url.Values{}
+	p.Set("part", "statistics")
+	p.Set("id", strings.Join(ids, ","))
+	p.Set("maxResults", strconv.Itoa(MaxIDs))
+	var raw struct {
+		Items []struct {
+			ID         string `json:"id"`
+			Statistics struct {
+				ViewCount    *string `json:"viewCount"`
+				LikeCount    *string `json:"likeCount"`
+				CommentCount *string `json:"commentCount"`
+			} `json:"statistics"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "videos", CostVideosList, p, &raw); err != nil {
+		return nil, err
+	}
+	number := func(s *string) *int64 {
+		if s == nil {
+			return nil
+		}
+		n, err := strconv.ParseInt(*s, 10, 64)
+		if err != nil {
+			return nil
+		}
+		return &n
+	}
+	out := map[string]Counts{}
+	for _, it := range raw.Items {
+		out[it.ID] = Counts{Views: number(it.Statistics.ViewCount), Likes: number(it.Statistics.LikeCount), Comments: number(it.Statistics.CommentCount)}
 	}
 	return out, nil
 }

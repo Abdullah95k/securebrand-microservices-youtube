@@ -59,7 +59,7 @@ var Cost = map[string]float64{
 	queue.KindResolve: 2, queue.KindHandIn: 2, queue.KindTrending: 4, queue.KindChannel: 2, queue.KindTabs: 4, queue.KindBackfill: 40, queue.KindRSS: 2,
 	queue.KindPosts: 2, queue.KindPlaylists: 4, queue.KindVideo: 2, queue.KindComments: 4, queue.KindSweep: 15,
 	queue.KindPostComments: 3, queue.KindEnrich: 2, queue.KindCandidate: 3, queue.KindSearch: 4,
-	queue.KindLive: 1, queue.KindWebSub: 0, queue.KindLook: 0, "erasure": 0,
+	queue.KindLive: 1, queue.KindWebSub: 0, queue.KindLook: 0, queue.KindCounts: 0, "erasure": 0,
 }
 
 // Stretched are the job kinds whose next run the stretch delays, for tiers

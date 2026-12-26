@@ -347,7 +347,7 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			e, err := discovery.ExpireAPIData(ctx, pool, time.Now())
 			if e != (discovery.APIExpiry{}) {
 				log.Info("official-API data past 30 days handled (YouTube's API rule)", "hits_deleted", e.Hits,
-					"video_api_fields_cleared", e.Videos, "candidates_removed", e.Candidates, "checks_moved_up", e.Prioritised, "first_looks_cleared", e.Looks)
+					"video_api_fields_cleared", e.Videos, "candidates_removed", e.Candidates, "checks_moved_up", e.Prioritised, "first_looks_cleared", e.Looks, "video_numbers_deleted", e.Counts)
 			}
 			return err
 		}},

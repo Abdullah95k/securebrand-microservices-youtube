@@ -49,6 +49,20 @@ func TestAPIUnitsPerDay(t *testing.T) {
 	}
 }
 
+// Comparing comment counts over the API is on or off, nothing else.
+func TestAPICommentCounts(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{"-api-comment-counts=off": false, "-api-comment-counts=compare": false, "-api-comment-counts=on": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%s: started without a proxy list", args)
+		}
+		if got := strings.Contains(err.Error(), "-api-comment-counts"); got != refused {
+			t.Errorf("%s: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
 // The share for commenters' pictures leaves at least one job for the rest,
 // or the worker doesn't start.
 func TestAvatarWorkersBelowWorkers(t *testing.T) {

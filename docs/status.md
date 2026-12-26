@@ -35,9 +35,19 @@ The current state of the YouTube collector, for the owner and the master session
     - **A cause found and fixed the same day (the master's yes for technical changes):** when a search, a hashtag page or the
       trending page found a video of a listed channel, yts called its date precise to the day, though YouTube had said only
       "3 weeks ago" or "1 year ago". Now the date goes out as precise as that text was, with the text. The same for the dates of
-      the videos given as evidence in `discovery.candidate.v1`. How much of the 1 in 10 this explains is being counted.
+      the videos given as evidence in `discovery.candidate.v1`.
+      **The master's counts confirm it:** of 13,820 videos that a search found and whose exact date is known, 12,037 were off by
+      more than a day at first: up to 7 days where the list said weeks, 35 where it said months, 437 where it said years. Where
+      it said hours or days, none was.
     - **And a vague date no longer stays:** when YouTube's player gives no exact date, the date on the video's page now replaces
       a less precise one. Before, the first estimate was kept. No migration, contract change or extra request. Runbook §25.
+    - **899 videos still have such a rough date, marked precise to the day** (651 from the search, 248 from hashtag pages; all
+      were read, and the player gave no exact date). Migration `0042` marks them as rough as they are and brings their next
+      reading forward, spread over the half day after the restart: about 2 requests each, 1,800 together. The page's date, or
+      the player's exact one, then takes its place. The migration changes no date and deletes nothing. It does the same for
+      videos first found through the official API (not counted yet), so that the API's date doesn't stay.
+    - **What the portal must know:** where the player still gives no exact date, the right date comes marked "to the day", like
+      the wrong one it replaces. "More precise replaces less precise" alone would keep the wrong one.
   - **The first full hour of `ea7e313`** (17:53 to 18:53 on 25 December, the master's counts): 18,398 video and 3,738 comment
     jobs, nothing refused, the pool's speed at 1, and nothing overdue at P0 to P2 except 9 jobs on three busy channels. The
     hour from 18:00 had 42,004 requests when it was counted at about 18:53, the most so far.

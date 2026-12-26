@@ -8,10 +8,30 @@ The current state of the YouTube collector, for the owner and the master session
   with a new, empty database. The server's facts here are the master's reports of 23 and 25 December; yts's session can't see
   the server.
   - **Settings:** one worker with `worker.backfillDays=45` (it covers the pause since 15 November), the YouTube Data API key
-    present, and `worker.workers=20` since 14:31 on 25 December (10 before). **Since 17:50 that day it runs `ea7e313`** (the
+    present, and `worker.workers=20` since 14:31 on 25 December (10 before). From 17:50 that day it ran `ea7e313` (the
     picture fix and up to 3 jobs at once for one channel), with `worker.channelJobs=3`, `worker.avatarWorkers=1` and
-    `worker.imagesPerMinute=60`; thumbnails are still held. `9f869e5` before it (from 15:04). **Since about 04:28 on 26 December
-    it runs `36f99d7`** (one page for both, comparing only, and the tags fix, both below).
+    `worker.imagesPerMinute=60`; thumbnails are still held. `9f869e5` before it (from 15:04). `36f99d7` from about 04:28 on 26
+    December (one page for both, comparing only, and the tags fix, both below). **Since 05:26 that day it runs `7b9a189`** (the
+    same, comparing with the right reading and counting videos without comments).
+  - **The set-up is at its limit with tiers A and B (the master's counts of 26 December, 08:46 to 09:12):**
+    - **All 20 jobs are busy:** 19.2 to 20.8 at once in every hour from 03:00 to 08:59, at about 46,300 requests an hour and
+      0.2 blocks per 1,000. So nothing is stuck; there is no room left. Of the 08:00 hour's jobs in use, 13.0 were comment
+      checks (5,864, 4.0 requests each), 2.8 videos, 1.8 searches and 1.0 pictures.
+    - **P0 to P2 are on time;** P3 gets what is left. Older videos fell from 66,231 to 2,876 since 14:45 on 25 December, and
+      their comments rose from 8,089 to 61,600 in tier A (13,724 in tier B). Of the 75,000 or so waiting comment jobs, 25,621
+      are of videos that show no comment count and 38,233 of videos with 1 to 20 comments. Tier B's 177 backfills wait.
+    - **Next, 27 December at about 05:30:** if the day of comparing is good, `worker.commentPageNumbers: on` and 24 jobs at once
+      (the master brings the 24 to the owner first).
+  - **How many comment checks find nothing new is counted from the next release on (the master's yes, 26 December).** Tier A's
+    videos under 3 days old already had such a count: in 35,680 of 42,324 checks in 24 hours (84%) YouTube's comment count was
+    the same as before, and 79 of those found something new. A check that stops at the first page then would save about 3 of its 4
+    requests. The new counters say it for every tier and age, with the requests and how late a comment would come. **Nothing is
+    skipped; that would be the owner's decision,** with these numbers. Migration `0041` adds one column to `comment_counts`,
+    yts's own table; no contract or event change, no new setting, no extra request. Runbook §34.
+  - **Dates: the exact ones are right, some first ones weren't (found by the portal, 26 December).** For 99.97% of 110,995
+    videos the exact date and the date on the page are the same day. But for about 1 in 10 of the 32,725 videos whose first
+    date was given to the day, that first date was wrong, by up to 172 days. The cause isn't known yet; yts reads YouTube's list
+    texts correctly in every form tried. The portal corrects a date when a more precise one comes, never the other way round.
   - **The first full hour of `ea7e313`** (17:53 to 18:53 on 25 December, the master's counts): 18,398 video and 3,738 comment
     jobs, nothing refused, the pool's speed at 1, and nothing overdue at P0 to P2 except 9 jobs on three busy channels. The
     hour from 18:00 had 42,004 requests when it was counted at about 18:53, the most so far.
@@ -45,8 +65,8 @@ The current state of the YouTube collector, for the owner and the master session
       hour. With `on`, a reading can come up to a tenth of its interval later (3 minutes of 30), to fall together with the
       comment check. No schema or contract change, and the events look the same. Runbook §32.
       - **Live in `compare` since about 04:28 on 26 December, with `36f99d7`.** That version often compared a new video's page with
-        the numbers of its channel's feed, which can lag, and not with the video's own reading. Fixed the same morning; the full
-        day of counts starts when the fix is live.
+        the numbers of its channel's feed, which can lag, and not with the video's own reading. Fixed with `7b9a189`; the full
+        day of counts started at 05:26. In its first 5 minutes about 730 of 755 pages could have saved a request.
       - **Videos without comments count too (the master's yes, 26 December).** YouTube shows no comment count on them: 6,551 of the
         17,806 videos checked in 24 hours. The video's own reading finds none either, so it is skipped for them as well, unless
         yts holds a comment of the video or a reading once showed a count. Counted apart as `no_count_either`.

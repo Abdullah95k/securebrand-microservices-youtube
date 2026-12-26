@@ -9,6 +9,12 @@
 {{- if lt (int .Values.worker.channelJobs) 1 -}}
 {{- fail "worker.channelJobs must be 1 or more: with 0 no channel's jobs would run" -}}
 {{- end }}
+{{- /* Unquoted, YAML reads on and off as true and false. */ -}}
+{{- $pages := toString .Values.worker.commentPageNumbers -}}
+{{- $pages = get (dict "true" "on" "false" "off") $pages | default $pages -}}
+{{- if not (has $pages (list "off" "compare" "on")) -}}
+{{- fail (printf "worker.commentPageNumbers must be off, compare or on, not %q" $pages) -}}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -53,6 +59,7 @@ spec:
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}
+            - -comment-page-numbers={{ $pages }}
             - -drain={{ .Values.worker.drain }}
             - -backfill-days={{ .Values.worker.backfillDays }}
             - -raw-sample={{ .Values.worker.rawSample }}

@@ -127,6 +127,12 @@ worker:
   # of about 4. Off until yt_comment_count_checks_total shows that the count
   # keeps up with the comments (runbook §31).
   commentCountSkip: false
+  # A video's views, likes and comment count from the page its comment check
+  # opens anyway, instead of a request of their own (runbook §32):
+  # "off"; "compare": only compared with the video's last reading and counted
+  # (yt_comment_page_compare_total), nothing stored; "on": stored as a reading
+  # of the video, whose own refresh then comes an interval later.
+  commentPageNumbers: "off"
   opsPort: 9101           # /metrics, /healthz, /readyz
   extraArgs: []
   goMemLimit: 850MiB

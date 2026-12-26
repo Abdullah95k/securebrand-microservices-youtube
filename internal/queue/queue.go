@@ -247,6 +247,30 @@ func Done(ctx context.Context, q db.Querier, j Job, next time.Time) error {
 	return err
 }
 
+// waitingRefresh is a refresh (P2) that waits for its turn: not a first
+// reading or a check-now, not running, not dead.
+const waitingRefresh = `kind = $1 AND entity_id = $2 AND priority = 2 AND dead_at IS NULL AND (lease_until IS NULL OR lease_until < now())`
+
+// Postpone moves a waiting refresh to next, as if it had just run: another
+// job has read what it would read. It must still be due at due, as when
+// that was read; a check-now that came meanwhile wins. It never moves a job
+// earlier.
+func Postpone(ctx context.Context, q db.Querier, kind, id string, due, next time.Time) error {
+	_, err := q.Exec(ctx, `UPDATE schedule SET due_at = GREATEST(due_at, $4), last_ok = now(), attempts = 0, failures = 0, last_error = NULL
+		WHERE `+waitingRefresh+` AND due_at = $3`, kind, id, due, next)
+	return err
+}
+
+// Behind puts a waiting refresh right behind another job on the same item
+// that is due at first, when it would come before that one by at most a
+// tenth of its own interval. (That job then moves it on with Postpone; if it
+// doesn't, the refresh runs a second later.)
+func Behind(ctx context.Context, q db.Querier, kind, id string, first time.Time) error {
+	_, err := q.Exec(ctx, `UPDATE schedule SET due_at = $3::timestamptz + interval '1 second'
+		WHERE `+waitingRefresh+` AND due_at <= $3 AND $3 - due_at <= (due_at - last_ok) / 10`, kind, id, first)
+	return err
+}
+
 // Fail releases a job after an error and retries it later: 2, 4, 8 … minutes
 // by attempt, at most 6 hours. A check-now that arrived meanwhile wins.
 //

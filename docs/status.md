@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **25 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **26 December 2026** (Iraq time).
 
 ## Where it stands
 
@@ -35,9 +35,17 @@ The current state of the YouTube collector, for the owner and the master session
 
       40 exits make 37,333 at 70% and 53,333 at the very most. Tier C adds about 3 exits for each upload a day per channel. The
       weekly and monthly rechecks of videos up to a year old add 7 to 9 exits over the coming year.
-    - **Proposed to the owner, not built: one page for both.** A comment check opens the video's page first, and that page has
-      the views, likes and comment count a video reading asks for again. Using it saves up to 7,100 requests an hour, and loses
-      nothing. No chart setting lowers tiers A and B today: the planner slows only C, D and M.
+    - **One page for both. The owner, 26 December: "Yes, build it: take a video's numbers from the page the comment check
+      already opens, in compare mode first."** A comment check opens the video's page first, and that page has the views, likes
+      and comment count a video reading asks for again. Built: `worker.commentPageNumbers`, `compare` in the production values
+      (`off` by default). It counts how the page's numbers compare with the video's last reading, by type of video, and changes
+      nothing. When a day of counts agrees, the master sets it to `on`: the page is then stored as a reading, and the video's
+      own one is skipped. Where a number is missing or rounded, the separate reading stays. It saves up to 7,100 requests an
+      hour. With `on`, a reading can come up to a tenth of its interval later (3 minutes of 30), to fall together with the
+      comment check. No schema or contract change, and the events look the same. Runbook §32.
+    - **Jobs at once (`worker.workers`):** 20 while comparing. About 24 once it is `on` (16 busy, plus room to catch up), or
+      about 28 without it.
+    - No other chart setting lowers tiers A and B: the planner slows only C, D and M.
   - **Everything ran at 10–20% from about 15:15 to 17:11 on 25 December:** a few commenters' pictures that YouTube refuses to
     every address fed the pool brake (the counters at first: 5 image requests blocked, 0 got through on another address).
     The pictures were paused from 17:11 (`worker.avatarWorkers: "0"`, the owner's yes in the master's session), which brought
@@ -73,15 +81,15 @@ The current state of the YouTube collector, for the owner and the master session
     are held thumbnails, which go away for a week without being read. Then 100 typical ones of tier C's 628
     channels first, and the rest after a day's count of their uploads (settled with the master on 25 December).
   - **The two busiest channels couldn't catch up:** each channel ran one job at a time, and on 24 December that one job was
-    busy 81% and 63% of the day on them (171 and 162 uploads a day). At about 15:00 on 25 December they held all of tier A's overdue
-    P0 to P2 (1,484) and 24,279 P3 jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** Built:
+    busy 81% and 63% of the day on them (171 and 162 uploads a day). At about 15:00 on 25 December they held all of tier A's
+    overdue P0 to P2 (1,484) and 24,279 P3 jobs. **The owner, 25 December: "yes to up to 3 jobs at once for one channel."** Built:
     `worker.channelJobs` (3 in the production values, 1 by default); two jobs never work on the same video, post or page. The
     total of jobs and the pacing are unchanged. Migration `0040` adds one small index on `schedule` and nothing else; with it,
     taking a job no longer reads the whole queue (12 ms instead of about 100 ms on a test copy of production's size).
     Commenters are now stored in one fixed order, so two jobs that store the same people never block each other. Runbook §7.
-    - **After two hours:** their new videos and comments are on time (8 jobs overdue at P0 to P2 at 18:53). Their older work hadn't moved
-      at 19:51: 21,931 videos and 2,284 comment jobs. Within P3 the oldest due goes first, and theirs probably came after other
-      channels'. Three jobs are enough for them: once caught up they keep about 1.9 and 1.8 busy.
+    - **After two hours:** their new videos and comments are on time (8 jobs overdue at P0 to P2 at 18:53). Their older work
+      started moving at about 19:50: 21,931 videos at 19:51 and 21,380 at 20:03, about 2,750 an hour. Three jobs are enough for
+      them: once caught up they keep about 1.9 and 1.8 busy.
   - **Never a second worker:** each paces every exit by itself, and the chart refuses it. The exits are shared with three
     other services, so watch their blocks too when `worker.workers` goes up.
 - **Paused from 15 November to 23 December** while the platform was rebuilt.
@@ -657,3 +665,6 @@ Waiting: `ytprobe-detect`'s memory (REQ-004 §5), from the owner's `docker stats
 - Nothing heavy on the shared pilot server without the owner's approval. Don't restart or rebuild yts containers there without telling
   the owner.
 - Propose, then build.
+- **Who can say yes (the owner, 26 December):** "From now on the platform session's yes counts for technical changes that cost no
+  money, delete nothing and need no account or key." Everything else still needs the owner's own yes: money, more addresses,
+  deleting, accounts or keys, and how yts reaches YouTube.

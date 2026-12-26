@@ -1424,3 +1424,62 @@ account registry asks for them on `registry.account_request.v1`. The relay reads
   `yt_hot_channels`, `yt_hot_channels_cap` and `yt_account_requests_total{result}` (`hot`, `released`, `unchanged`,
   `unlisted`, `over_cap`, `ignored`, `other_platform`, `invalid`). They are kept in their own table (`hot_channels`), which no
   event carries.
+
+## 32. A video's numbers from its comment check's page
+
+A comment check opens the video's watch page first, and that page has the views, likes and comment count that the video's own
+refresh asks YouTube for again. `worker.commentPageNumbers` says what is done with them (the owner, 26 December: "take a video's
+numbers from the page the comment check already opens, in compare mode first"):
+
+- **`off`** (the default): nothing.
+- **`compare`** (the production values): the page's numbers are compared with the video's last reading, when that is at most 10
+  minutes old, and the result is counted. No extra request, and nothing stored or scheduled changes. A video's first reading is
+  left out: its views come from the player.
+- **`on`**: the page is stored as a reading of the video, exactly as its own refresh stores it, and that refresh then comes an
+  interval later. Comment checks and full re-reads (sweeps) both do it. Its events look the same (crawl mode `REFRESH`); only
+  their job ID names the comment check.
+
+**When the page isn't used, even with `on`,** the video's own refresh stays as it is and nothing is stored from the page:
+- a number is missing or rounded on it ("1.2K"), so a missing number is never stored as 0;
+- the page is partial (no title, or no channel), or comments were turned on or off since the last reading;
+- the video is live or about to start, still needs the player (its first reading, or no category in its first week), or was read
+  a moment ago (less than a tenth of its interval);
+- its next reading isn't an ordinary refresh: a first reading, a check-now, one that runs now, a dead job, or none at all;
+- storing it fails: the comment check goes on, and the log says so.
+
+**What it changes in timing, with `on`:** a refresh that would come just before the video's next comment check waits for it, at
+most a tenth of its interval (3 minutes of a half-hourly one), and runs a second after it if the page wasn't used. Without that,
+a video with both every 6 hours would be read by its own refresh seconds before each comment check, and nothing would be saved.
+Otherwise a video is read as often as now, or more often.
+
+**Before switching it on,** read a day of `compare`. In Prometheus, how the numbers compare:
+
+```
+sum by (type, field, result) (increase(yt_comment_page_compare_total{gap="0-2m"}[24h]))
+```
+
+`type` is `video`, `short`, `live` (live or about to start), `was_live` or `comments_off`; `field` is `views`, `likes` or
+`comments`; `gap` is how old the reading was (`0-2m` or `2-10m`). `result`:
+- `same`, and `close` (within 2% or 5: what a few minutes can add);
+- `differs`: more than that. For `video`, `short`, `was_live` and `comments_off` it should be close to none at `0-2m`. A new
+  video's numbers can really grow that fast; if it is more than about 1 in 100, tell yts's session before switching on;
+- `missing` (from the page only), `rounded` (on the page), `extra` (missing from the reading only), `absent` (from both). With
+  `on` the first two keep the separate refresh.
+
+And how many pages could be used, by reason:
+
+```
+sum by (type, result) (increase(yt_comment_page_numbers_total[24h]))
+```
+
+`usable` in compare mode, `taken` with `on`, or why not (`no_refresh`, `live`, `player`, `partial`, `views_missing`,
+`views_rounded` and the same for likes and comments, `comments_switched`, `just_read`, `suppressed`, `error`). `error` should
+be 0. Both counters start again at 0 when the worker restarts; they name no channel or video.
+
+**To switch it on or off:** set `worker.commentPageNumbers` and deploy (the worker restarts). An unquoted `on` or `off`, which
+YAML reads as true or false, works too. Going back to `compare` or `off` needs nothing else: each video's own refresh is still in
+the queue, at most an interval and a tenth away.
+
+**After switching it on:** `video` jobs and requests fall while `comments` stays as it is. The capacity plan's `video` line
+doesn't fall by itself: it counts each video's refresh by its interval, whether a comment check replaces it or not, so it asks
+for more exits than needed until yts's session adapts it to the share measured here.

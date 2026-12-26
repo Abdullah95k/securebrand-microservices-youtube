@@ -65,6 +65,18 @@ type Engine struct {
 	// when YouTube's comment count is what it was at the last full scan.
 	SkipByCount bool
 	Metrics     *metrics.Registry // nil: none
+	// Videos also uses the watch pages that comment checks open (nil: no).
+	Videos Videos
+}
+
+// Videos takes a video's own numbers from the watch page that a check of its
+// comments opens (collect.Service). It keeps its failures to itself: they
+// never stop a comment check.
+type Videos interface {
+	// Opened gets the page as soon as it is read.
+	Opened(ctx context.Context, videoID string, page ytparse.WatchInfo)
+	// ScanDue gets the time of the video's next comment check.
+	ScanDue(ctx context.Context, videoID string, due time.Time)
 }
 
 func (e *Engine) now() time.Time {
@@ -304,6 +316,9 @@ func (e *Engine) open(ctx context.Context, v video) (token string, displayed ytp
 		return "", displayed, "", err
 	}
 	watch := ytparse.ParseWatch(w.Data)
+	if e.Videos != nil {
+		e.Videos.Opened(ctx, v.id, watch)
+	}
 	return watch.CommentsToken, watch.CommentCount, w.Proxy, nil
 }
 
@@ -671,7 +686,11 @@ func (e *Engine) nextScan(ctx context.Context, j queue.Job, v video, age time.Du
 	if err := queue.Reprioritize(ctx, e.Pool, j, prio); err != nil {
 		return time.Time{}, err
 	}
-	return e.now().Add(d), nil
+	next := e.now().Add(d)
+	if e.Videos != nil && v.kind == "video" {
+		e.Videos.ScanDue(ctx, v.id, next)
+	}
+	return next, nil
 }
 
 // countTrust is how long after a full scan an unchanged comment count may

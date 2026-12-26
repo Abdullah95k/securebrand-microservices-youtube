@@ -639,3 +639,102 @@ func TestLeaseAuthorAvatars(t *testing.T) {
 		t.Errorf("the queue's next jobs are %v; want the channel's video alone", rest)
 	}
 }
+
+// Postpone and Behind move only a waiting refresh, and never lose a
+// check-now.
+func TestPostponeAndBehind(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	set := func(prio int, due, lastOK time.Duration, extra string) time.Time {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `DELETE FROM schedule`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO schedule (kind, entity_id, priority, due_at, last_ok, failures, attempts, last_error)
+			VALUES ('video', 'v1', $1, $2, $3, 1, 1, 'x')`, prio, now.Add(due), now.Add(lastOK)); err != nil {
+			t.Fatal(err)
+		}
+		if extra != "" {
+			if _, err := pool.Exec(ctx, `UPDATE schedule SET `+extra); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return now.Add(due)
+	}
+	due := func() time.Duration {
+		t.Helper()
+		var at time.Time
+		if err := pool.QueryRow(ctx, `SELECT due_at FROM schedule`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at.Sub(now)
+	}
+	const h = time.Hour
+	postpone := func(was time.Time, next time.Duration) time.Duration {
+		t.Helper()
+		if err := queue.Postpone(ctx, pool, queue.KindVideo, "v1", was, now.Add(next)); err != nil {
+			t.Fatal(err)
+		}
+		return due()
+	}
+	if got := postpone(set(queue.P2, h, -5*h, ""), 6*h); got != 6*h {
+		t.Errorf("a waiting refresh: due in %s", got)
+	}
+	var clean bool
+	if err := pool.QueryRow(ctx, `SELECT last_ok > now() - interval '1 minute' AND failures = 0 AND attempts = 0 AND last_error IS NULL FROM schedule`).Scan(&clean); err != nil || !clean {
+		t.Errorf("a postponed refresh counts as run (%v, %v)", clean, err)
+	}
+	if got := postpone(set(queue.P2, 8*h, -h, ""), 6*h); got != 8*h {
+		t.Errorf("never earlier: due in %s", got)
+	}
+	was := set(queue.P2, h, -5*h, "")
+	if err := queue.Put(ctx, pool, queue.KindVideo, "v1", "", queue.P2, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := postpone(was, 6*h); got != 0 {
+		t.Errorf("asked for sooner since: due in %s", got)
+	}
+	behind := func(first time.Duration) time.Duration {
+		t.Helper()
+		if err := queue.Behind(ctx, pool, queue.KindVideo, "v1", now.Add(first)); err != nil {
+			t.Fatal(err)
+		}
+		return due()
+	}
+	for _, c := range []struct {
+		first, want time.Duration
+	}{
+		{6 * h, 6*h + time.Second},                                 // due together: the refresh second
+		{6*h + 36*time.Minute, 6*h + 36*time.Minute + time.Second}, // a tenth of its 6 hours
+		{6*h + 37*time.Minute, 6 * h},                              // later than that: it doesn't wait
+		{5 * h, 6 * h},                                             // behind it already
+	} {
+		set(queue.P2, 6*h, 0, "")
+		if got := behind(c.first); got != c.want {
+			t.Errorf("another job due in %s: the refresh in %s, want %s", c.first, got, c.want)
+		}
+	}
+	for name, c := range map[string]struct {
+		prio  int
+		extra string
+	}{
+		"a check-now":     {queue.P0, ""},
+		"a first reading": {queue.P1, ""},
+		"spare time":      {queue.P3, ""},
+		"running":         {queue.P2, "lease_until = now() + interval '1 minute'"},
+		"dead":            {queue.P2, "dead_at = now()"},
+	} {
+		if got := postpone(set(c.prio, h, -5*h, c.extra), 6*h); got != h {
+			t.Errorf("%s was postponed to %s", name, got)
+		}
+		if got := behind(h); got != h {
+			t.Errorf("%s was put behind another job: %s", name, got)
+		}
+	}
+	// Never run (no last_ok): it has no interval to wait a tenth of.
+	set(queue.P2, h, 0, "last_ok = NULL")
+	if got := behind(h); got != h {
+		t.Errorf("a job that never ran waits: %s", got)
+	}
+}

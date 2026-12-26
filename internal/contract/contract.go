@@ -217,13 +217,22 @@ func first(s []string) string {
 // content hash (finish sets them).
 func (b *builder) envelope(kind, id, native string, partial bool) *contentv1.Envelope {
 	at := b.row.ObservedAt
+	mode := crawlMode(b.src.JobKind)
+	if b.row.Kind == outbox.KindVideo || b.row.Kind == outbox.KindVideoMetrics {
+		switch b.src.JobKind {
+		case "comments", "sweep":
+			// The video's own numbers, from the page its comment check
+			// opened: a refresh, whatever the check does with the comments.
+			mode = contentv1.CrawlMode_CRAWL_MODE_REFRESH
+		}
+	}
 	return &contentv1.Envelope{
 		Platform: Platform, Kind: kind, Id: id, NativeId: native,
 		ObservedAt: timestamppb.New(at), Version: at.UnixMicro(), Partial: partial,
 		Provenance: &contentv1.Provenance{
 			Collector: b.src.Collector, CollectorVersion: b.src.CollectorVersion, ParserVersion: b.src.ParserVersion,
 			SourceOperation: first(b.src.Operations), Acquisition: contentv1.Acquisition_ACQUISITION_SCRAPED_LOGGED_OUT,
-			Mode: crawlMode(b.src.JobKind), RawRef: first(b.src.RawRefs), ExitCountry: first(b.src.ExitCountries),
+			Mode: mode, RawRef: first(b.src.RawRefs), ExitCountry: first(b.src.ExitCountries),
 			JobIds: nonEmpty(b.src.JobID),
 		},
 	}

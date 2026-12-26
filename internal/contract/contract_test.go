@@ -334,6 +334,33 @@ func TestEventIDsAreStable(t *testing.T) {
 	}
 }
 
+// A video's own events say "refresh" whichever job read its page; the
+// comment check's own events keep its mode.
+func TestCrawlModeOfAVideoReadByItsCommentCheck(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	const refresh, incremental, full = contentv1.CrawlMode_CRAWL_MODE_REFRESH, contentv1.CrawlMode_CRAWL_MODE_INCREMENTAL, contentv1.CrawlMode_CRAWL_MODE_FULL
+	for _, c := range []struct {
+		kind, job string
+		want      contentv1.CrawlMode
+	}{
+		{"video", "video", refresh}, {"video", "comments", refresh}, {"video", "sweep", refresh},
+		{"video_metrics", "comments", refresh}, {"video_metrics", "sweep", refresh},
+		{"video", "tabs", incremental}, {"video", "backfill", contentv1.CrawlMode_CRAWL_MODE_BACKFILL},
+		{"comment_coverage", "comments", incremental}, {"comment_coverage", "sweep", full},
+	} {
+		r := row(c.kind, "fakeKV9", "fakeKV9", `{"id":"fakeKV9","channel_id":"`+chID+`","kind":"video","counts":{"views":10},
+			"published_at":"2026-11-01T10:00:00+00:00","published_precision_s":0,"comments_complete_pct":80}`)
+		r.Provenance = []byte(`{"job_id":"j1","job_kind":"` + c.job + `","operations":["next"],"collector":"yts","parser_version":"test"}`)
+		msgs, err := m.Map(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := envelopeOf(t, msgs[0]).GetProvenance().GetMode(); got != c.want {
+			t.Errorf("%s read by a %s job: %s, want %s", c.kind, c.job, got, c.want)
+		}
+	}
+}
+
 // A candidate: its source, its evidence (an official-API hit only by its
 // keyword), the outcome, and the API's 30-day terms when only the API
 // found it. The contract's Candidate check passes.

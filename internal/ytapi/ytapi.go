@@ -1,6 +1,7 @@
 // Package ytapi is a minimal client for the official YouTube Data API v3,
-// used only for keyword search (D4) and the one-time Phase 0 accuracy check
-// (D13).
+// used for keyword search (D4), the most-popular chart, the first look at
+// channels that wait for their check (the owner, 26 December), and the
+// one-time Phase 0 accuracy check (D13).
 //
 // The API key is sent in the X-Goog-Api-Key header, never in the URL, so it
 // can't leak through logged URLs (plan §7.3). Every call is charged to a
@@ -29,7 +30,11 @@ const (
 	CostSearch          = 100
 	CostVideosList      = 1
 	CostVideoCategories = 1
+	CostChannelsList    = 1
 )
+
+// MaxIDs is the most IDs of one channels.list or videos.list call.
+const MaxIDs = 50
 
 // DefaultDailyQuota is the default allocation of a Google Cloud project.
 const DefaultDailyQuota = 10000
@@ -257,6 +262,62 @@ func (c *Client) VideosList(ctx context.Context, ids []string) ([]VideoStats, er
 			v.Comments, v.HasComments = atoi(it.Statistics.CommentCount), true
 		}
 		out = append(out, v)
+	}
+	return out, nil
+}
+
+// Channel is a channel's public page as the API gives it.
+type Channel struct {
+	ID, Title, Description, Keywords string
+
+	Country     string // two letters ("IQ"); "" when the channel names none
+	Subscribers int64  // 0 when hidden
+	Videos      int64  // public videos; -1 when the API gives no number
+}
+
+// ChannelsList fetches up to 50 channels in one call (1 unit). A channel
+// that doesn't exist is left out of the answer.
+func (c *Client) ChannelsList(ctx context.Context, ids []string) ([]Channel, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > MaxIDs {
+		return nil, errors.New("ytapi: at most 50 IDs per channels.list call")
+	}
+	p := url.Values{}
+	p.Set("part", "snippet,statistics,brandingSettings")
+	p.Set("id", strings.Join(ids, ","))
+	p.Set("maxResults", strconv.Itoa(MaxIDs))
+	var raw struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				Country     string `json:"country"`
+			} `json:"snippet"`
+			Statistics struct {
+				SubscriberCount *string `json:"subscriberCount"`
+				VideoCount      *string `json:"videoCount"`
+			} `json:"statistics"`
+			BrandingSettings struct {
+				Channel struct {
+					Keywords string `json:"keywords"`
+				} `json:"channel"`
+			} `json:"brandingSettings"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "channels", CostChannelsList, p, &raw); err != nil {
+		return nil, err
+	}
+	var out []Channel
+	for _, it := range raw.Items {
+		ch := Channel{ID: it.ID, Title: it.Snippet.Title, Description: it.Snippet.Description, Country: it.Snippet.Country,
+			Keywords: it.BrandingSettings.Channel.Keywords, Subscribers: atoi(it.Statistics.SubscriberCount), Videos: -1}
+		if it.Statistics.VideoCount != nil {
+			ch.Videos = atoi(it.Statistics.VideoCount)
+		}
+		out = append(out, ch)
 	}
 	return out, nil
 }

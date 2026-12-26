@@ -9,6 +9,12 @@
 {{- if lt (int .Values.worker.channelJobs) 1 -}}
 {{- fail "worker.channelJobs must be 1 or more: with 0 no channel's jobs would run" -}}
 {{- end }}
+{{- if lt (int .Values.api.unitsPerDay) 0 -}}
+{{- fail "api.unitsPerDay must be 0 or more" -}}
+{{- end }}
+{{- if and .Values.api.firstLook (or (lt (int .Values.api.unitsPerDay) 1) (lt (int .Values.discovery.checksPerDay) 1)) -}}
+{{- fail "api.firstLook needs api.unitsPerDay and discovery.checksPerDay above 0: it only sets the order of those checks" -}}
+{{- end }}
 {{- /* Unquoted, YAML reads on and off as true and false. */ -}}
 {{- $pages := toString .Values.worker.commentPageNumbers -}}
 {{- $pages = get (dict "true" "on" "false" "off") $pages | default $pages -}}
@@ -57,6 +63,8 @@ spec:
             - -channel-jobs={{ .Values.worker.channelJobs }}
             - -suggested-daily={{ .Values.worker.suggestedDaily }}
             - -rank-candidates={{ .Values.discovery.ranked }}
+            - -api-units-per-day={{ int .Values.api.unitsPerDay }}
+            - -api-first-look={{ .Values.api.firstLook }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}

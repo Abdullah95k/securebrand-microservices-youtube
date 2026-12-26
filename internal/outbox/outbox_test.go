@@ -325,7 +325,8 @@ func TestCandidateRankingStaysInside(t *testing.T) {
 		t.Fatalf("checked: %d events", n)
 	}
 	exec(t, pool, `UPDATE candidates SET title = 'example', subscribers = 5, channel_score = 0.7, follow_score = 0.6, follow_kind = 'core',
-		follow_tier = 'C', list_kind = 'core', list_added_by = 'admin', list_reason = 'example' WHERE channel_id = $1`, c)
+		follow_tier = 'C', list_kind = 'core', list_added_by = 'admin', list_reason = 'example',
+		looked_at = now(), look_score = 0.5 WHERE channel_id = $1`, c)
 	if n, _ := write(t, pool, t0.Add(time.Hour), outbox.Candidates, c); n != 0 {
 		t.Fatalf("ranked: %d events, want none", n)
 	}
@@ -337,7 +338,8 @@ func TestCandidateRankingStaysInside(t *testing.T) {
 	if p["followed_at"] == nil {
 		t.Error("the event doesn't say when the channel was followed")
 	}
-	for _, k := range []string{"title", "subscribers", "channel_score", "follow_score", "follow_kind", "follow_tier", "list_kind", "list_added_by", "list_reason"} {
+	for _, k := range []string{"title", "subscribers", "channel_score", "follow_score", "follow_kind", "follow_tier", "list_kind", "list_added_by", "list_reason",
+		"looked_at", "look_score"} {
 		if _, ok := p[k]; ok {
 			t.Errorf("the event carries %q", k)
 		}

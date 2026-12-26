@@ -41,9 +41,18 @@ The current state of the YouTube collector, for the owner and the master session
     - **Suggested first values:** `ranked: true`, `checksPerDay: 480`, `followPerDay: 0`. After a day with the ranking looked
       at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800 on the second day, then at most 20,000 (58,641 wait, 9,496 of them found three
       times or more, and 11,347 came in 24 hours).
-    - **Using the official API for more than today's searches:** the owner said yes on 26 December, for whatever Google's approval
-      clearly allows, with the website kept as the backup. The approval's text hasn't arrived yet; nothing more uses the API
-      until it has.
+    - **Merged on 26 December at about 15:58 Iraq time** ([PR 149](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/149)); not on
+      the server yet.
+  - **The official API beside the website (the owner, 26 December: "Use it wherever it speeds things up, keep all the other
+    methods, and keep the website as the backup", and later that day "You have it go ahead").** The approval's text isn't with
+    yts's session; the owner told the master that it allows ranking channels and keeping data, with 10,000 units a day.
+    - **Built first: a first look at every channel that waits for its check,** 50 for one unit. It only sets the order of the
+      checks, so that the best come first; the check itself still reads the website and decides. When the units are used up or
+      Google refuses, the checks go on in the order they have, with an alert. Values: `api.firstLook` (off), `api.unitsPerDay`
+      (9,500). Migration `0045`: the table `api_units` and two columns on `candidates`; no contract change. Runbook §36.
+    - **Next: comment counts over the API.** One unit gives the numbers of 50 videos. Comment checks make about half of all
+      requests, and in 84% of those counted (tier A's videos under 3 days old) the count was the same as before. Compared first, like the numbers from the
+      comment check's page; whether a check is left out when the count is the same stays the owner's decision.
   - **How many comment checks find nothing new is counted from the next release on (the master's yes, 26 December).** Tier A's
     videos under 3 days old already had such a count: in 35,680 of 42,324 checks in 24 hours (84%) YouTube's comment count was
     the same as before, and 79 of those found something new. A check that stops at the first page then would save about 3 of its 4

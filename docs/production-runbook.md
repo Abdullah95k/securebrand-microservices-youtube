@@ -1670,8 +1670,8 @@ ytcollect channels import -ranked -kind mention -tier M -added-by discovery -rea
 - **Never followed:** a channel somebody unlisted, and an erased one.
 - **It pauses by itself** while more than 100 jobs at P0 to P2 are over 30 minutes late: what is already followed comes
   first. A pause isn't made up for: at most an hour's share follows at once.
-- **The official API's titles** no longer count towards a decision, with or without the ranking: its terms allow no score
-  made from its data.
+- **The official API's titles** no longer count towards a decision, with or without the ranking: its usual terms allow no
+  score made from its data. Its first look (§36, off by default) sets only the order of the checks.
 - **The planner** counts the checks at their pace. The ones that wait count as spare-time work, so they don't slow tier C.
 - **Events:** no contract change. A waiting candidate goes out as pending with its relevance; when it is followed, as added,
   decided at that time.
@@ -1696,3 +1696,52 @@ FROM candidates WHERE status = 'checked' ORDER BY follow_score DESC, hits DESC, 
 **To stop following,** set `discovery.followPerDay: 0`; the ranking goes on. Don't set `ranked: false` while channels wait:
 each would be followed at once at its next check. Channels already followed stay; `ytcollect
 channels unlist` takes one off.
+
+## 36. The official API beside the website
+
+The owner, 26 December: "Use it wherever it speeds things up, keep all the other methods, and keep the website as the backup."
+Google's approval text isn't in the repository or with yts's session; the owner gave the go-ahead for the approval they have.
+Every use is off until its value is set.
+
+**Units.** Google counts searches apart: 100 a day, which yts uses since long (§3, §25). All other methods share 10,000 units a
+day, from midnight to midnight US Pacific time (11:00 in Iraq in winter, 10:00 in summer). `api.unitsPerDay` (9,500) is yts's
+limit for them; the hourly most-popular chart takes about 100 of the rest. When Google raises the allowance, raise the value.
+
+**The first look** (`api.firstLook: true`; it needs `discovery.checksPerDay` above 0 and the key):
+
+- The job `look` (entity `candidates`, P1) asks the API for the channels that wait for their check, 50 for one unit, those found
+  most often first: 500 a minute while many wait, then every 10 minutes. The 58,641 that waited on 26 December take about 1,200
+  units and 2 hours; new ones about 300 units a day.
+- It estimates the follow score that a check would give (§35): size, country, words about Iraq on the channel's page, and how
+  many of its uploads the website's searches found with such words.
+- **Only the order of the checks comes from it.** After hand-ins, the owner's lists and analysis's bands, the best go first. The
+  check itself reads the website and decides, as without the API. A channel the API doesn't know goes last.
+- A channel without a first look has its place in the middle (0.25): behind those that name Iraq as their country.
+- The score and its time are all that is stored. They are in no event, and are cleared after 30 days.
+
+**The backup.** When the units are used up, or Google refuses (the key, the quota, too many calls), no call is made for an hour,
+or until the next quota day. The checks go on over the website in the order they have. Two alerts say so: `APIUnitsUsedUp`,
+`APIRefused`. A fault on Google's side is tried again after 10 minutes.
+
+**What to watch:**
+
+- `yt_discovery_looks{look}`: channels waiting for their check, with (`done`) and without (`waiting`) a first look;
+- `yt_api_units_used`, `yt_api_units_cap`, `yt_api_units_refused`.
+
+**Was the order good?** The estimate beside what the check then found (read-only):
+
+```sql
+SELECT width_bucket(look_score, 0, 1, 10) / 10.0 AS estimate_up_to, count(*) AS checked,
+       count(*) FILTER (WHERE status = 'checked') AS accepted,
+       count(*) FILTER (WHERE status = 'checked' AND follow_score >= 0.5) AS good,
+       round(avg(follow_score)::numeric, 2) AS follow_score
+FROM candidates WHERE look_score IS NOT NULL AND checked_at > looked_at GROUP BY 1 ORDER BY 1 DESC;
+```
+
+**Why did Google refuse?** The reason it gave:
+
+```sql
+SELECT day, used, cap, refused_until, refused_reason FROM api_units ORDER BY day DESC LIMIT 3;
+```
+
+**To stop,** set `api.firstLook: false`: the job goes at its next run, and the order of what was looked at stays.

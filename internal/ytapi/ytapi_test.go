@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,10 @@ func fakeAPI(t *testing.T) (*httptest.Server, *[]*http.Request) {
 		case "/videos":
 			w.Write([]byte(`{"items":[{"id":"fakevid0001","snippet":{"publishedAt":"2026-10-31T10:00:00Z","categoryId":"25","tags":["a","b"],"channelId":"UCfakeCHANNELCHANNEL0001"},
 			  "statistics":{"viewCount":"12345","likeCount":"678"},"contentDetails":{"duration":"PT12M34S"}}]}`))
+		case "/channels":
+			w.Write([]byte(`{"items":[{"id":"UCfakeCHANNELCHANNEL0001","snippet":{"title":"t","description":"d","country":"IQ"},
+			  "statistics":{"subscriberCount":"1230","videoCount":"45"},"brandingSettings":{"channel":{"keywords":"a b"}}},
+			  {"id":"UCfakeCHANNELCHANNEL0002","snippet":{"title":"hidden"},"statistics":{"hiddenSubscriberCount":true}}]}`))
 		case "/videoCategories":
 			w.Write([]byte(`{"items":[]}`))
 		default:
@@ -80,6 +85,33 @@ func TestVideosListAndErrors(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := New(testKey, srv.URL, l).VideosList(context.Background(), make([]string, 51)); err == nil {
+		t.Error("want error for more than 50 IDs")
+	}
+}
+
+func TestChannelsList(t *testing.T) {
+	srv, seen := fakeAPI(t)
+	l, _ := NewLedger("", DefaultDailyQuota)
+	c := New(testKey, srv.URL, l)
+	chs, err := c.ChannelsList(context.Background(), []string{"UCfakeCHANNELCHANNEL0001", "UCfakeCHANNELCHANNEL0002", "UCfakeCHANNELCHANNEL0003"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Channel{{ID: "UCfakeCHANNELCHANNEL0001", Title: "t", Description: "d", Keywords: "a b", Country: "IQ", Subscribers: 1230, Videos: 45},
+		{ID: "UCfakeCHANNELCHANNEL0002", Title: "hidden", Videos: -1}}
+	if !slices.Equal(chs, want) {
+		t.Errorf("channels = %+v; want %+v", chs, want)
+	}
+	if q := (*seen)[0].URL.Query(); q.Get("id") != "UCfakeCHANNELCHANNEL0001,UCfakeCHANNELCHANNEL0002,UCfakeCHANNELCHANNEL0003" || q.Get("maxResults") != "50" {
+		t.Errorf("query = %v", q)
+	}
+	if _, total := l.Used(time.Now()); total != CostChannelsList {
+		t.Errorf("ledger total = %d", total)
+	}
+	if chs, err := c.ChannelsList(context.Background(), nil); chs != nil || err != nil || len(*seen) != 1 {
+		t.Error("no IDs: no call")
+	}
+	if _, err := c.ChannelsList(context.Background(), make([]string, 51)); err == nil {
 		t.Error("want error for more than 50 IDs")
 	}
 }

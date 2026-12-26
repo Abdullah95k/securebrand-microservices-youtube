@@ -91,6 +91,18 @@ groups:
         annotations:
           runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#7-watching-it"
           summary: "The official API quota is almost used up for today (resets at midnight Pacific time)"
+      - alert: APIUnitsUsedUp
+        expr: yt_api_units_cap > 0 and yt_api_units_used >= yt_api_units_cap
+        for: 10m
+        annotations:
+          runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#36-the-official-api-beside-the-website"
+          summary: "The official API's units for today are used up; the website goes on alone until midnight Pacific time"
+      - alert: APIRefused
+        expr: yt_api_units_refused > 0
+        for: 10m
+        annotations:
+          runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#36-the-official-api-beside-the-website"
+          summary: "Google refuses calls to the official API; the website goes on alone"
   - name: privacy
     rules:
       - alert: ErasureRequestOverdue

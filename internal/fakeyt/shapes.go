@@ -62,6 +62,7 @@ type FakeVideo struct {
 	CommentsTxt string           // displayed count, e.g. "12"
 	PublishDate string           // player publishDate (RFC 3339); a fixed date when empty
 	DateLine    string           // the watch page's date line; PublishDate's day when empty, none when "none"
+	Tags        []string         // the player's tags; two that match nothing when empty
 	Suggested   []FakeSuggestion // the watch page's side list
 	Watching    string           // the watch page shows this ("12 watching now") in place of the views: live now
 	ViewsTxt    string           // the watch page's views ("1.2M views") in place of the exact number; "none": none shown
@@ -344,9 +345,16 @@ func publishDate(v FakeVideo) string {
 
 // Player is the "player" response for a video (no stream data).
 func Player(c FakeChannel, v FakeVideo) M {
+	tags := A{"fake", "tag"}
+	if len(v.Tags) > 0 {
+		tags = A{}
+		for _, t := range v.Tags {
+			tags = append(tags, t)
+		}
+	}
 	return M{
 		"playabilityStatus": M{"status": "OK"},
-		"videoDetails": M{"videoId": v.ID, "title": v.Title, "lengthSeconds": fmt.Sprint(v.LengthSec), "keywords": A{"fake", "tag"},
+		"videoDetails": M{"videoId": v.ID, "title": v.Title, "lengthSeconds": fmt.Sprint(v.LengthSec), "keywords": tags,
 			"channelId": c.ID, "shortDescription": "Description of " + v.Title, "viewCount": fmt.Sprint(v.Views)},
 		"microformat": M{"playerMicroformatRenderer": M{"category": "News & Politics", "publishDate": publishDate(v), "uploadDate": publishDate(v), "isFamilySafe": true}},
 	}

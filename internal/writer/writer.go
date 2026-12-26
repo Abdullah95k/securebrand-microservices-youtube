@@ -404,7 +404,8 @@ func parsePublish(s string) (time.Time, time.Duration, bool) {
 }
 
 // Video stores a video's details and a snapshot of its numbers, logs
-// edited fields, and flags it relevant when its text matches the keywords.
+// edited fields, and flags it relevant when its text or tags, as stored
+// after this reading, match the keywords.
 func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 	var out VideoOutcome
 	owner, ok := w.owner(v.ChannelID)
@@ -494,7 +495,6 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 			dur = &v.Player.LengthSec
 		}
 	}
-	out.Relevant, out.Keywords = w.Match(title, desc, strings.Join(tags, " "))
 	chapters, _ := json.Marshal(v.Watch.Chapters)
 	if v.Watch.Chapters == nil {
 		chapters = nil
@@ -529,6 +529,20 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 		default:
 			old.exists = true
 		}
+		// Matched on what the row keeps, not on this reading alone: tags come
+		// only from the player, which is asked at the first reading, and a
+		// page may lack its description.
+		kept := func(read string, stored *string) string {
+			if read == "" && stored != nil {
+				return *stored
+			}
+			return read
+		}
+		matchTags := tags
+		if !v.HasPlayer {
+			matchTags = old.tags
+		}
+		out.Relevant, out.Keywords = w.Match(kept(title, old.title), kept(desc, old.desc), strings.Join(matchTags, " "))
 		if old.exists {
 			for _, f := range []struct {
 				name     string

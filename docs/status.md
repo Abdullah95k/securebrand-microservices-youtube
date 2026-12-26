@@ -46,6 +46,13 @@ The current state of the YouTube collector, for the owner and the master session
     - **Jobs at once (`worker.workers`):** 20 while comparing. About 24 once it is `on` (16 busy, plus room to catch up), or
       about 28 without it.
     - No other chart setting lowers tiers A and B: the planner slows only C, D and M.
+  - **Videos about Iraq only by their tags kept losing that mark (fixed on 26 December, the master's yes; no schema or contract
+    change, no extra request).** Tags come only with a video's first reading, and each later reading matched without them. Now
+    a reading matches on what is stored. The lost marks come back at each video's next reading. How many there are, and what to
+    do for a video without one: runbook §33. It touches mostly the channels collected in full, where only the mark and the
+    matched keywords were missing: the numbers and comments went on. In channels collected only for what matches, a new upload
+    is opened only when its title or description matches or a search finds it, so one that matches only by its tags is mostly
+    never collected there. That is as before.
   - **Everything ran at 10–20% from about 15:15 to 17:11 on 25 December:** a few commenters' pictures that YouTube refuses to
     every address fed the pool brake (the counters at first: 5 image requests blocked, 0 got through on another address).
     The pictures were paused from 17:11 (`worker.avatarWorkers: "0"`, the owner's yes in the master's session), which brought

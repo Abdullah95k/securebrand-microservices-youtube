@@ -12,6 +12,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fill"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
@@ -250,6 +251,76 @@ func TestVideosRelevancePrecisionAndSuppression(t *testing.T) {
 	// counts); the removal. Nothing for the erased video.
 	sameEvents(t, "video", r.events(t, "fakeVIDw01"), "video", "video_metrics", "video", "video_metrics", "video", "video")
 	sameEvents(t, "erased video", r.events(t, "fakeVIDw02"))
+}
+
+// Tags come only from the player, which is asked at a video's first reading:
+// the readings after it match on the stored ones. The same for a
+// description that a page lacks.
+func TestVideoRelevantByItsTagsStaysSo(t *testing.T) {
+	const id = "fakeVIDtag"
+	r := newRig(t)
+	ctx := context.Background()
+	read := func(page ytparse.WatchInfo, tags []string) writer.VideoOutcome {
+		t.Helper()
+		r.now = r.now.Add(6 * time.Hour)
+		v := writer.Video{ID: id, ChannelID: ch, Watch: page, SkippedPlayer: tags == nil}
+		if tags != nil {
+			v.HasPlayer, v.Player = true, ytparse.PlayerInfo{Views: 10, Category: "News", Keywords: tags}
+		}
+		out, err := r.w.Video(ctx, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	want := func(what string, out writer.VideoOutcome, relevant bool, keywords int) {
+		t.Helper()
+		if out.Relevant != relevant || len(out.Keywords) != keywords {
+			t.Errorf("%s: relevant %v with %d keywords; want %v with %d", what, out.Relevant, len(out.Keywords), relevant, keywords)
+		}
+		if n := r.count(t, `SELECT count(*) FROM videos WHERE id = $1 AND relevant = $2 AND cardinality(matched_keywords) = $3`, id, relevant, keywords); n != 1 {
+			t.Errorf("%s: the stored mark is not what the reading found", what)
+		}
+	}
+	page := ytparse.WatchInfo{Title: "episode 12", Description: "a talk", Views: ytparse.ParseCount("10"), Likes: ytparse.ParseCount("1"),
+		CommentCount: ytparse.ParseCount("0"), CommentsToken: "tok"}
+
+	want("first reading", read(page, []string{"talk", "بغداد"}), true, 1)
+	sent := r.events(t, id)
+	want("second reading, without the player", read(page, nil), true, 1)
+	sameEvents(t, "a second reading with nothing new", r.events(t, id), sent...)
+
+	// The mark an earlier version took away comes back, and is sent again.
+	if _, err := r.pool.Exec(ctx, `UPDATE videos SET relevant = false, matched_keywords = '{}' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.New(ctx, r.now).Write(ctx, r.pool, outbox.Videos, id); err != nil {
+		t.Fatal(err)
+	}
+	sent = r.events(t, id)
+	want("reading after a lost mark", read(page, nil), true, 1)
+	sameEvents(t, "a mark that came back", r.events(t, id), append(sent, "video")...)
+
+	// A keyword of the title counts beside the one of the tags.
+	titled := page
+	titled.Title = "البصرة"
+	want("title and tags", read(titled, nil), true, 2)
+	untitled := page
+	untitled.Title = ""
+	want("a page without its title", read(untitled, nil), true, 2)
+	want("the title changed back", read(page, nil), true, 1)
+
+	// The player says the tags are gone: so is the mark.
+	want("without the tag", read(page, []string{"talk"}), false, 0)
+	want("a reading after that", read(page, nil), false, 0)
+
+	described := page
+	described.Description = "من بغداد"
+	want("by its description", read(described, nil), true, 1)
+	short := described
+	short.Description = ""
+	want("a page without its description", read(short, nil), true, 1)
+	want("a description that changed", read(page, nil), false, 0)
 }
 
 func TestPostsAndPlaylistsAddEvents(t *testing.T) {

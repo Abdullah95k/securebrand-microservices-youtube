@@ -224,13 +224,13 @@ jobs:
           done
           # The owner, 26 December: one overall ranking of accepted channels. Off by default; the values reach both programs.
           for f in production scheduler-paused; do
-            for a in rank-candidates=false candidate-checks-per-day=0 follow-per-day=0 follow-min-score=0.5; do
+            for a in rank-candidates=false candidate-checks-per-day=0 follow-per-day=0 follow-min-score=0.5 follow-owner-share=0.5; do
               grep -q -- "-$a\$" out/$f.yaml || { echo "discovery must be off in $f (-$a)"; exit 1; }
             done
           done
           helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set discovery.ranked=true \
-            --set discovery.checksPerDay=20000 --set discovery.followPerDay=200 --set discovery.followMinScore=0.6 > out/ranked.txt
-          for a in rank-candidates=true candidate-checks-per-day=20000 follow-per-day=200 follow-min-score=0.6; do
+            --set discovery.checksPerDay=20000 --set discovery.followPerDay=200 --set discovery.followMinScore=0.6 --set discovery.ownerShare=1 > out/ranked.txt
+          for a in rank-candidates=true candidate-checks-per-day=20000 follow-per-day=200 follow-min-score=0.6 follow-owner-share=1; do
             grep -q -- "-$a\$" out/ranked.txt || { echo "discovery's values didn't become -$a"; exit 1; }
           done
           grep -q -- '-avatar-workers=0$' out/scheduler-paused.yaml || { echo "worker.avatarWorkers must be 0 by default"; exit 1; }
@@ -261,6 +261,7 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.checksPerDay=20001
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.followPerDay=-1
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.followMinScore=1.5
+          refuses --set image.repository=registry.invalid/yts --set discovery.ownerShare=1.5
           refuses --set image.repository=registry.invalid/yts --set storage.raw.enabled=true --set storage.raw.fromPlatformCredentials=false
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true --set websub.callback=http://push.invalid/websub --set websub.ingress.enabled=true

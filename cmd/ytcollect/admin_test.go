@@ -94,6 +94,21 @@ func TestChannelsImportAddedBy(t *testing.T) {
 		t.Fatal(err)
 	}
 	by(registry.ByDiscovery) // a repeat takes the new value
+	ranked := func(want bool) {
+		t.Helper()
+		if in, err := registry.PendingInput(ctx, pool, "UCfakeIMPORT000000000001"); err != nil || in.Ranked != want {
+			t.Errorf("input %+v, err %v; want ranked %v", in, err, want)
+		}
+	}
+	ranked(false)
+	if err := run("-added-by", "discovery", "-ranked"); err != nil {
+		t.Fatal(err)
+	}
+	ranked(true) // it waits in the ranking (runbook §35)
+	if err := run("-added-by", "discovery"); err != nil {
+		t.Fatal(err)
+	}
+	ranked(false)
 
 	// Listed as the resolve job does it, it moves up at 10% (D-076).
 	in, err := registry.PendingInput(ctx, pool, "UCfakeIMPORT000000000001")
@@ -212,6 +227,8 @@ func TestSchedulerRefusesBadFlags(t *testing.T) {
 		{"-follow-per-day=-1"},
 		{"-follow-min-score=1.1"},
 		{"-follow-min-score=-0.1"},
+		{"-follow-owner-share=1.1"},
+		{"-follow-owner-share=-0.1"},
 	} {
 		if err := schedulerCmd(context.Background(), nil, quietLog, append([]string{"-metrics-addr="}, args...)); err == nil {
 			t.Errorf("scheduler %v: want a refusal", args)

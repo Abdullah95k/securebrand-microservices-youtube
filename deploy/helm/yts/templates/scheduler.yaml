@@ -9,6 +9,9 @@
 {{- if or (lt (float64 $d.followMinScore) 0.0) (gt (float64 $d.followMinScore) 1.0) -}}
 {{- fail "discovery.followMinScore must be 0 to 1" -}}
 {{- end }}
+{{- if or (lt (float64 $d.ownerShare) 0.0) (gt (float64 $d.ownerShare) 1.0) -}}
+{{- fail "discovery.ownerShare must be 0 to 1" -}}
+{{- end }}
 {{- if and (not $d.ranked) (or (gt (int $d.checksPerDay) 0) (gt (int $d.followPerDay) 0)) -}}
 {{- fail "discovery.checksPerDay and discovery.followPerDay need discovery.ranked: true; without it every accepted channel is followed at once" -}}
 {{- end }}
@@ -55,6 +58,7 @@ spec:
             - -candidate-checks-per-day={{ int $d.checksPerDay }}
             - -follow-per-day={{ int $d.followPerDay }}
             - -follow-min-score={{ $d.followMinScore }}
+            - -follow-owner-share={{ $d.ownerShare }}
             - -outbox-keep={{ required "scheduler.outboxKeep is required (168h: the owner's 7 days)" .Values.scheduler.outboxKeep }}
             {{- with .Values.scheduler.fbDiscovery }}
             {{- if .enabled }}

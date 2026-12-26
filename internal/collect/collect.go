@@ -115,8 +115,13 @@ func (s *Service) resolve(ctx context.Context, j queue.Job) (time.Time, error) {
 		}
 		return time.Time{}, registry.InputResolved(ctx, s.Pool, j.EntityID, "", err)
 	}
-	if err := registry.List(ctx, s.Pool, s.Sup, id, in); err != nil {
-		if errors.Is(err, registry.ErrSuppressed) {
+	if in.Ranked {
+		err = discovery.Enlist(ctx, s.Pool, s.Sup, id, in, s.now())
+	} else {
+		err = registry.List(ctx, s.Pool, s.Sup, id, in)
+	}
+	if err != nil {
+		if errors.Is(err, registry.ErrSuppressed) || errors.Is(err, discovery.ErrUnlisted) {
 			return time.Time{}, registry.InputResolved(ctx, s.Pool, j.EntityID, "", err)
 		}
 		return time.Time{}, err

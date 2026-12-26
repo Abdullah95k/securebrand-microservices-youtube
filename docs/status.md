@@ -31,9 +31,19 @@ The current state of the YouTube collector, for the owner and the master session
     itself while other work is late. **All of it is off until the values `discovery.*` are set**; the release alone changes only
     that titles from the official API no longer count towards a decision. Migration `0043` adds columns to `candidates`,
     yts's own table; no contract change. Runbook §35.
+    - **Merged on 26 December at about 15:40 Iraq time** ([PR 148](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/148)); not on
+      the server yet.
+    - **The owner's own lists get at least half of the places (the owner's choice of 26 December, through the master).** List C's
+      628 channels and November's 1,632 mention channels can go into the same ranking (`ytcollect channels import -ranked`)
+      instead of being listed at once: best first, without a minimum, so that all of them are followed in the end. New finds get
+      the rest (`discovery.ownerShare`, 0.5). Migration `0044`: a column on `channel_inputs` and three on `candidates`, yts's own
+      tables. Tier B's 177 waiting backfills come before all of it: `followPerDay` stays at 0 until they have run.
     - **Suggested first values:** `ranked: true`, `checksPerDay: 480`, `followPerDay: 0`. After a day with the ranking looked
-      at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800, then at most 20,000.
-    - **Using the official API for more than today's searches waits** for the owner's word here and the text of the approval.
+      at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800 on the second day, then at most 20,000 (58,641 wait, 9,496 of them found three
+      times or more, and 11,347 came in 24 hours).
+    - **Using the official API for more than today's searches:** the owner said yes on 26 December, for whatever Google's approval
+      clearly allows, with the website kept as the backup. The approval's text hasn't arrived yet; nothing more uses the API
+      until it has.
   - **How many comment checks find nothing new is counted from the next release on (the master's yes, 26 December).** Tier A's
     videos under 3 days old already had such a count: in 35,680 of 42,324 checks in 24 hours (84%) YouTube's comment count was
     the same as before, and 79 of those found something new. A check that stops at the first page then would save about 3 of its 4

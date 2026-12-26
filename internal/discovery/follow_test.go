@@ -2,6 +2,7 @@ package discovery_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"testing"
@@ -76,10 +77,10 @@ func TestRankedCheckWaitsUntilFollowed(t *testing.T) {
 	}
 
 	now := time.Now()
-	if f, err := discovery.Follow(ctx, pool, r.Sup, 0, 0.5, now); err != nil || f.Followed != 0 {
+	if f, err := discovery.Follow(ctx, pool, r.Sup, discovery.Plan{PerDay: 0, Least: 0.5}, now); err != nil || f.Followed != 0 {
 		t.Fatalf("followed %d a day of 0 (err %v)", f.Followed, err)
 	}
-	if f, err := discovery.Follow(ctx, pool, r.Sup, 24, 0.5, now); err != nil || f.Followed != 1 {
+	if f, err := discovery.Follow(ctx, pool, r.Sup, discovery.Plan{PerDay: 24, Least: 0.5}, now); err != nil || f.Followed != 1 {
 		t.Fatalf("followed %d (err %v); the first run takes one", f.Followed, err)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND status = 'listed' AND kind = 'core' AND tier = 'C'
@@ -178,7 +179,7 @@ func TestFollowOneOverallRanking(t *testing.T) {
 	}
 	run := func(at time.Time, perDay, want int) {
 		t.Helper()
-		f, err := discovery.Follow(ctx, pool, sup, perDay, 0.6, at)
+		f, err := discovery.Follow(ctx, pool, sup, discovery.Plan{PerDay: perDay, Least: 0.6}, at)
 		if err != nil || f.Followed != want || f.Paused {
 			t.Fatalf("followed %d, paused %v (err %v); want %d", f.Followed, f.Paused, err, want)
 		}
@@ -195,11 +196,9 @@ func TestFollowOneOverallRanking(t *testing.T) {
 			t.Errorf("%d channels followed; want %d (%v)", n, len(names), names)
 		}
 	}
-	// 48 a day is 2 an hour. The first two places go to the imported and the
-	// erased channel, which aren't followed and don't count.
-	run(now, 48, 0)
-	run(now.Add(time.Second), 48, 0)
-	run(now.Add(2*time.Second), 48, 1)
+	// 48 a day is 2 an hour. The imported and the erased channel come first in
+	// the ranking; they leave it and take no place.
+	run(now, 48, 1)
 	isListed("first")
 	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND tier = 'A' AND added_by = 'admin'`, ids["imported"]); n != 1 {
 		t.Error("a channel imported meanwhile keeps its tier")
@@ -264,15 +263,15 @@ func TestFollowPausesWhileWorkIsLate(t *testing.T) {
 	if err := worker.SetSwitch(ctx, pool, "playlists", true); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := discovery.Follow(ctx, pool, nil, 0, 0.5, now); err != nil || f.Late != 100 || f.Paused {
+	if f, err := discovery.Follow(ctx, pool, nil, discovery.Plan{PerDay: 0, Least: 0.5}, now); err != nil || f.Late != 100 || f.Paused {
 		t.Fatalf("late %d, paused %v (err %v); want 100 and not paused", f.Late, f.Paused, err)
 	}
 	jobs("rss", "onemore", 1, 0, now.Add(-31*time.Minute))
-	if f, err := discovery.Follow(ctx, pool, sup, 24, 0.5, now); err != nil || f.Late != 101 || !f.Paused || f.Followed != 0 {
+	if f, err := discovery.Follow(ctx, pool, sup, discovery.Plan{PerDay: 24, Least: 0.5}, now); err != nil || f.Late != 101 || !f.Paused || f.Followed != 0 {
 		t.Fatalf("late %d, paused %v, followed %d (err %v); over 100 late jobs pause it", f.Late, f.Paused, f.Followed, err)
 	}
 	do(t, pool, `DELETE FROM schedule WHERE entity_id LIKE 'late%'`)
-	if f, err := discovery.Follow(ctx, pool, sup, 24, 0.5, now.Add(time.Second)); err != nil || f.Paused || f.Followed != 1 {
+	if f, err := discovery.Follow(ctx, pool, sup, discovery.Plan{PerDay: 24, Least: 0.5}, now.Add(time.Second)); err != nil || f.Paused || f.Followed != 1 {
 		t.Fatalf("paused %v, followed %d (err %v); on time again, it goes on", f.Paused, f.Followed, err)
 	}
 }
@@ -396,5 +395,203 @@ func TestFollowScore(t *testing.T) {
 	}
 	if foreign >= discovery.DefaultFollowMin || score(1_000, 0.5) < discovery.DefaultFollowMin {
 		t.Error("the minimum keeps the foreign one out and a small active Iraqi one in")
+	}
+}
+
+// The owner's own lists in the ranking: checked first, never turned down,
+// followed as the list has them.
+func TestEnlist(t *testing.T) {
+	pool, r := rig(t)
+	ctx := context.Background()
+	r.Ranked = true
+	now := time.Now()
+	enlist := func(id, kind, by string) error {
+		return discovery.Enlist(ctx, pool, r.Sup, id, registry.Input{Input: id, Kind: kind, AddedBy: by, Reason: "list of November"}, now)
+	}
+	// chNone was found before and turned down; now it is on the owner's list.
+	do(t, pool, `INSERT INTO candidates (channel_id, sources, status, decision) VALUES ($1, '{web_search}', 'no_match', 'no matching item')`, chNone)
+	do(t, pool, `INSERT INTO schedule (kind, entity_id, channel_id, priority, due_at) VALUES ('candidate', $1, $1, 3, now() + interval '80 days')`, chNone)
+	for id, in := range map[string][2]string{
+		chNone: {registry.Core, registry.ByAdmin},        // C's list: in full
+		chCore: {registry.Mention, registry.ByDiscovery}, // discovery's, only what matches: it may move up
+		chMent: {registry.Mention, registry.ByAdmin},     // chosen by the owner as a mention channel: it never does
+		listed: {registry.Mention, registry.ByAdmin},     // listed already: nothing changes
+	} {
+		if err := enlist(id, in[0], in[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := enlist(chErase, registry.Core, registry.ByAdmin); !errors.Is(err, registry.ErrSuppressed) {
+		t.Errorf("an erased channel: %v", err)
+	}
+	const gone = "UCfakeDISCOunlisted00001"
+	if err := registry.List(ctx, pool, nil, gone, registry.Input{Input: gone}); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Unlist(ctx, pool, gone, "by hand"); err != nil {
+		t.Fatal(err)
+	}
+	if err := enlist(gone, registry.Core, registry.ByAdmin); !errors.Is(err, discovery.ErrUnlisted) {
+		t.Errorf("a channel somebody unlisted: %v", err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM candidates`); n != 3 {
+		t.Errorf("%d candidates; want the 3 that may wait", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id = $1 AND status = 'new' AND sources = '{web_search,import}'`, chNone); n != 1 {
+		t.Error("the candidate turned down before is new again, and keeps how it was found first")
+	}
+	// All three are due, and go before a new find with more hits.
+	do(t, pool, `INSERT INTO candidates (channel_id, sources, hits) VALUES ('UCfakeFound', '{web_search}', 99)`)
+	do(t, pool, `INSERT INTO schedule (kind, entity_id, priority, due_at) VALUES ('candidate', 'UCfakeFound', 3, now() - interval '9 days')`)
+	if n, err := discovery.PaceChecks(ctx, pool, 72, now); err != nil || n != 1 {
+		t.Fatalf("moved %d (err %v)", n, err)
+	}
+	if n, err := discovery.PaceChecks(ctx, pool, 72, now.Add(time.Hour)); err != nil || n != 2 {
+		t.Fatalf("moved %d (err %v)", n, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM schedule WHERE kind = 'candidate' AND priority = 1 AND entity_id IN ($1, $2, $3)`, chNone, chCore, chMent); n != 3 {
+		t.Errorf("%d of the owner's 3 are at the front", n)
+	}
+	for _, id := range []string{chNone, chCore, chMent} {
+		if _, err := r.Handlers()[queue.KindCandidate](ctx, queue.Job{Kind: queue.KindCandidate, EntityID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The owner's come one after the other: nobody else waits.
+	f, err := discovery.Follow(ctx, pool, r.Sup, discovery.Plan{PerDay: 72, Least: 0.5, OwnerShare: 0.5}, now)
+	if err != nil || f.Followed != 1 || f.FromLists != 1 {
+		t.Fatalf("%+v (err %v)", f, err)
+	}
+	if f, err = discovery.Follow(ctx, pool, r.Sup, discovery.Plan{PerDay: 72, Least: 0.5, OwnerShare: 0.5}, now.Add(time.Hour)); err != nil || f.Followed != 2 || f.FromLists != 2 {
+		t.Fatalf("%+v (err %v)", f, err)
+	}
+	for _, w := range []struct{ id, kind, tier, by, scored string }{
+		{chNone, "core", "C", "admin", "no"},
+		{chCore, "core", "C", "discovery", "yes"},
+		{chMent, "mention", "M", "admin", "no"},
+		{listed, "core", "B", "admin", "no"},
+	} {
+		var kind, tier, by, scored string
+		if err := pool.QueryRow(ctx, `SELECT kind, tier, added_by, CASE WHEN relevance_score IS NULL THEN 'no' ELSE 'yes' END FROM channels
+			WHERE id = $1 AND status = 'listed'`, w.id).Scan(&kind, &tier, &by, &scored); err != nil {
+			t.Fatal(err)
+		}
+		if kind != w.kind || tier != w.tier || by != w.by || scored != w.scored {
+			t.Errorf("%s: %s, tier %s, by %s, scored %s; want %+v", w.id, kind, tier, by, scored, w)
+		}
+	}
+	if n := count(t, pool, `SELECT count(*) FROM channels WHERE added_reason = 'list of November'`); n != 3 {
+		t.Errorf("%d channels keep the list's reason; want 3", n)
+	}
+}
+
+// Without the ranking, a channel of the owner's list is listed at its check.
+func TestEnlistWithoutRanking(t *testing.T) {
+	pool, r := rig(t)
+	ctx := context.Background()
+	if err := discovery.Enlist(ctx, pool, r.Sup, chNone, registry.Input{Input: chNone, Kind: registry.Mention, AddedBy: registry.ByAdmin}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Handlers()[queue.KindCandidate](ctx, queue.Job{Kind: queue.KindCandidate, EntityID: chNone}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND kind = 'mention' AND tier = 'M' AND added_by = 'admin' AND added_reason = 'on the owner''s list'`, chNone); n != 1 {
+		t.Error("the owner's channel is listed as the list has it")
+	}
+}
+
+// The owner's lists have a share of the places while any of them wait, best
+// first and without the minimum; a side with nobody ready leaves its places.
+func TestFollowOwnerShare(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		share       float64
+		owner, news int // waiting
+		order       string
+	}{
+		{"half", 0.5, 4, 4, "NONONONO"},
+		{"a third", 1.0 / 3, 3, 6, "NNONNONNO"},
+		{"a tenth", 0.1, 1, 10, "NNNNNNNNNON"}, // ten times 0.1 is a little under 1
+		{"most", 0.75, 6, 2, "NOOONOOO"},
+		{"all", 1, 3, 2, "OOONN"},
+		{"none while others wait", 0, 2, 3, "NNNOO"},
+		{"no new finds", 0.5, 3, 0, "OOO"},
+		{"no lists", 0.5, 0, 3, "NNN"},
+		{"lists run out", 0.5, 1, 4, "NONNN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := dbtest.New(t)
+			ctx := context.Background()
+			now := time.Now()
+			// The owner's have the highest score of all, then low ones under the
+			// minimum; two more new finds are under it as well, and wait.
+			for i := 0; i < tc.owner; i++ {
+				id := fmt.Sprintf("UCfakeOWNER%013d", i)
+				score := 0.95
+				if i > 0 {
+					score = 0.4 - float64(i)*0.01
+				}
+				waiting(t, pool, id, score, now)
+				do(t, pool, `UPDATE candidates SET list_kind = 'core', list_added_by = 'admin' WHERE channel_id = $1`, id)
+			}
+			for i := 0; i < tc.news; i++ {
+				waiting(t, pool, fmt.Sprintf("UCfakeFOUND%013d", i), 0.9-float64(i)*0.01, now)
+			}
+			waiting(t, pool, "UCfakeFOUND0000000000098", 0.49, now)
+			waiting(t, pool, "UCfakeFOUND0000000000099", 0.45, now)
+			got := ""
+			for i := 0; i < tc.owner+tc.news+1; i++ {
+				at := now.Add(time.Duration(i) * time.Hour)
+				f, err := discovery.Follow(ctx, pool, nil, discovery.Plan{PerDay: 24, Least: 0.5, OwnerShare: tc.share}, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if f.Followed == 1 {
+					got += map[int]string{0: "N", 1: "O"}[f.FromLists]
+				}
+			}
+			if got != tc.order {
+				t.Errorf("followed %s; want %s", got, tc.order)
+			}
+			// Best first within each side.
+			if n := count(t, pool, `SELECT count(*) FROM candidates a JOIN candidates b ON (a.list_kind IS NULL) = (b.list_kind IS NULL)
+				AND a.follow_score > b.follow_score AND a.followed_at > b.followed_at`); n != 0 {
+				t.Errorf("%d pairs were followed in the wrong order", n)
+			}
+		})
+	}
+}
+
+// A list that comes later makes up for one place, not for all those that
+// new finds took while it wasn't there.
+func TestFollowOwnerListComesLater(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Now()
+	hour := 0
+	got := ""
+	run := func(n int) {
+		t.Helper()
+		for ; n > 0; n-- {
+			hour++
+			f, err := discovery.Follow(ctx, pool, nil, discovery.Plan{PerDay: 24, Least: 0.5, OwnerShare: 0.5}, now.Add(time.Duration(hour)*time.Hour))
+			if err != nil || f.Followed != 1 {
+				t.Fatalf("%+v (err %v)", f, err)
+			}
+			got += map[int]string{0: "N", 1: "O"}[f.FromLists]
+		}
+	}
+	for i := 0; i < 8; i++ {
+		waiting(t, pool, fmt.Sprintf("UCfakeFOUND%013d", i), 0.9, now)
+	}
+	run(4)
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("UCfakeOWNER%013d", i)
+		waiting(t, pool, id, 0.4, now)
+		do(t, pool, `UPDATE candidates SET list_kind = 'core', list_added_by = 'admin' WHERE channel_id = $1`, id)
+	}
+	run(5)
+	if got != "NNNN"+"OONON" {
+		t.Errorf("followed %s; want NNNNOONON", got)
 	}
 }

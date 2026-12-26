@@ -1631,7 +1631,8 @@ one followed at once.
 | `discovery.ranked` | `false` | `true`: a check lists nothing; an accepted channel waits in the ranking |
 | `discovery.checksPerDay` | `0` | This many checks a day run ahead of older work (P1), spread over the day; at most 20,000 |
 | `discovery.followPerDay` | `0` | This many channels a day are followed, from the top of the ranking, spread over the day |
-| `discovery.followMinScore` | `0.5` | Channels with a lower follow score wait, however few are above it |
+| `discovery.followMinScore` | `0.5` | New finds with a lower follow score wait, however few are above it |
+| `discovery.ownerShare` | `0.5` | The share of the places for the owner's own lists, while any of them wait |
 
 The chart refuses the numbers without `ranked: true`.
 
@@ -1647,6 +1648,25 @@ The chart refuses the numbers without `ranked: true`.
   that wait are followed. Every waiting channel is checked again after 30 days, in spare time.
 - **How they are followed:** in tier C at most. The weekly scoring and a mention channel's move to full collection don't lift
   them above C. By hand (`ytcollect channels set`), or when a client watches one (§31), a channel goes up as before.
+- **The owner's own lists** (the owner's choice, 26 December: at least half of each day's number) can wait in the same
+  ranking instead of being listed at once:
+
+```bash
+ytcollect channels import -ranked -kind core -tier C -reason "list C" c.txt
+```
+
+```bash
+ytcollect channels import -ranked -kind mention -tier M -added-by discovery -reason "found in November" mention.txt
+```
+
+  - **Set `discovery.ranked: true` first.** Without it each channel is listed at its check, as the list has it.
+  - They are checked first, then followed best first, and **every one is followed in the end**: there is no minimum for them,
+    and a check that finds nothing about Iraq doesn't turn them down. Only a channel that no longer exists drops out.
+  - They get `ownerShare` of the places while any of them wait. A side with nobody ready leaves its places to the other.
+  - Each is followed as the list has it. One that discovery had found as a mention channel is followed in full when its check
+    says so (10%, §21); a mention channel the owner chose stays one.
+  - A channel already listed stays as it is. One that somebody unlisted is refused, with the reason under `ytcollect health`.
+  - Importing the same list without `-ranked` lists its channels at once, as before.
 - **Never followed:** a channel somebody unlisted, and an erased one.
 - **It pauses by itself** while more than 100 jobs at P0 to P2 are over 30 minutes late: what is already followed comes
   first. A pause isn't made up for: at most an hour's share follows at once.
@@ -1659,15 +1679,16 @@ The chart refuses the numbers without `ranked: true`.
 **What to watch:**
 
 - `yt_discovery_checked_24h{result}`: checks in the last 24 hours (`accepted`, `no_match`, `gone`, `listed`);
-- `yt_discovery_ranking{kind,score}`: channels waiting, by follow score in tenths;
-- `yt_discovery_followed_24h`: channels followed from the ranking in the last 24 hours;
+- `yt_discovery_ranking{list,kind,score}`: channels waiting, by follow score in tenths; `list` is `owner` or `found`;
+- `yt_discovery_owner_unchecked`: channels of the owner's lists that still wait for their check;
+- `yt_discovery_followed_24h{list}`: channels followed from the ranking in the last 24 hours;
 - `yt_discovery_late_jobs` and `yt_discovery_follow_paused`. Look at the first before switching following on: over 100, it
   would pause at once.
 
 **The top of the list,** before anything is followed (`ytcollect` isn't needed; read-only):
 
 ```sql
-SELECT round(follow_score::numeric, 2) AS score, title, subscribers, follow_kind, decision,
+SELECT round(follow_score::numeric, 2) AS score, list_kind IS NOT NULL AS owner, title, subscribers, follow_kind, decision,
        'https://www.youtube.com/channel/' || channel_id AS page
 FROM candidates WHERE status = 'checked' ORDER BY follow_score DESC, hits DESC, channel_id LIMIT 100;
 ```

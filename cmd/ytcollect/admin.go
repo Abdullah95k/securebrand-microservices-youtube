@@ -43,9 +43,10 @@ import (
 )
 
 const channelsUsage = `Usage:
-  ytcollect channels add [-kind core|mention] [-tier A|B|C|D|M] [-added-by admin|seed|discovery] [-reason TEXT] <@handle|URL|UC…>...
-  ytcollect channels import [-kind …] [-tier …] [-added-by …] [-reason TEXT] <file>   (one channel per line; # starts a comment)
+  ytcollect channels add [-kind core|mention] [-tier A|B|C|D|M] [-added-by admin|seed|discovery] [-ranked] [-reason TEXT] <@handle|URL|UC…>...
+  ytcollect channels import [-kind …] [-tier …] [-added-by …] [-ranked] [-reason TEXT] <file>   (one channel per line; # starts a comment)
       A channel already listed as core stays as it is when added or imported as mention (channels set moves it).
+      -ranked: not listed at once; they wait in discovery's ranking and are followed best first, in tier C at most (runbook §35).
   ytcollect channels list [-status listed|dormant|candidate|no_match|removed|all]
   ytcollect channels set -kind core|mention -tier A|B|C|D|M <UC…>
   ytcollect channels unlist [-reason TEXT] <UC…>
@@ -63,6 +64,8 @@ func channelsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 	reason := fs.String("reason", "", "why (kept with the channel)")
 	addedBy := fs.String("added-by", registry.ByAdmin, "who first found the channel: admin (you), seed or discovery; "+
 		"a mention channel discovery found moves to core once 10% of its uploads relate to Iraq")
+	ranked := fs.Bool("ranked", false, "import and add: don't list the channels at once; they wait in discovery's ranking and are followed best first, "+
+		"with a share of the places of their own (scheduler -follow-owner-share)")
 	status := fs.String("status", "listed", "which channels to list (all = every status)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -92,9 +95,13 @@ func channelsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 			return errors.New(channelsUsage)
 		}
 		for _, in := range inputs {
-			if err := registry.AddInput(ctx, pool, registry.Input{Input: in, Kind: *kind, Tier: t, AddedBy: *addedBy, Reason: *reason}); err != nil {
+			if err := registry.AddInput(ctx, pool, registry.Input{Input: in, Kind: *kind, Tier: t, AddedBy: *addedBy, Reason: *reason, Ranked: *ranked}); err != nil {
 				return fmt.Errorf("%s: %w", in, err)
 			}
+		}
+		if *ranked {
+			fmt.Fprintf(out, "%d channel(s) queued; a worker resolves them, and they wait in the ranking until they are followed.\n", len(inputs))
+			return nil
 		}
 		fmt.Fprintf(out, "%d channel(s) queued; a worker resolves and lists them (see \"ytcollect health\").\n", len(inputs))
 		return nil
@@ -261,6 +268,7 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	checksPerDay := fs.Int("candidate-checks-per-day", 0, "candidate checks a day that run ahead of older work, the most promising first (0: they wait for spare time)")
 	followPerDay := fs.Int("follow-per-day", 0, "channels a day to follow from the top of the ranking of all accepted ones (worker -rank-candidates); 0: none")
 	followMin := fs.Float64("follow-min-score", discovery.DefaultFollowMin, "the least follow score (0 to 1) that -follow-per-day follows")
+	ownerShare := fs.Float64("follow-owner-share", discovery.DefaultOwnerShare, "the share (0 to 1) of -follow-per-day for the owner's lists (channels import -ranked) while any of them wait, best first, without the minimum")
 	rawBudget := fs.Int("raw-scrub-budget", rawscrub.DefaultBudget, "most raw files the raw scrub reads every 10 minutes")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -276,6 +284,9 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	}
 	if *followMin < 0 || *followMin > 1 {
 		return fmt.Errorf("scheduler: -follow-min-score %v is not between 0 and 1", *followMin)
+	}
+	if *ownerShare < 0 || *ownerShare > 1 {
+		return fmt.Errorf("scheduler: -follow-owner-share %v is not between 0 and 1", *ownerShare)
 	}
 	var fb *fbdisc.Sender
 	if *fbURL != "" {
@@ -315,7 +326,7 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			return err
 		}},
 		{Name: "channel following", Every: time.Minute, Run: func() error {
-			return followRanking(ctx, pool, reg, log, *followPerDay, *followMin)
+			return followRanking(ctx, pool, reg, log, discovery.Plan{PerDay: *followPerDay, Least: *followMin, OwnerShare: *ownerShare})
 		}},
 		{Name: "partitions", Every: 24 * time.Hour, Run: func() error { return db.EnsurePartitions(ctx, pool, time.Now(), 3) }},
 		{Name: "rearm", Every: time.Hour, Run: func() error {
@@ -511,15 +522,15 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 
 // followRanking follows the next channels of the ranking and shows, whether
 // any are to be followed or not, if the work already taken on leaves room.
-func followRanking(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, log *slog.Logger, perDay int, least float64) error {
+func followRanking(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, log *slog.Logger, plan discovery.Plan) error {
 	var sup *privacy.Suppressor
-	if perDay > 0 {
+	if plan.PerDay > 0 {
 		var err error
 		if sup, err = suppressor(ctx, pool); err != nil {
 			return err
 		}
 	}
-	f, err := discovery.Follow(ctx, pool, sup, perDay, least, time.Now())
+	f, err := discovery.Follow(ctx, pool, sup, plan, time.Now())
 	if err != nil {
 		return err
 	}
@@ -530,7 +541,7 @@ func followRanking(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registr
 	reg.Set("yt_discovery_late_jobs", "Jobs at P0 to P2 overdue by more than 30 minutes, without images, commenters, discovery's checks and kinds switched off.", nil, float64(f.Late))
 	reg.Set("yt_discovery_follow_paused", "1 while following channels from the ranking pauses because too many jobs are late (yt_discovery_late_jobs).", nil, paused)
 	if f.Followed > 0 {
-		log.Info("channels followed from the ranking", "channels", f.Followed)
+		log.Info("channels followed from the ranking", "channels", f.Followed, "from_owner_lists", f.FromLists)
 	}
 	return nil
 }

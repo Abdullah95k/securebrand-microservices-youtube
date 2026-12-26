@@ -17,6 +17,7 @@
 package discovery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -778,6 +779,24 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	if d.List && d.Kind == registry.Core {
 		d.Tier = sc.Tier
 	}
+	// On the owner's list it is followed whatever the check says, as the list
+	// has it. One that discovery found as a mention channel is followed in
+	// full when the check says so (D-076); one the owner chose never moves.
+	addedBy := registry.ByDiscovery
+	var listKind, listBy, listReason *string
+	if err := r.Pool.QueryRow(ctx, `SELECT list_kind, list_added_by, list_reason FROM candidates WHERE channel_id = $1`, id).
+		Scan(&listKind, &listBy, &listReason); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, err
+	}
+	if listKind != nil {
+		addedBy = deref(listBy)
+		if !d.List || d.Kind != *listKind && (*listKind == registry.Core || addedBy != registry.ByDiscovery) {
+			d = Decision{List: true, Kind: *listKind, Tier: policy.M, Why: "on the owner's list"}
+			if d.Kind == registry.Core {
+				d.Tier = sc.Tier
+			}
+		}
+	}
 	if !d.List {
 		if err := r.decide(ctx, id, `UPDATE candidates SET status = 'no_match', checked_at = now(), decision = $2 WHERE channel_id = $1`,
 			id, d.Why); err != nil {
@@ -788,7 +807,7 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	if r.Ranked {
 		return r.wait(ctx, id, d, sc, ch.Channel.Title, subs)
 	}
-	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: registry.ByDiscovery, Reason: d.Why})
+	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: addedBy, Reason: cmp.Or(deref(listReason), d.Why)})
 	if err == nil {
 		_, err = r.Pool.Exec(ctx, `UPDATE channels SET relevance_score = $2, score = CASE WHEN kind = 'core' THEN $3::real END
 			WHERE id = $1 AND added_by = 'discovery'`, id, score, sc.Total)

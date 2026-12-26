@@ -50,6 +50,7 @@ type candidateRow struct {
 		Keyword     *string    `json:"keyword"`
 		VideoID     *string    `json:"video_id"`
 		PublishedAt *time.Time `json:"published_at"`
+		FoundAt     *time.Time `json:"found_at"`
 	} `json:"evidence"`
 }
 
@@ -125,7 +126,6 @@ func (b *builder) candidate() ([]Message, error) {
 			m.Source = discoveryv1.Source(v)
 		}
 	}
-	day := 86400
 	for _, e := range c.Evidence {
 		via := e.Engine + "_search"
 		if e.Engine == "trending" {
@@ -134,7 +134,7 @@ func (b *builder) candidate() ([]Message, error) {
 		ev := &discoveryv1.Evidence{Keyword: deref(e.Keyword), Via: via}
 		if (e.Engine == "web" || e.Engine == "hashtag" || e.Engine == "trending") && e.VideoID != nil {
 			ev.ContentId, ev.Url = postID(*e.VideoID), videoURL(*e.VideoID, "video")
-			ev.ContentTime = estimate(e.PublishedAt, &day, nil)
+			ev.ContentTime = estimate(e.PublishedAt, agoPrecision(e.PublishedAt, e.FoundAt), nil)
 		}
 		m.Evidence = append(m.Evidence, ev)
 	}

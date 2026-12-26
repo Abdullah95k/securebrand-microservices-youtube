@@ -1185,6 +1185,12 @@ nicknames, Kurdish, hashtags).
 - **Hashtag pages:** for a one-word term, yts also reads its hashtag page (`youtube.com/hashtag/<word>`, up to 3 pages,
   stopping at what it found before). Its hits are stored with engine `hashtag`; new channels become candidates (source
   `hashtag_search`, the contract's HASHTAG_PAGE). A failed hashtag page doesn't hold up the search.
+- **Dates of the videos found:** a list says "5 hours ago", "3 weeks ago" or "1 year ago". A listed channel's video goes out at
+  once with that date, as precise as the text (hour, day, week, month or year) and with the text in `displayed`; so do the videos
+  given as evidence in `discovery.candidate.v1`, without the text. The video's first reading, usually minutes later, brings the
+  exact date from the player or, when that gives none, the date on the page, to the day. Until 26 December every such date was
+  called precise to the day. A date is only ever replaced by a more precise one. The official API's date is stored as less precise
+  than any on the website, so the first reading replaces it.
 - **Extra spellings from a plain list,** one per line, `label<TAB>spelling` or `label<TAB>spelling<TAB>kind` (`|` also
   separates; lines starting with "# " are comments). A label names an existing keyword (case ignored), or a new searched
   keyword of that kind (`term` by default). Spellings are added, never removed, and stay when the keyword's own spellings are

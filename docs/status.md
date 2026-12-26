@@ -30,8 +30,14 @@ The current state of the YouTube collector, for the owner and the master session
     yts's own table; no contract or event change, no new setting, no extra request. Runbook §34.
   - **Dates: the exact ones are right, some first ones weren't (found by the portal, 26 December).** For 99.97% of 110,995
     videos the exact date and the date on the page are the same day. But for about 1 in 10 of the 32,725 videos whose first
-    date was given to the day, that first date was wrong, by up to 172 days. The cause isn't known yet; yts reads YouTube's list
-    texts correctly in every form tried. The portal corrects a date when a more precise one comes, never the other way round.
+    date was given to the day, that first date was wrong, by up to 172 days. The portal corrects a date when a more precise one
+    comes, never the other way round.
+    - **A cause found and fixed the same day (the master's yes for technical changes):** when a search, a hashtag page or the
+      trending page found a video of a listed channel, yts called its date precise to the day, though YouTube had said only
+      "3 weeks ago" or "1 year ago". Now the date goes out as precise as that text was, with the text. The same for the dates of
+      the videos given as evidence in `discovery.candidate.v1`. How much of the 1 in 10 this explains is being counted.
+    - **And a vague date no longer stays:** when YouTube's player gives no exact date, the date on the video's page now replaces
+      a less precise one. Before, the first estimate was kept. No migration, contract change or extra request. Runbook §25.
   - **The first full hour of `ea7e313`** (17:53 to 18:53 on 25 December, the master's counts): 18,398 video and 3,738 comment
     jobs, nothing refused, the pool's speed at 1, and nothing overdue at P0 to P2 except 9 jobs on three busy channels. The
     hour from 18:00 had 42,004 requests when it was counted at about 18:53, the most so far.

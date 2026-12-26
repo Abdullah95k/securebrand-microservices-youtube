@@ -77,6 +77,30 @@ func precision(at time.Time, seconds *int) (time.Time, contentv1.TimePrecision) 
 	}
 }
 
+// agoPrecision is the ± precision, in seconds, of a time that was read from
+// a list's text ("3 weeks ago") at seen. YouTube counts in the largest unit
+// that fits, so how long ago it was gives the unit.
+func agoPrecision(at, seen *time.Time) *int {
+	const day = 24 * time.Hour
+	unit := 365 * day
+	if at != nil && seen != nil {
+		switch ago := seen.Sub(*at); {
+		case ago < time.Hour:
+			unit = time.Minute
+		case ago < day:
+			unit = time.Hour
+		case ago < 7*day:
+			unit = day
+		case ago < 30*day:
+			unit = 7 * day
+		case ago < 365*day:
+			unit = 30 * day
+		}
+	}
+	s := int(unit / time.Second)
+	return &s
+}
+
 // estimate is a published time: when yts knows it, how precisely, and the
 // text shown. Nil when the time is unknown.
 func estimate(at *time.Time, seconds *int, displayed *string) *contentv1.Time {

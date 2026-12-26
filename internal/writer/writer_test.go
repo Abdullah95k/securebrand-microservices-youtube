@@ -205,25 +205,47 @@ func TestVideosRelevancePrecisionAndSuppression(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM video_snapshots WHERE video_id = 'fakeVIDw01'`); n != 2 {
 		t.Errorf("want 2 snapshots, got %d", n)
 	}
-	// The watch page's date line is used only when nothing else gives a
-	// date, and never for a stream that hasn't started.
+	// Without the player's date, the watch page's date line is used when it
+	// is more precise than the date known so far, and never for a stream
+	// that hasn't started.
 	line := r.now.Add(-20 * 24 * time.Hour)
-	est := ytparse.TimeEstimate{At: r.now.Add(-19 * 24 * time.Hour), Precision: 7 * 24 * time.Hour, OK: true}
+	est := func(days, precision time.Duration) ytparse.TimeEstimate {
+		return ytparse.TimeEstimate{At: r.now.Add(-days * 24 * time.Hour), Precision: precision, OK: true}
+	}
+	const day = 24 * time.Hour
 	for _, tc := range []struct {
 		id   string
 		kind ytparse.Kind
 		est  ytparse.TimeEstimate
 		prec int // -1: no date
-	}{{"fakeVIDd1", ytparse.KindShort, ytparse.TimeEstimate{}, 86400}, {"fakeVIDd2", ytparse.KindVideo, est, 7 * 86400},
-		{"fakeVIDd3", ytparse.KindUpcoming, ytparse.TimeEstimate{}, -1}} {
+		days int // how many days ago it is then
+	}{{"fakeVIDd1", ytparse.KindShort, ytparse.TimeEstimate{}, 86400, 20}, {"fakeVIDd2", ytparse.KindVideo, est(14, 7*day), 86400, 20},
+		{"fakeVIDd3", ytparse.KindUpcoming, ytparse.TimeEstimate{}, -1, 0}, {"fakeVIDd4", ytparse.KindVideo, est(18, day), 86400, 18},
+		{"fakeVIDd5", ytparse.KindVideo, est(18, time.Hour), 3600, 18}, {"fakeVIDd6", ytparse.KindUpcoming, est(14, 7*day), 7 * 86400, 14}} {
 		if _, err := r.w.Video(ctx, writer.Video{ID: tc.id, ChannelID: ch, ListingKind: tc.kind, PublishedEst: tc.est,
 			Watch: ytparse.WatchInfo{Title: "t", DateText: line.Format("Jan 2, 2006")}}); err != nil {
 			t.Fatal(err)
 		}
 		if n := r.count(t, `SELECT count(*) FROM videos WHERE id = $1 AND COALESCE(published_precision_s, -1) = $2
-			AND (published_at IS NULL) = ($2 = -1)`, tc.id, tc.prec); n != 1 {
-			t.Errorf("%s (%s): want precision %d (-1: no date)", tc.id, tc.kind, tc.prec)
+			AND (published_at IS NULL) = ($2 = -1)
+			AND COALESCE(abs(extract(epoch FROM $3::timestamptz - published_at) / 86400 - $4) < 0.6, $2 = -1)`,
+			tc.id, tc.prec, r.now, tc.days); n != 1 {
+			t.Errorf("%s (%s): want precision %d (-1: no date), %d days ago", tc.id, tc.kind, tc.prec, tc.days)
 		}
+	}
+	// A video that a search found "1 year ago" gets its page's date, also
+	// when the player gives none.
+	if _, err := r.w.ListedVia(ctx, ch, ytparse.VideoItem{VideoID: "fakeVIDd7", Title: "t", Published: est(365, 365*day)}, "web_search"); err != nil {
+		t.Fatal(err)
+	}
+	out, err = r.w.Video(ctx, writer.Video{ID: "fakeVIDd7", ChannelID: ch, ListingKind: ytparse.KindVideo, PublishedEst: est(365, 365*day),
+		Watch: ytparse.WatchInfo{Title: "t", DateText: r.now.Add(-600 * day).Format("Jan 2, 2006")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM videos WHERE id = 'fakeVIDd7' AND published_precision_s = 86400
+		AND abs(extract(epoch FROM $1::timestamptz - published_at) / 86400 - 600) < 0.6`, r.now); n != 1 || r.now.Sub(out.Published) < 599*day {
+		t.Errorf("the page's date must replace a date that can be a year off (%v)", out.Published)
 	}
 	// Erased videos are never written.
 	if err := r.sup.Add(ctx, r.pool, privacy.Video, "fakeVIDw02", "erasure request", nil); err != nil {

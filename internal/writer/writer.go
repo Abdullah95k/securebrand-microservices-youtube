@@ -462,13 +462,15 @@ func (w *Writer) Video(ctx context.Context, v Video) (VideoOutcome, error) {
 		published = &t
 		s := int(p / time.Second)
 		precision = &s
-	} else if v.PublishedEst.OK {
+	} else if v.PublishedEst.OK && !(dateLine.OK && dateLine.Precision < v.PublishedEst.Precision) {
 		published = &v.PublishedEst.At
 		s := int(v.PublishedEst.Precision / time.Second)
 		precision = &s
 	} else if dateLine.OK {
 		// A Short has no date in its channel's list. Without the player's,
-		// it had none at all, and counted as new at every reading.
+		// it had none at all, and counted as new at every reading. And a
+		// date from "1 year ago" can be months off: the page's date is
+		// better.
 		published = &dateLine.At
 		s := int(dateLine.Precision / time.Second)
 		precision = &s

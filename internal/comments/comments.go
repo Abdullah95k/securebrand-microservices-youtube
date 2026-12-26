@@ -41,6 +41,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/usage"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
@@ -109,6 +110,7 @@ type known struct {
 	replyCount int
 	published  bool
 	precision  int
+	deleted    bool
 }
 
 // video is the parent of a comment section: a video, or a community post
@@ -185,7 +187,7 @@ func (e *Engine) loadPost(ctx context.Context, id string) (video, bool, error) {
 
 func (e *Engine) loadKnown(ctx context.Context, v video) (map[string]*known, error) {
 	rows, err := e.Pool.Query(ctx, `SELECT id, text_hash, version, COALESCE(reply_count, 0), published_at IS NOT NULL,
-		COALESCE(published_precision_s, 2147483647) FROM comments WHERE parent_kind = $1 AND parent_id = $2`, v.kind, v.id)
+		COALESCE(published_precision_s, 2147483647), deleted_at IS NOT NULL FROM comments WHERE parent_kind = $1 AND parent_id = $2`, v.kind, v.id)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +196,7 @@ func (e *Engine) loadKnown(ctx context.Context, v video) (map[string]*known, err
 	for rows.Next() {
 		var id string
 		k := &known{}
-		if err := rows.Scan(&id, &k.hash, &k.version, &k.replyCount, &k.published, &k.precision); err != nil {
+		if err := rows.Scan(&id, &k.hash, &k.version, &k.replyCount, &k.published, &k.precision, &k.deleted); err != nil {
 			return nil, err
 		}
 		out[id] = k
@@ -213,6 +215,13 @@ type readResult struct {
 	pages     int
 	stored    int
 	newOnes   int
+
+	// For what a check costs and finds (checks.go).
+	noSection    bool  // the page has no comment section: comments are off
+	held         int   // comments yts held before, without the deleted ones
+	newReplies   int   // the replies in newOnes
+	pageRequests int64 // for the page that is read first
+	restRequests int64 // for everything after it
 }
 
 // read opens the comment section newest first and stores what it reads.
@@ -222,23 +231,35 @@ type readResult struct {
 // sweep (stopEarly false) reads every reply again.
 func (e *Engine) read(ctx context.Context, v video, stopEarly bool) (readResult, error) {
 	res := readResult{seen: map[string]bool{}}
+	meter := usage.From(ctx)
+	before := meter.Totals().Requests
 	sectionToken, displayed, prefer, err := e.open(ctx, v)
 	if err != nil {
 		return res, err
 	}
 	res.onPage = displayed
+	opened := meter.Totals().Requests
+	res.pageRequests = opened - before
+	err = e.readSection(ctx, v, stopEarly, &res, sectionToken, prefer)
+	res.restRequests = meter.Totals().Requests - opened
+	return res, err
+}
+
+// readSection is read after the page that holds the comment section.
+func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *readResult, sectionToken, prefer string) error {
+	displayed := res.onPage
 	if v.skipAt != nil && displayed.Exact && displayed.Min == *v.skipAt {
 		res.skipped = true
-		return res, nil
+		return nil
 	}
 	if sectionToken == "" {
-		res.complete = true // comments off, or none
+		res.complete, res.noSection = true, true // comments off, or none
 		res.displayed = displayed
-		return res, nil
+		return nil
 	}
 	first, err := e.Client.CallPrefer(ctx, innertube.Next, map[string]any{"continuation": sectionToken}, prefer)
 	if err != nil {
-		return res, err
+		return err
 	}
 	prefer = first.Proxy
 	head := ytparse.ParseComments(first.Data, e.now())
@@ -248,7 +269,12 @@ func (e *Engine) read(ctx context.Context, v video, stopEarly bool) (readResult,
 	}
 	knownIDs, err := e.loadKnown(ctx, v)
 	if err != nil {
-		return res, err
+		return err
+	}
+	for _, k := range knownIDs {
+		if !k.deleted {
+			res.held++
+		}
 	}
 	token := head.NewestFirstToken
 	pages := []ytparse.CommentsPage{}
@@ -260,12 +286,13 @@ func (e *Engine) read(ctx context.Context, v video, stopEarly bool) (readResult,
 	limit := e.cap()
 	for {
 		for _, p := range pages {
-			n, fresh, err := e.storePage(ctx, v, p, knownIDs, res.seen, prefer, !stopEarly)
+			n, fresh, replies, err := e.storePage(ctx, v, p, knownIDs, res.seen, prefer, !stopEarly)
 			if err != nil {
-				return res, err
+				return err
 			}
 			res.stored += n
 			res.newOnes += fresh
+			res.newReplies += replies
 			if stopEarly {
 				if allTopKnown(p, knownIDs, fresh) {
 					allKnownPages++
@@ -273,22 +300,22 @@ func (e *Engine) read(ctx context.Context, v video, stopEarly bool) (readResult,
 					allKnownPages = 0
 				}
 				if allKnownPages >= 2 { // the first all-known page plus one page of overlap
-					return res, nil
+					return nil
 				}
 			}
 			if len(res.seen) >= limit {
 				res.capped = true
-				return res, nil
+				return nil
 			}
 		}
 		pages = pages[:0]
 		if token == "" {
 			res.complete = true
-			return res, nil
+			return nil
 		}
 		r, err := e.Client.CallPrefer(ctx, innertube.Next, map[string]any{"continuation": token}, prefer)
 		if err != nil {
-			return res, err
+			return err
 		}
 		prefer = r.Proxy
 		res.pages++
@@ -347,9 +374,10 @@ func textHash(s string) []byte {
 }
 
 // storePage stores one page and, for threads whose reply count grew, their
-// replies. It returns how many comments it stored and how many were new.
+// replies. It returns how many comments it stored, how many were new, and
+// how many of the new ones were replies.
 func (e *Engine) storePage(ctx context.Context, v video, p ytparse.CommentsPage, knownIDs map[string]*known,
-	seen map[string]bool, prefer string, allReplies bool) (stored, fresh int, err error) {
+	seen map[string]bool, prefer string, allReplies bool) (stored, fresh, freshReplies int, err error) {
 	var all []ytparse.Comment
 	for _, c := range p.Comments {
 		if c.ID == "" {
@@ -364,7 +392,7 @@ func (e *Engine) storePage(ctx context.Context, v video, p ytparse.CommentsPage,
 		if tok != "" && c.ReplyCount > 0 && (allReplies || k == nil || int(c.ReplyCount) > k.replyCount) {
 			replies, err := e.readReplies(ctx, tok, prefer)
 			if err != nil {
-				return stored, fresh, err
+				return 0, 0, 0, err
 			}
 			for i := range replies {
 				if replies[i].ParentID == "" {
@@ -379,8 +407,7 @@ func (e *Engine) storePage(ctx context.Context, v video, p ytparse.CommentsPage,
 			e.markRepliesSeen(ctx, c.ID, seen)
 		}
 	}
-	n, f, err := e.store(ctx, v, all, knownIDs, seen)
-	return n, f, err
+	return e.store(ctx, v, all, knownIDs, seen)
 }
 
 func (e *Engine) markRepliesSeen(ctx context.Context, threadID string, seen map[string]bool) {
@@ -420,7 +447,7 @@ type accountWrite struct {
 
 // store writes comments, their versions and their authors, and their
 // events, in one transaction.
-func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, knownIDs map[string]*known, seen map[string]bool) (stored, fresh int, err error) {
+func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, knownIDs map[string]*known, seen map[string]bool) (stored, fresh, freshReplies int, err error) {
 	now := e.now()
 	b := &pgx.Batch{}
 	newAuthors := map[string]bool{}
@@ -471,6 +498,9 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 		k := knownIDs[c.ID]
 		if k == nil {
 			fresh++
+			if c.IsReply {
+				freshReplies++
+			}
 			knownIDs[c.ID] = &known{hash: h, version: 1, replyCount: int(c.ReplyCount)}
 			b.Queue(`INSERT INTO comments (id, parent_kind, parent_id, channel_id, thread_id, author_id, author_handle, author_name,
 					author_avatar_url, author_is_creator, author_badges, text, text_hash, published_at, published_precision_s,
@@ -543,7 +573,7 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 		b.Queue(a.sql, a.args...)
 	}
 	if b.Len() == 0 {
-		return stored, fresh, nil
+		return stored, fresh, freshReplies, nil
 	}
 	ev := outbox.New(ctx, now)
 	err = pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
@@ -557,22 +587,22 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 		return err
 	})
 	if err != nil {
-		return stored, fresh, fmt.Errorf("storing comments: %w", err)
+		return stored, fresh, freshReplies, fmt.Errorf("storing comments: %w", err)
 	}
 	for a := range newAuthors {
 		// Enrichment uses spare capacity only (P4); the job waits until then.
 		if _, err := queue.Ensure(ctx, e.Pool, queue.KindEnrich, a, "", queue.P4, now); err != nil {
-			return stored, fresh, err
+			return stored, fresh, freshReplies, err
 		}
 	}
 	// Every commenter's profile picture, once and again when it changes
 	// (the owner, D-097), also in spare time.
 	if e.Media {
 		if _, err := media.QueueAuthorAvatars(ctx, e.Pool, slices.Collect(maps.Keys(authors)), now); err != nil {
-			return stored, fresh, err
+			return stored, fresh, freshReplies, err
 		}
 	}
-	return stored, fresh, nil
+	return stored, fresh, freshReplies, nil
 }
 
 func nz(s string) *string {
@@ -616,13 +646,12 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	first := !v.everRead
 	age := e.age(v)
-	counted := v.tier == policy.A && age < policy.HotCommentsFor
 	var last *lastCount
-	if counted && !first {
+	if !first {
 		if last, err = e.lastCount(ctx, v.id); err != nil {
 			return time.Time{}, err
 		}
-		if last != nil && e.SkipByCount && v.hot && e.now().Sub(last.at) < countTrust {
+		if last != nil && e.SkipByCount && v.hot && e.counted(v) && e.now().Sub(last.at) < countTrust {
 			v.skipAt = &last.count
 		}
 	}
@@ -640,10 +669,8 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	if counted {
-		if err := e.keepCount(ctx, v.id, last, res); err != nil {
-			return time.Time{}, err
-		}
+	if err := e.keepCount(ctx, v, first, last, res); err != nil {
+		return time.Time{}, err
 	}
 	if first {
 		// The first full sweep at the plan's age (7 or 30 days).
@@ -697,47 +724,6 @@ func (e *Engine) nextScan(ctx context.Context, j queue.Job, v video, age time.Du
 // stand for "nothing new": a comment deleted and one added leave the count
 // as it was, so a full scan still comes at least this often.
 const countTrust = 4 * time.Hour
-
-// lastCount is the comment count a video's page showed at its last full
-// scan.
-type lastCount struct {
-	count int64
-	at    time.Time
-}
-
-func (e *Engine) lastCount(ctx context.Context, videoID string) (*lastCount, error) {
-	var l lastCount
-	err := e.Pool.QueryRow(ctx, `SELECT count, read_at FROM comment_counts WHERE video_id = $1`, videoID).Scan(&l.count, &l.at)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	return &l, err
-}
-
-// keepCount keeps the count a full scan's page showed, when it is exact
-// (large ones are rounded), and measures whether it can be trusted: a count
-// that stayed the same while the scan found new comments lags behind them.
-func (e *Engine) keepCount(ctx context.Context, videoID string, last *lastCount, res readResult) error {
-	if !res.onPage.OK || !res.onPage.Exact {
-		_, err := e.Pool.Exec(ctx, `DELETE FROM comment_counts WHERE video_id = $1`, videoID)
-		return err
-	}
-	if last != nil && e.Metrics != nil {
-		count, found := "same", "no"
-		if res.onPage.Min != last.count {
-			count = "changed"
-		}
-		if res.newOnes > 0 {
-			found = "yes"
-		}
-		e.Metrics.Add("yt_comment_count_checks_total",
-			"Full comment scans of tier A videos under 3 days old: whether YouTube's comment count changed since the last one, and whether new comments were found",
-			map[string]string{"count": count, "new": found}, 1)
-	}
-	_, err := e.Pool.Exec(ctx, `INSERT INTO comment_counts (video_id, count, read_at) VALUES ($1, $2, $3)
-		ON CONFLICT (video_id) DO UPDATE SET count = EXCLUDED.count, read_at = EXCLUDED.read_at`, videoID, res.onPage.Min, e.now())
-	return err
-}
 
 // sweep reads everything and counts known comments that were not found.
 func (e *Engine) sweep(ctx context.Context, j queue.Job) (time.Time, error) {

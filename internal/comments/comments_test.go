@@ -534,10 +534,25 @@ func TestUnchangedCommentCountSkipsTheScan(t *testing.T) {
 		t.Errorf("%d requests on a rounded count; want a full scan each time", n)
 	}
 
-	// Off (the default): never skipped.
-	r.eng.SkipByCount = false
+	// From its third day on a video is never skipped, though its count is
+	// kept like any other's.
 	r.serve(cs)
 	scan()
+	if _, err := r.pool.Exec(context.Background(), `UPDATE videos SET published_at = $2 WHERE id = $1`, vid, clock.Add(-73*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := scan(); n < 2 || r.count(t, `SELECT count(*) FROM comment_counts`) != 1 {
+		t.Errorf("%d request for a video over 3 days old; want a full scan", n)
+	}
+	if _, err := r.pool.Exec(context.Background(), `UPDATE videos SET published_at = $2 WHERE id = $1`, vid, clock.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := scan(); n != 1 {
+		t.Errorf("%d requests for the same video when it is new; want 1", n)
+	}
+
+	// Off (the default): never skipped.
+	r.eng.SkipByCount = false
 	if n := scan(); n < 2 {
 		t.Errorf("%d request with skipping off", n)
 	}

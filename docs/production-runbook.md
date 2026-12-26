@@ -1552,3 +1552,59 @@ ON CONFLICT (kind, entity_id) DO NOTHING;
 **What this doesn't change:** in a channel collected only for what matches, a new upload is opened when its title or its
 description in the feed matches, or when a search finds it. Its tags can't be seen before it is opened, so one that matches only
 by its tags is noted and not collected, unless a search finds it.
+
+## 34. How many comment checks find nothing new
+
+A check of a video's comments opens the video's page first, and that page shows YouTube's comment count. It then reads the
+comment section, usually 3 requests more. Since the release with migration `0041` every such check is counted by what the count
+said and by what the check then found. **It only counts:** every check still reads what it read before. Whether a check may stop
+at the page when nothing changed is the owner's decision, with these numbers.
+
+**What the page's count said, and what the check found,** in the last 24 hours:
+
+```
+sum by (tier, age, count, new) (increase(yt_comment_checks_total[24h]))
+```
+
+- `age` is the video's, by the steps of the check's interval: `0-2d`, `2-7d`, `7-30d`, `30d+`; `no_date` for one without a date.
+- `new`: `comments` (at least one new comment), `replies` (only replies were new) or `no`. New means that yts didn't hold it.
+- `count`:
+  - `same`: the exact count of the last check. `none`: no count on the page, and yts holds no comment of the video. With
+    `new="no"` the check could have stopped at the page; with anything else, stopping would have delayed what it found.
+  - `changed`: another count. With `new="no"`, a comment was deleted, or the new one is a reply that a check doesn't reach: it
+    reads replies only in the threads of its first pages.
+  - `gone`: no count, although yts holds comments of the video. `rounded` ("1.2K"): says nothing. `unknown`: no exact count from
+    an earlier check to compare with, as at every video's first check after the release. `off`: comments are switched off, and
+    the check ends at the page by itself.
+  - `first` and `first_none`: a video's first reading, with a count on the page and without.
+
+The full re-reads at 7 and 30 days (job kind `sweep`) aren't counted here, nor are community posts.
+
+**The requests that stopping would save,** beside all requests of these checks (`part="page"` is the page, `rest` everything
+after it):
+
+```
+sum by (tier, age, count) (increase(yt_comment_check_requests_total{part="rest"}[24h]))
+```
+
+**How much stopping would have delayed,** comments and replies apart:
+
+```
+sum by (tier, age, count, kind) (increase(yt_comment_check_new_total{count=~"same|none"}[24h]))
+```
+
+**And for how long:** for each check that found something new under an unchanged count, whether the count had moved at the
+video's next check. `next="changed"`: a check that stops would have found it one check later. `next="same"`: not even then, so
+only a later check or a full re-read would. `other`: the next count was rounded, or comments were switched off.
+
+```
+sum by (tier, age, new, next) (yt_comment_count_late_total)
+```
+
+This one has no `increase`: Prometheus leaves out the first value of a new series, and these are rare. It counts from the
+worker's last start.
+
+**When to read them:** after a day for tier A, two for tier B. A video over 30 days old is checked once a month, so `30d+` says
+`unknown` for the first month. The counters start again at 0 when the worker restarts, and name no channel or video. The counts
+themselves are in `comment_counts`, one row per video (0 when the page showed none), which no event carries.
+`yt_comment_count_checks_total` (§31) goes on as before.

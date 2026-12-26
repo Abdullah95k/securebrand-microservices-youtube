@@ -1635,8 +1635,9 @@ one followed at once.
 
 The chart refuses the numbers without `ranked: true`.
 
-- **What is checked first:** channels never checked, then analysis's order (high first, low last; §30), then those found
-  most often. A check takes about 3 requests: 480 a day are 60 an hour, 4,800 are 600, 20,000 are 2,500. Checks that wait at
+- **What is checked first:** handles and links that still have to be resolved to a channel (job `handin`, §23 and §24;
+  197 waited on 26 December), then channels never checked, in analysis's order (high first, low last; §30), those found
+  most often first. A check takes about 3 requests: 480 a day are 60 an hour, 4,800 are 600, 20,000 are 2,500. Checks that wait at
   P1 count, at most an hour's worth, so they never pile up there. About 12,800 new channels are found a day (26 December).
 - **The place in the ranking** (follow score, 0 to 1): the channel score (§28) times its relevance to Iraq (§28's relevance
   part). The channel score alone is mostly size. With uploads every week:

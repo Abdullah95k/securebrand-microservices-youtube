@@ -527,7 +527,7 @@ func followRanking(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registr
 	if f.Paused {
 		paused = 1
 	}
-	reg.Set("yt_discovery_late_jobs", "Jobs at P0 to P2 overdue by more than 30 minutes, without images, commenters, candidate checks and kinds switched off.", nil, float64(f.Late))
+	reg.Set("yt_discovery_late_jobs", "Jobs at P0 to P2 overdue by more than 30 minutes, without images, commenters, discovery's checks and kinds switched off.", nil, float64(f.Late))
 	reg.Set("yt_discovery_follow_paused", "1 while following channels from the ranking pauses because too many jobs are late (yt_discovery_late_jobs).", nil, paused)
 	if f.Followed > 0 {
 		log.Info("channels followed from the ranking", "channels", f.Followed)

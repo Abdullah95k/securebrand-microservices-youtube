@@ -100,9 +100,10 @@ const (
 )
 
 // PaceChecks moves the next candidate checks to P1, perDay of them a day:
-// new candidates before ones checked before, then analysis's order (high
-// first, low last), then those found most often. It returns how many it
-// moved. Checks that wait at P1 count against an hour's worth, so they
+// handles and addresses that still have to be resolved to a channel (job
+// handin, a few dozen a day), then new candidates before ones checked
+// before, in analysis's order (high first, low last), those found most often
+// first. It returns how many it moved. Checks that wait at P1 count against an hour's worth, so they
 // never pile up there while P0 and P1 are full. A check whose next turn is
 // in the future goes back to P3: its next run is a repeat, in spare time.
 // 0 changes nothing.
@@ -112,12 +113,12 @@ func PaceChecks(ctx context.Context, pool *pgxpool.Pool, perDay int, now time.Ti
 	}
 	moved := 0
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE schedule SET priority = 3 WHERE kind = 'candidate' AND priority < 3 AND due_at > $1
+		if _, err := tx.Exec(ctx, `UPDATE schedule SET priority = 3 WHERE kind IN ('candidate', 'handin') AND priority < 3 AND due_at > $1
 			AND (lease_until IS NULL OR lease_until < $1)`, now); err != nil {
 			return err
 		}
 		var waiting int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM schedule WHERE kind = 'candidate' AND priority < 3 AND dead_at IS NULL`).
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM schedule WHERE kind IN ('candidate', 'handin') AND priority < 3 AND dead_at IS NULL`).
 			Scan(&waiting); err != nil {
 			return err
 		}
@@ -126,11 +127,12 @@ func PaceChecks(ctx context.Context, pool *pgxpool.Pool, perDay int, now time.Ti
 			return err
 		}
 		if n := min(int(p.Carry), int(math.Ceil(hourly(perDay)))-waiting); n > 0 {
-			tag, err := tx.Exec(ctx, `UPDATE schedule SET priority = 1 WHERE kind = 'candidate' AND entity_id IN (
-				SELECT s.entity_id FROM schedule s JOIN candidates c ON c.channel_id = s.entity_id
-				WHERE s.kind = 'candidate' AND s.priority = 3 AND s.due_at <= $2 AND s.dead_at IS NULL
+			tag, err := tx.Exec(ctx, `UPDATE schedule SET priority = 1 WHERE (kind, entity_id) IN (
+				SELECT s.kind, s.entity_id FROM schedule s
+				LEFT JOIN candidates c ON s.kind = 'candidate' AND c.channel_id = s.entity_id
+				WHERE s.kind IN ('candidate', 'handin') AND s.priority = 3 AND s.due_at <= $2 AND s.dead_at IS NULL
 				  AND (s.lease_until IS NULL OR s.lease_until < $2)
-				ORDER BY c.status <> 'new', s.tier_rank, c.hits DESC, c.first_found, c.channel_id LIMIT $1)`, n, now)
+				ORDER BY s.kind <> 'handin', c.status <> 'new', s.tier_rank, c.hits DESC NULLS LAST, c.first_found, s.entity_id LIMIT $1)`, n, now)
 			if err != nil {
 				return err
 			}
@@ -271,13 +273,13 @@ const listedElsewhere = `UPDATE candidates SET decision = CASE WHEN status = 'ch
 
 // late counts the jobs at P0 to P2 that are overdue by more than lateAfter,
 // without the kinds whose jobs may wait on purpose: images, commenters'
-// profiles, candidate checks and kinds switched off.
+// profiles, candidate checks (with their handles) and kinds switched off.
 func late(ctx context.Context, q db.Querier, now time.Time) (int, error) {
 	off, err := worker.LoadSwitches(ctx, q)
 	if err != nil {
 		return 0, err
 	}
-	skip := []string{queue.KindMedia, queue.KindEnrich, queue.KindCandidate}
+	skip := []string{queue.KindMedia, queue.KindEnrich, queue.KindCandidate, queue.KindHandIn}
 	for k, v := range off {
 		if v {
 			skip = append(skip, k)

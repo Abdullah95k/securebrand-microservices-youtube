@@ -255,6 +255,7 @@ func TestFollowPausesWhileWorkIsLate(t *testing.T) {
 	jobs("comments", "older", 500, 3, now.Add(-24*time.Hour))
 	jobs("media", "image", 500, 1, now.Add(-24*time.Hour))
 	jobs("candidate", "UCfakelate", 500, 1, now.Add(-24*time.Hour))
+	jobs("handin", "@fakelate", 500, 1, now.Add(-24*time.Hour))
 	jobs("playlists", "off", 500, 2, now.Add(-24*time.Hour))
 	jobs("video", "running", 200, 2, now.Add(-time.Hour))
 	do(t, pool, `UPDATE schedule SET lease_until = $1 WHERE entity_id LIKE 'running%'`, now.Add(time.Minute))
@@ -291,6 +292,8 @@ func TestPaceChecks(t *testing.T) {
 		}
 		do(t, pool, `INSERT INTO schedule (kind, entity_id, channel_id, priority, due_at) VALUES ('candidate', $1, $1, $2, $3)`, id, prio, at)
 	}
+	// A handle waits to be resolved: it goes first, once it is due.
+	do(t, pool, `INSERT INTO schedule (kind, entity_id, priority, due_at) VALUES ('handin', '@fakepacehandle', 3, $1)`, now.Add(150*time.Minute))
 	add("UCfakePaceLow", 90, "new", "low", 3, due)
 	add("UCfakePaceOnce", 1, "new", "", 3, due)
 	add("UCfakePaceOften", 7, "new", "", 3, due)
@@ -338,9 +341,16 @@ func TestPaceChecks(t *testing.T) {
 	// They ran. An hour's worth goes on, not all that was missed.
 	do(t, pool, `DELETE FROM schedule WHERE priority = 1`)
 	run(now.Add(3*time.Hour), 48, 2)
-	front("Once", "Low")
+	front("Once")
+	if n := count(t, pool, `SELECT count(*) FROM schedule WHERE kind = 'handin' AND priority = 1`); n != 1 {
+		t.Error("the handle that is due now goes before the checks, within the same number")
+	}
+	run(now.Add(3*time.Hour+31*time.Minute), 48, 0) // the handle counts among those that wait at the front
 	do(t, pool, `DELETE FROM schedule WHERE priority = 1`)
-	run(now.Add(4*time.Hour), 48, 1) // then the repeats that are due
+	run(now.Add(3*time.Hour+40*time.Minute), 48, 1)
+	front("Low")
+	do(t, pool, `DELETE FROM schedule WHERE priority = 1`)
+	run(now.Add(5*time.Hour), 48, 1) // then the repeats that are due
 	front("Again")
 	if n := count(t, pool, `SELECT count(*) FROM schedule WHERE priority = 3`); n != 2 {
 		t.Errorf("%d checks at P3; want the two that aren't due", n)

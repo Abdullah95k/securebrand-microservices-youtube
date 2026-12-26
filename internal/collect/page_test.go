@@ -475,6 +475,43 @@ func TestCommentPageCompare(t *testing.T) {
 	r.wantMetric(t, `yt_comment_page_numbers_total{result="usable",type="comments_off"} 1`)
 }
 
+// A channel's feed leaves readings too, of its latest videos: YouTube's feed
+// numbers, which can be hours old. The page is compared with the video's
+// own last reading, and not at all when only the feed's is recent. And one
+// from the feed doesn't make the video's first reading a later one.
+func TestCommentPageIsNotComparedWithTheFeed(t *testing.T) {
+	r := newPageRig(t, collect.PagesCompare)
+	r.published(t, 5*24*time.Hour)
+	feed := func(ago time.Duration) {
+		t.Helper()
+		r.exec(t, `INSERT INTO video_snapshots (video_id, taken_at, views, likes_min) VALUES ($1, now() - make_interval(secs => $2), 300, 9)`,
+			pageVid, ago.Seconds())
+	}
+	feed(time.Hour)
+	r.check(t, queue.KindVideo)
+	r.check(t, queue.KindComments)
+	if c := compared(r.metrics(t)); c != "" {
+		t.Errorf("a first reading was compared:\n%s", c)
+	}
+	r.check(t, queue.KindVideo)
+	r.pass(t, time.Minute)
+	feed(10 * time.Second)
+	r.check(t, queue.KindComments)
+	want := ""
+	for _, f := range []string{"comments", "likes", "views"} {
+		want += fmt.Sprintf("yt_comment_page_compare_total{field=%q,gap=\"0-2m\",result=\"same\",type=\"video\"} 1\n", f)
+	}
+	if c := compared(r.metrics(t)); c != strings.TrimSpace(want) {
+		t.Errorf("counted\n%s\nwant\n%s", c, want)
+	}
+	r.pass(t, 30*time.Minute)
+	feed(time.Minute)
+	r.check(t, queue.KindComments)
+	if c := compared(r.metrics(t)); c != strings.TrimSpace(want) {
+		t.Errorf("compared with the feed's numbers:\n%s", c)
+	}
+}
+
 func compared(metrics string) string {
 	var out []string
 	for _, l := range strings.Split(metrics, "\n") {

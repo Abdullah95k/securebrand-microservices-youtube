@@ -1432,9 +1432,10 @@ refresh asks YouTube for again. `worker.commentPageNumbers` says what is done wi
 numbers from the page the comment check already opens, in compare mode first"):
 
 - **`off`** (the default): nothing.
-- **`compare`** (the production values): the page's numbers are compared with the video's last reading, when that is at most 10
-  minutes old, and the result is counted. No extra request, and nothing stored or scheduled changes. A video's first reading is
-  left out: its views come from the player.
+- **`compare`** (the production values): the page's numbers are compared with the video's own last reading, when that is at most
+  10 minutes old, and the result is counted. No extra request, and nothing stored or scheduled changes. A video's first reading
+  is left out: its views come from the player. So are the numbers the channel's feed gives, which can lag (`36f99d7` still
+  compared with those: its `yt_comment_page_compare_total` says nothing about new videos).
 - **`on`**: the page is stored as a reading of the video, exactly as its own refresh stores it, and that refresh then comes an
   interval later. Comment checks and full re-reads (sweeps) both do it. Its events look the same (crawl mode `REFRESH`); only
   their job ID names the comment check.
@@ -1527,7 +1528,9 @@ FROM lost GROUP BY 1 ORDER BY 1;
   YouTube, so never read again.
 - `text_changed_since`: an edit may have ended the mark, rightly.
 
-Run it again a week after the fix is live: `lost_by_tags` should be close to `removed`.
+Run it again a week after the fix is live: `lost_by_tags` should be close to `removed`. **At 04:33 on 26 December** (Iraq time),
+five minutes after the fix went live, the master counted 7,097, all in channels collected in full: 7,009 due back within a day,
+83 within 8 days, 5 removed, and none without a reading.
 
 **If `no_reading_left` isn't 0:** those are in channels collected only for what matches, where losing the mark also ended the
 video's own readings. This gives each of them one reading (one request each); the ones that match go on as before:

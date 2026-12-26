@@ -1190,7 +1190,8 @@ nicknames, Kurdish, hashtags).
   given as evidence in `discovery.candidate.v1`, without the text. The video's first reading, usually minutes later, brings the
   exact date from the player or, when that gives none, the date on the page, to the day. Until 26 December every such date was
   called precise to the day. A date is only ever replaced by a more precise one. The official API's date is stored as less precise
-  than any on the website, so the first reading replaces it.
+  than any on the website, so the first reading replaces it. Migration `0042` gives the videos stored before that day the
+  precision their text had and brings their next reading forward: from an hour after it ran, spread over 12 hours.
 - **Extra spellings from a plain list,** one per line, `label<TAB>spelling` or `label<TAB>spelling<TAB>kind` (`|` also
   separates; lines starting with "# " are comments). A label names an existing keyword (case ignored), or a new searched
   keyword of that kind (`term` by default). Spellings are added, never removed, and stay when the keyword's own spellings are

@@ -179,6 +179,11 @@ api:
   # A first look at the channels that wait for their check, 50 for one unit:
   # it sets the order of the checks. Needs discovery.checksPerDay above 0.
   firstLook: false
+  # Videos' numbers over the API before their comment checks, 50 for one unit
+  # (about 3,000 a day): "compare" counts whether the API's comment count
+  # would have told what each check then finds. Every check still runs, and
+  # none of the numbers become a reading. "off": no call.
+  commentCounts: "off"
 
 # Maintenance: partitions, missing jobs, metrics, capacity, archive,
 # webhooks. One replica (no leader election yet, fix 15).

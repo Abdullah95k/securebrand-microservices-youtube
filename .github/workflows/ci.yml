@@ -233,12 +233,12 @@ jobs:
           for a in rank-candidates=true candidate-checks-per-day=20000 follow-per-day=200 follow-min-score=0.6 follow-owner-share=1; do
             grep -q -- "-$a\$" out/ranked.txt || { echo "discovery's values didn't become -$a"; exit 1; }
           done
-          for a in api-units-per-day=9500 api-first-look=false; do
+          for a in api-units-per-day=9500 api-first-look=false api-comment-counts=off; do
             grep -q -- "-$a\$" out/production.yaml || { echo "the API beside the website must be off by default (-$a)"; exit 1; }
           done
           helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set discovery.ranked=true \
-            --set discovery.checksPerDay=480 --set api.firstLook=true --set api.unitsPerDay=900 > out/api.txt
-          for a in api-units-per-day=900 api-first-look=true; do
+            --set discovery.checksPerDay=480 --set api.firstLook=true --set api.unitsPerDay=900 --set api.commentCounts=compare > out/api.txt
+          for a in api-units-per-day=900 api-first-look=true api-comment-counts=compare; do
             grep -q -- "-$a\$" out/api.txt || { echo "the API's values didn't become -$a"; exit 1; }
           done
           grep -q -- '-avatar-workers=0$' out/scheduler-paused.yaml || { echo "worker.avatarWorkers must be 0 by default"; exit 1; }
@@ -272,6 +272,8 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set discovery.ownerShare=1.5
           refuses --set image.repository=registry.invalid/yts --set api.firstLook=true
           refuses --set image.repository=registry.invalid/yts --set api.unitsPerDay=-1
+          refuses --set image.repository=registry.invalid/yts --set api.commentCounts=on
+          refuses --set image.repository=registry.invalid/yts --set api.commentCounts=compare --set api.unitsPerDay=0
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.checksPerDay=480 --set api.firstLook=true --set api.unitsPerDay=0
           refuses --set image.repository=registry.invalid/yts --set storage.raw.enabled=true --set storage.raw.fromPlatformCredentials=false
           refuses --set image.repository=registry.invalid/yts --set websub.enabled=true

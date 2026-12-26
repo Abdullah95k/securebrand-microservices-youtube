@@ -309,16 +309,24 @@ func TestExpireAPIData(t *testing.T) {
 	exec(`UPDATE candidates SET look_score = 0.7, looked_at = CASE channel_id WHEN 'UCfakeCandWeb000000000001' THEN $1::timestamptz ELSE $2 END
 		WHERE channel_id IN ('UCfakeCandWeb000000000001', 'UCfakeCandNew000000000001')`, old, recent)
 
+	// A video's numbers for its comment checks: old and recent.
+	exec(`INSERT INTO channels (id, status) VALUES ('UCfakeCounts0000000000001', 'listed') ON CONFLICT DO NOTHING`)
+	exec(`INSERT INTO videos (id, channel_id, kind) VALUES ('fakeCNTold1', 'UCfakeCounts0000000000001', 'video'), ('fakeCNTnew1', 'UCfakeCounts0000000000001', 'video')`)
+	exec(`INSERT INTO api_counts (video_id, count, read_at) VALUES ('fakeCNTold1', 5, $1), ('fakeCNTnew1', 5, $2)`, old, recent)
+
 	e, err := discovery.ExpireAPIData(ctx, pool, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e != (discovery.APIExpiry{Hits: 1, Videos: 1, Candidates: 1, Prioritised: 1, Looks: 1}) {
-		t.Errorf("expiry %+v; want 1 hit, 1 video, 1 candidate removed, 1 moved up, 1 first look cleared", e)
+	if e != (discovery.APIExpiry{Hits: 1, Videos: 1, Candidates: 1, Prioritised: 1, Looks: 1, Counts: 1}) {
+		t.Errorf("expiry %+v; want 1 hit, 1 video, 1 candidate removed, 1 moved up, 1 first look cleared, 1 video's numbers deleted", e)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id = 'UCfakeCandWeb000000000001' AND looked_at IS NULL AND look_score IS NULL`) +
 		count(t, pool, `SELECT count(*) FROM candidates WHERE look_score IS NOT NULL AND looked_at IS NOT NULL`); n != 2 {
 		t.Error("the old first look must be cleared, the recent one kept")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM api_counts WHERE video_id = 'fakeCNTnew1'`); n != 1 {
+		t.Error("the recent numbers must stay")
 	}
 	title := func(id string) *string {
 		var s *string

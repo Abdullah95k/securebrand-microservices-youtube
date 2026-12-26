@@ -21,6 +21,14 @@
 {{- if not (has $pages (list "off" "compare" "on")) -}}
 {{- fail (printf "worker.commentPageNumbers must be off, compare or on, not %q" $pages) -}}
 {{- end }}
+{{- $counts := toString .Values.api.commentCounts -}}
+{{- $counts = get (dict "false" "off") $counts | default $counts -}}
+{{- if not (has $counts (list "off" "compare")) -}}
+{{- fail (printf "api.commentCounts must be off or compare, not %q" $counts) -}}
+{{- end }}
+{{- if and (eq $counts "compare") (lt (int .Values.api.unitsPerDay) 1) -}}
+{{- fail "api.commentCounts needs api.unitsPerDay above 0" -}}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -65,6 +73,7 @@ spec:
             - -rank-candidates={{ .Values.discovery.ranked }}
             - -api-units-per-day={{ int .Values.api.unitsPerDay }}
             - -api-first-look={{ .Values.api.firstLook }}
+            - -api-comment-counts={{ $counts }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}

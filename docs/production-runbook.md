@@ -1719,9 +1719,48 @@ limit for them; the hourly most-popular chart takes about 100 of the rest. When 
 - A channel without a first look has its place in the middle (0.25): behind those that name Iraq as their country.
 - The score and its time are all that is stored. They are in no event, and are cleared after 30 days.
 
+**Comment counts** (`api.commentCounts: compare`; it needs the key):
+
+- Every 2 minutes the job `counts` (entity `comments`, P1) asks for the views, likes and comment counts of the videos whose
+  comment checks come in the next 4 minutes, 50 for one unit. With a backlog, those of the 1,000 checks that the queue takes
+  next. About 3,000 units a day for the checks of 26 December. A video's first reading and spare-time work are left out.
+- **It only compares.** Every check runs as before. The numbers are in the table `api_counts`, one row per video, in no event;
+  they are no reading of the video, and are deleted 30 days after the last time they were read.
+- It answers one question: could a check be left out when the API's count is the one of the check before? That would save all
+  of its requests, where stopping at the page (§34) saves about 3 of 4. **Leaving checks out isn't built, and is the owner's
+  decision.**
+
+What the API's count said, and what the check then found:
+
+```
+sum by (tier, age, count, new) (increase(yt_api_comment_checks_total[24h]))
+```
+
+`age` and `new` are those of §34. `count`: `same` or `changed` against the API's count at the last check, `unknown` without one
+from before, `absent` when the API gives none (comments off, or the video is gone), `unasked` when it wasn't asked in the 15
+minutes before. `same` with `new="no"` is a check that could have been left out; `same` with anything else would have been late.
+The requests of those checks, all together:
+
+```
+sum by (tier, age, count) (increase(yt_api_comment_check_requests_total[24h]))
+```
+
+And for how long it would have been late: whether the API's count had moved by the next check (no `increase`, as in §34):
+
+```
+sum by (tier, age, new, next) (yt_api_comment_count_late_total)
+```
+
+Are the API's numbers those of the website? Beside the page that the check opened minutes later, with the results of §32:
+
+```
+sum by (field, gap, result) (increase(yt_api_numbers_compare_total[24h]))
+```
+
 **The backup.** When the units are used up, or Google refuses (the key, the quota, too many calls), no call is made for an hour,
 or until the next quota day. The checks go on over the website in the order they have. Two alerts say so: `APIUnitsUsedUp`,
-`APIRefused`. A fault on Google's side is tried again after 10 minutes.
+`APIRefused`. A fault on Google's side is tried again after 10 minutes. Without numbers from the API, comment checks run as
+always.
 
 **What to watch:**
 
@@ -1744,4 +1783,5 @@ FROM candidates WHERE look_score IS NOT NULL AND checked_at > looked_at GROUP BY
 SELECT day, used, cap, refused_until, refused_reason FROM api_units ORDER BY day DESC LIMIT 3;
 ```
 
-**To stop,** set `api.firstLook: false`: the job goes at its next run, and the order of what was looked at stays.
+**To stop,** set `api.firstLook: false` or `api.commentCounts: off`: the job goes at its next run. The order of what was looked
+at stays.

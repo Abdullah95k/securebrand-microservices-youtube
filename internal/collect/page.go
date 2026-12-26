@@ -309,40 +309,15 @@ func (s *Service) comparePage(ctx context.Context, v storedVideo, page ytparse.W
 			"Numbers on the watch page a comment check opened, beside those of the video's own reading at most 10 minutes before (compare mode)",
 			map[string]string{"type": v.pageType(page), "field": field, "gap": gap, "result": result}, 1)
 	}
-	count("views", compareCount(page.Views, views))
-	count("likes", compareCount(page.Likes, likes))
+	count("views", ytparse.CompareCount(page.Views, views))
+	count("likes", ytparse.CompareCount(page.Likes, likes))
 	switch off := commentsOff(page); {
 	case off && v.commentsOff:
 		count("comments", "same")
 	case off != v.commentsOff:
 		count("comments", "differs")
 	default:
-		count("comments", compareCount(page.CommentCount, comments))
+		count("comments", ytparse.CompareCount(page.CommentCount, comments))
 	}
 	return nil
-}
-
-// compareCount says how a page's number compares with a reading's: same;
-// close (within 2% or 5, what minutes can add); differs; rounded (on the
-// page); missing (from the page only); extra (missing from the reading
-// only); absent (missing from both).
-func compareCount(page ytparse.Count, reading *int64) string {
-	switch {
-	case !page.OK && reading == nil:
-		return "absent"
-	case !page.OK:
-		return "missing"
-	case reading == nil:
-		return "extra"
-	case !page.Exact:
-		return "rounded"
-	}
-	diff := max(page.Min-*reading, *reading-page.Min)
-	switch {
-	case diff == 0:
-		return "same"
-	case diff <= max(5, *reading/50):
-		return "close"
-	}
-	return "differs"
 }

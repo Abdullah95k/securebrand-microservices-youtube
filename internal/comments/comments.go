@@ -33,6 +33,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/apiunits"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fill"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
@@ -43,6 +44,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/usage"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytapi"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
 
@@ -68,6 +70,11 @@ type Engine struct {
 	Metrics     *metrics.Registry // nil: none
 	// Videos also uses the watch pages that comment checks open (nil: no).
 	Videos Videos
+	// APICounts: the official API's numbers are read before each check of a
+	// video's comments, within Units, and only compared (apicounts.go).
+	APICounts bool
+	API       *ytapi.Client // nil: no key
+	Units     apiunits.Budget
 }
 
 // Videos takes a video's own numbers from the watch page that a check of its
@@ -100,6 +107,7 @@ func (e *Engine) Handlers() map[string]worker.Handler {
 		queue.KindComments:     e.scan,
 		queue.KindSweep:        e.sweep,
 		queue.KindPostComments: e.scanPost,
+		queue.KindCounts:       e.counts,
 	}
 }
 
@@ -126,8 +134,9 @@ type video struct {
 	everRead      bool // a first full read happened
 	detailParams  string
 	displayed     ytparse.Count
-	hot           bool   // a client watches its channel (registry.Hot): never log that
-	skipAt        *int64 // stop when the page still shows this comment count
+	hot           bool      // a client watches its channel (registry.Hot): never log that
+	skipAt        *int64    // stop when the page still shows this comment count
+	api           *apiCount // what the official API gave for this check
 }
 
 func (e *Engine) loadVideo(ctx context.Context, id string) (video, bool, error) {
@@ -346,6 +355,7 @@ func (e *Engine) open(ctx context.Context, v video) (token string, displayed ytp
 	if e.Videos != nil {
 		e.Videos.Opened(ctx, v.id, watch)
 	}
+	e.compareAPI(v.api, watch)
 	return watch.CommentsToken, watch.CommentCount, w.Proxy, nil
 }
 
@@ -654,6 +664,9 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 		if last != nil && e.SkipByCount && v.hot && e.counted(v) && e.now().Sub(last.at) < countTrust {
 			v.skipAt = &last.count
 		}
+		if v.api, err = e.apiCount(ctx, v.id); err != nil {
+			return time.Time{}, err
+		}
 	}
 	res, err := e.read(ctx, v, !first)
 	if err != nil {
@@ -671,6 +684,11 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	if err := e.keepCount(ctx, v, first, last, res); err != nil {
 		return time.Time{}, err
+	}
+	if !first {
+		if err := e.checkedAPI(ctx, v, v.api, res); err != nil {
+			return time.Time{}, err
+		}
 	}
 	if first {
 		// The first full sweep at the plan's age (7 or 30 days).

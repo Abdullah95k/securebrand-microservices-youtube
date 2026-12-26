@@ -258,9 +258,11 @@ func (s *Service) behindScan(ctx context.Context, videoID string, next time.Time
 // with it.
 const compareWithin = 10 * time.Minute
 
-// comparePage counts how the page's numbers differ from the video's last
-// reading, when that is minutes old. A video's first reading is left out:
-// its views come from the player.
+// comparePage counts how the page's numbers differ from the video's own last
+// reading, when that is minutes old: the snapshot taken at last_checked. (The
+// channel's feed leaves snapshots too, of numbers that can be hours old.) A
+// video's first reading is left out, as its views come from the player: the
+// first comment check follows it, before the video's comments were ever read.
 func (s *Service) comparePage(ctx context.Context, v storedVideo, page ytparse.WatchInfo) error {
 	if s.Metrics == nil {
 		return nil
@@ -268,10 +270,10 @@ func (s *Service) comparePage(ctx context.Context, v storedVideo, page ytparse.W
 	now := s.now()
 	var at time.Time
 	var views, likes, comments *int64
-	err := s.Pool.QueryRow(ctx, `SELECT s.taken_at, s.views, s.likes_min, s.comments_min FROM video_snapshots s
-		WHERE s.video_id = $1 AND s.taken_at > $2 AND s.taken_at <= $3
-			AND EXISTS (SELECT 1 FROM video_snapshots p WHERE p.video_id = $1 AND p.taken_at < s.taken_at)
-		ORDER BY s.taken_at DESC LIMIT 1`, v.id, now.Add(-compareWithin), now).Scan(&at, &views, &likes, &comments)
+	err := s.Pool.QueryRow(ctx, `SELECT s.taken_at, s.views, s.likes_min, s.comments_min
+		FROM videos v JOIN video_snapshots s ON s.video_id = v.id AND s.taken_at = v.last_checked
+		WHERE v.id = $1 AND s.taken_at > $2 AND s.taken_at <= $3 AND v.comments_complete_pct IS NOT NULL`,
+		v.id, now.Add(-compareWithin), now).Scan(&at, &views, &likes, &comments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

@@ -10,7 +10,8 @@ The current state of the YouTube collector, for the owner and the master session
   - **Settings:** one worker with `worker.backfillDays=45` (it covers the pause since 15 November), the YouTube Data API key
     present, and `worker.workers=20` since 14:31 on 25 December (10 before). **Since 17:50 that day it runs `ea7e313`** (the
     picture fix and up to 3 jobs at once for one channel), with `worker.channelJobs=3`, `worker.avatarWorkers=1` and
-    `worker.imagesPerMinute=60`; thumbnails are still held. `9f869e5` before it (from 15:04).
+    `worker.imagesPerMinute=60`; thumbnails are still held. `9f869e5` before it (from 15:04). **Since about 04:28 on 26 December
+    it runs `36f99d7`** (one page for both, comparing only, and the tags fix, both below).
   - **The first full hour of `ea7e313`** (17:53 to 18:53 on 25 December, the master's counts): 18,398 video and 3,738 comment
     jobs, nothing refused, the pool's speed at 1, and nothing overdue at P0 to P2 except 9 jobs on three busy channels. The
     hour from 18:00 had 42,004 requests when it was counted at about 18:53, the most so far.
@@ -43,16 +44,21 @@ The current state of the YouTube collector, for the owner and the master session
       own one is skipped. Where a number is missing or rounded, the separate reading stays. It saves up to 7,100 requests an
       hour. With `on`, a reading can come up to a tenth of its interval later (3 minutes of 30), to fall together with the
       comment check. No schema or contract change, and the events look the same. Runbook §32.
+      - **Live in `compare` since about 04:28 on 26 December, with `36f99d7`.** That version often compared a new video's page with
+        the numbers of its channel's feed, which can lag, and not with the video's own reading. Fixed the same morning; the full
+        day of counts starts when the fix is live.
+      - **Not known yet:** on the first pages, over a third of the videos showed no comment count (191 of about 530). Those keep
+        their separate reading, so the saving would be smaller. Being looked into with the master's counts.
     - **Jobs at once (`worker.workers`):** 20 while comparing. About 24 once it is `on` (16 busy, plus room to catch up), or
       about 28 without it.
     - No other chart setting lowers tiers A and B: the planner slows only C, D and M.
-  - **Videos about Iraq only by their tags kept losing that mark (fixed on 26 December, the master's yes; no schema or contract
-    change, no extra request).** Tags come only with a video's first reading, and each later reading matched without them. Now
-    a reading matches on what is stored. The lost marks come back at each video's next reading. How many there are, and what to
-    do for a video without one: runbook §33. It touches mostly the channels collected in full, where only the mark and the
-    matched keywords were missing: the numbers and comments went on. In channels collected only for what matches, a new upload
-    is opened only when its title or description matches or a search finds it, so one that matches only by its tags is mostly
-    never collected there. That is as before.
+  - **Videos about Iraq only by their tags kept losing that mark (fixed on 26 December, the master's yes; no schema or
+    contract change, no extra request).** Tags come only with a video's first reading, and each later reading matched without
+    them. Now a reading matches on what is stored. The lost marks come back at each video's next reading. Live since about
+    04:28; 7,097 videos had lost it, and all but 88 come back within a day (the master's count at 04:33). Runbook §33. It
+    touches mostly the channels collected in full, where only the mark and the matched keywords were missing: the numbers and
+    comments went on. In channels collected only for what matches, a new upload is opened only when its title or description
+    matches or a search finds it, so one that matches only by its tags is mostly never collected there. That is as before.
   - **Everything ran at 10–20% from about 15:15 to 17:11 on 25 December:** a few commenters' pictures that YouTube refuses to
     every address fed the pool brake (the counters at first: 5 image requests blocked, 0 got through on another address).
     The pictures were paused from 17:11 (`worker.avatarWorkers: "0"`, the owner's yes in the master's session), which brought

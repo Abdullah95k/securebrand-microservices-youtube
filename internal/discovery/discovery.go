@@ -710,7 +710,14 @@ func TierFor(subscribers int64, newestUpload, now time.Time) policy.Tier {
 	}
 }
 
-// candidate checks a channel discovery found.
+// unreadAgain is how soon a channel is checked again that was accepted
+// although a part of its page couldn't be read: its kind and score may be
+// too low.
+const unreadAgain = 24 * time.Hour
+
+// candidate checks a channel discovery found. When its About panel (the
+// country) or its Videos tab can't be read, what was read may still accept
+// the channel but never turns it down: the job fails and is tried again.
 func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) {
 	id := j.EntityID
 	if r.Sup != nil && r.Sup.Suppressed(privacy.Channel, id) {
@@ -730,34 +737,37 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	if err != nil {
 		return time.Time{}, err
 	}
+	var unread error
+	if ch.AboutErr != nil {
+		unread = fmt.Errorf("the About panel couldn't be read: %w", ch.AboutErr)
+	}
 	var recent []string
 	var newest time.Time
 	uploads90 := 0
 	if tab, ok := ch.Channel.Tabs["videos"]; ok {
-		if tr, err := r.Fetch.Tab(ctx, id, tab.Params, time.Time{}, 1, &cost); err == nil {
-			for _, it := range tr.Items {
-				recent = append(recent, it.Title)
-				if it.Published.OK && it.Published.At.After(newest) {
-					newest = it.Published.At
-				}
-				if it.Published.OK && r.now().Sub(it.Published.At) <= 90*24*time.Hour {
-					uploads90++
-				}
+		tr, err := r.Fetch.Tab(ctx, id, tab.Params, time.Time{}, 1, &cost)
+		if err != nil {
+			unread = errors.Join(unread, fmt.Errorf("the Videos tab couldn't be read: %w", err))
+		}
+		for _, it := range tr.Items {
+			recent = append(recent, it.Title)
+			if it.Published.OK && it.Published.At.After(newest) {
+				newest = it.Published.At
+			}
+			if it.Published.OK && r.now().Sub(it.Published.At) <= 90*24*time.Hour {
+				uploads90++
 			}
 		}
 	}
 	// Titles from the official API stay out: its terms allow no decision or
 	// score made from its data.
-	var hitTitles []string
-	rows, err := r.Pool.Query(ctx, `SELECT COALESCE(title, '') FROM search_hits WHERE channel_id = $1 AND engine <> 'api' LIMIT 50`, id)
-	if err == nil {
-		for rows.Next() {
-			var t string
-			if rows.Scan(&t) == nil && t != "" {
-				hitTitles = append(hitTitles, t)
-			}
-		}
-		rows.Close()
+	rows, err := r.Pool.Query(ctx, `SELECT title FROM search_hits WHERE channel_id = $1 AND engine <> 'api' AND title <> '' LIMIT 50`, id)
+	if err != nil {
+		return time.Time{}, err
+	}
+	hitTitles, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return time.Time{}, err
 	}
 	match := func(s string) bool { ok, _ := r.Write.Match(s); return ok }
 	own := match(ch.Channel.Title + "\n" + ch.Channel.Description + "\n" + ch.Channel.Keywords + "\n" + ch.About.Description)
@@ -787,10 +797,6 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	_, matched := r.Write.Match(allText)
 	kwIDs := r.Write.ContractIDs(allText, matched)
 	score := iraq.Score(rules, len(kwIDs), share)
-	if _, err := r.Pool.Exec(ctx, `UPDATE candidates SET relevance_score = $2, relevance_rules = $3, relevance_keywords = $4
-		WHERE channel_id = $1`, id, score, nonNilStrings(rules), nonNilStrings(kwIDs)); err != nil {
-		return time.Time{}, err
-	}
 	// A core channel's tier comes from its channel score (the owner, 20
 	// December).
 	sc := ScoreChannel(Signals{Subscribers: subs, Relevance: &score, Newest: newest, Uploads90: uploads90}, r.now())
@@ -815,6 +821,13 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 			}
 		}
 	}
+	if !d.List && unread != nil {
+		return time.Time{}, unread
+	}
+	if _, err := r.Pool.Exec(ctx, `UPDATE candidates SET relevance_score = $2, relevance_rules = $3, relevance_keywords = $4
+		WHERE channel_id = $1`, id, score, nonNilStrings(rules), nonNilStrings(kwIDs)); err != nil {
+		return time.Time{}, err
+	}
 	if !d.List {
 		if err := r.decide(ctx, id, `UPDATE candidates SET status = 'no_match', checked_at = now(), decision = $2 WHERE channel_id = $1`,
 			id, d.Why); err != nil {
@@ -823,7 +836,11 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 		return r.now().Add(90 * 24 * time.Hour), nil // check again later (plan §5.4)
 	}
 	if r.Ranked {
-		return r.wait(ctx, id, d, sc, ch.Channel.Title, subs)
+		next, err := r.wait(ctx, id, d, sc, ch.Channel.Title, subs)
+		if unread != nil && err == nil {
+			next = r.now().Add(unreadAgain)
+		}
+		return next, err
 	}
 	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: addedBy, Reason: cmp.Or(deref(listReason), d.Why)})
 	if err == nil {

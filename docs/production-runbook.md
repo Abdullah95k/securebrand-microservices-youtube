@@ -1683,6 +1683,11 @@ The chart refuses the numbers without `ranked: true`.
   197 waited on 26 December), then channels never checked, in analysis's order (high first, low last; §30), those found
   most often first. A check takes about 3 requests: 480 a day are 60 an hour, 4,800 are 600, 20,000 are 2,500. Checks that wait at
   P1 count, at most an hour's worth, so they never pile up there. About 12,800 new channels are found a day (26 December).
+- **A check that couldn't read everything never turns a channel down.** It reads the channel's page, its About panel (the
+  country) and its Videos tab. When the panel or the tab can't be read, the job fails, is tried again later, and the candidate stays
+  as it was; after 6 failures it is dead (`ytcollect jobs dead` says why) until it is requeued. What was read may still accept
+  the channel; it is then checked again after a day, as its place may be too low. Before this version (found on 27 December) such
+  a channel was turned down for 90 days.
 - **The place in the ranking** (follow score, 0 to 1): the channel score (§28) times its relevance to Iraq (§28's relevance
   part). The channel score alone is mostly size. With uploads every week:
   - an Iraqi channel of 100,000 subscribers has 0.83, one of 1,000 has 0.66;
@@ -1813,20 +1818,25 @@ always.
 **Was the order good?** The estimate beside what the check then found (read-only):
 
 ```sql
-SELECT width_bucket(look_score, 0, 1, 10) / 10.0 AS estimate_up_to, count(*) AS checked,
-       count(*) FILTER (WHERE status = 'checked') AS accepted,
-       count(*) FILTER (WHERE status = 'checked' AND follow_score >= 0.5) AS good,
-       round(avg(follow_score)::numeric, 2) AS follow_score
+SELECT width_bucket(look_score, 0, 1, 10) / 10.0 AS estimate_up_to,
+       count(*) FILTER (WHERE status <> 'listed' OR followed_at IS NOT NULL) AS checked,
+       count(*) FILTER (WHERE status = 'checked' OR followed_at IS NOT NULL) AS accepted,
+       count(*) FILTER (WHERE (status = 'checked' OR followed_at IS NOT NULL) AND follow_score >= 0.5) AS good,
+       round(avg(follow_score)::numeric, 2) AS follow_score,
+       count(*) FILTER (WHERE status = 'listed' AND followed_at IS NULL) AS already_followed
 FROM candidates WHERE look_score IS NOT NULL AND checked_at > looked_at GROUP BY 1 ORDER BY 1 DESC;
 ```
+
+`already_followed` are channels that were listed without discovery while they waited, such as those of the owner's lists. Their job
+closes them without reading anything, so they say nothing about the order.
 
 **How many good ones wait?** The estimates of the channels that still wait for their check:
 
 ```sql
 SELECT CASE WHEN looked_at IS NULL THEN 'no look yet' WHEN look_score >= 0.5 THEN 'a 0.5 and more' WHEN look_score >= 0.35 THEN 'b 0.35 to 0.5'
             WHEN look_score >= 0.2 THEN 'c 0.2 to 0.35' WHEN look_score > 0 THEN 'd under 0.2' ELSE 'e 0 (gone or empty)' END AS estimate,
-       count(*) AS waiting, count(*) FILTER (WHERE hits >= 3) AS found_3_times
-FROM candidates WHERE status = 'new' GROUP BY 1 ORDER BY 1;
+       count(*) AS waiting, count(*) FILTER (WHERE hits >= 3) AS found_3_times, count(c.id) AS already_followed
+FROM candidates k LEFT JOIN channels c ON c.id = k.channel_id AND c.status = 'listed' WHERE k.status = 'new' GROUP BY 1 ORDER BY 1;
 ```
 
 **Why did Google refuse?** The reason it gave:

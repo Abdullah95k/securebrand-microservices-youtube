@@ -28,8 +28,13 @@ The current state of the YouTube collector, for the owner and the master session
     - **A fault in the check of new channels (found on 27 December; the master's yes to the fix; no migration, no schema or
       contract change).** When the About panel (the country) or the Videos tab couldn't be read, the check judged without it,
       and an Iraqi channel could be turned down for 90 days. Now such a check never turns a channel down and is tried again.
-      How many were turned down like that isn't known yet. Until the fix is live and the master's counts are read,
-      `discovery.checksPerDay` stays 480, `discovery.followPerDay` 0, and the owner's lists aren't loaded. Runbook §35.
+      **It had done no harm:** no channel had been turned down at all (the master's counts, 27 December, 20:23). Of that day's
+      130 closed checks, 71 were channels already followed, and the other 59 were all accepted. Runbook §35.
+    - **Next, on 28 December (the master's proposal, yts agrees):** this fix and `discovery.checksPerDay` 4,800 in one change, then the
+      owner's lists. About 6,075 channels with an estimate of 0.5 or more wait, without the 80 that are followed already: with
+      the lists, not quite two days of checks. `discovery.followPerDay` stays 0 until the owner has seen the ranking.
+    - **Tier B's 177 backfills are done** (10:09 to 13:19 on 27 December), and tier A's too. 43,010 of tier B's older videos waited at
+      20:00.
   - **The set-up is at its limit with tiers A and B (the master's counts of 26 December, 08:46 to 09:12):**
     - **All 20 jobs are busy:** 19.2 to 20.8 at once in every hour from 03:00 to 08:59, at about 46,300 requests an hour and
       0.2 blocks per 1,000. So nothing is stuck; there is no room left. Of the 08:00 hour's jobs in use, 13.0 were comment
@@ -52,7 +57,7 @@ The current state of the YouTube collector, for the owner and the master session
       628 channels and November's 1,632 mention channels can go into the same ranking (`ytcollect channels import -ranked`)
       instead of being listed at once: best first, without a minimum, so that all of them are followed in the end. New finds get
       the rest (`discovery.ownerShare`, 0.5). Migration `0044`: a column on `channel_inputs` and three on `candidates`, yts's own
-      tables. Tier B's 177 waiting backfills come before all of it: `followPerDay` stays at 0 until they have run.
+      tables. Tier B's 177 backfills come before all of it (done on 27 December).
     - **Suggested first values:** `ranked: true`, `checksPerDay: 480`, `followPerDay: 0`. After a day with the ranking looked
       at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800 on the second day, then at most 20,000 (58,641 wait, 9,496 of them found three
       times or more, and 11,347 came in 24 hours).

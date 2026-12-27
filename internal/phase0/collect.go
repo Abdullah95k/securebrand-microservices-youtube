@@ -284,9 +284,14 @@ type ChannelResult struct {
 	Channel  ytparse.Channel
 	About    ytparse.About
 	HasAbout bool
+	// AboutErr says why the About panel couldn't be read although the page
+	// has one: the country and the full description are then unknown, not
+	// empty.
+	AboutErr error
 }
 
-// Channel fetches a channel's page and About panel.
+// Channel fetches a channel's page and About panel. A panel that can't be
+// read is no error of the call (AboutErr).
 func (c *Collector) Channel(ctx context.Context, id string, cost *Cost) (ChannelResult, error) {
 	var res ChannelResult
 	r, err := c.call(ctx, cost, innertube.Browse, "browse:channel", map[string]any{"browseId": id})
@@ -299,11 +304,11 @@ func (c *Collector) Channel(ctx context.Context, id string, cost *Cost) (Channel
 	}
 	if res.Channel.AboutToken != "" {
 		ar, err := c.callVia(ctx, cost, innertube.Browse, "browse:about", map[string]any{"continuation": res.Channel.AboutToken}, r.Proxy)
-		if err == nil {
-			res.About, res.HasAbout = ytparse.ParseAbout(ar.Data)
-			if !res.HasAbout {
-				c.Store.SaveSkeleton("about-"+shortHash(id), ar.Body)
-			}
+		if err != nil {
+			res.AboutErr = err
+		} else if res.About, res.HasAbout = ytparse.ParseAbout(ar.Data); !res.HasAbout {
+			res.AboutErr = errors.New("no About panel in the answer")
+			c.Store.SaveSkeleton("about-"+shortHash(id), ar.Body)
 		}
 	}
 	return res, nil

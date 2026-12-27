@@ -19,9 +19,22 @@ The current state of the YouTube collector, for the owner and the master session
     blocked (0.14 per 1,000), nothing late. The official API: 749 of 9,500 units used, none refused; 32,500 waiting channels had
     their first look, 30,268 still to come. Of the pages that comment checks opened, 7,202 of 7,916 stand for a video's reading;
     no errors.
-    - **What `on` saves is not measured yet.** `video` jobs rose from 10,386 to 12,264 an hour. The likely reason: first readings
-      of older videos take the free room. A query that tells the two apart is with the master (runbook §32). About 3,600
-      comment checks an hour come back to a video read before, and each can save one request at most: about 7% of all.
+    - **What `on` saves (the master's counts, 27 December, 20:00):** from 06:00 to 20:00 the videos' own refreshes fell from 193,424
+      to 128,141 against the same hours of the day before, 34% fewer and lower in every hour: about 4,700 requests an hour, near
+      10% of all. Two days are compared, so a part can have other causes. Comment jobs rose by 22%: the free room goes to
+      older videos.
+    - In the hour before 20:00: 3 of 48,799 requests blocked. The official API: 1,211 of 9,500 units that day, none refused. No
+      rough date is left (the repair below).
+    - **A fault in the check of new channels (found on 27 December; the master's yes to the fix; no migration, no schema or
+      contract change).** When the About panel (the country) or the Videos tab couldn't be read, the check judged without it,
+      and an Iraqi channel could be turned down for 90 days. Now such a check never turns a channel down and is tried again.
+      **It had done no harm:** no channel had been turned down at all (the master's counts, 27 December, 20:23). Of that day's
+      130 closed checks, 71 were channels already followed, and the other 59 were all accepted. Runbook §35.
+    - **Next, on 28 December (the master's proposal, yts agrees):** this fix and `discovery.checksPerDay` 4,800 in one change, then the
+      owner's lists. About 6,075 channels with an estimate of 0.5 or more wait, without the 80 that are followed already: with
+      the lists, not quite two days of checks. `discovery.followPerDay` stays 0 until the owner has seen the ranking.
+    - **Tier B's 177 backfills are done** (10:09 to 13:19 on 27 December), and tier A's too. 43,010 of tier B's older videos waited at
+      20:00.
   - **The set-up is at its limit with tiers A and B (the master's counts of 26 December, 08:46 to 09:12):**
     - **All 20 jobs are busy:** 19.2 to 20.8 at once in every hour from 03:00 to 08:59, at about 46,300 requests an hour and
       0.2 blocks per 1,000. So nothing is stuck; there is no room left. Of the 08:00 hour's jobs in use, 13.0 were comment
@@ -44,7 +57,7 @@ The current state of the YouTube collector, for the owner and the master session
       628 channels and November's 1,632 mention channels can go into the same ranking (`ytcollect channels import -ranked`)
       instead of being listed at once: best first, without a minimum, so that all of them are followed in the end. New finds get
       the rest (`discovery.ownerShare`, 0.5). Migration `0044`: a column on `channel_inputs` and three on `candidates`, yts's own
-      tables. Tier B's 177 waiting backfills come before all of it: `followPerDay` stays at 0 until they have run.
+      tables. Tier B's 177 backfills come before all of it (done on 27 December).
     - **Suggested first values:** `ranked: true`, `checksPerDay: 480`, `followPerDay: 0`. After a day with the ranking looked
       at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800 on the second day, then at most 20,000 (58,641 wait, 9,496 of them found three
       times or more, and 11,347 came in 24 hours).
@@ -131,7 +144,7 @@ The current state of the YouTube collector, for the owner and the master session
         the numbers of its channel's feed, which can lag, and not with the video's own reading. Fixed with `7b9a189`; the full
         day of counts started at 05:26. In its first 5 minutes about 730 of 755 pages could have saved a request.
       - **The full day (to 05:35 on 27 December): the numbers agree, so it is `on` since 05:57.** Within 2 minutes of the video's own
-        reading, likes and comment counts never differed by more than 2%; views did in 99 of 4,216 cases (2.3%), more than the 1
+        reading, likes and comment counts never differed by more than 2% (or 5); views did in 99 of 4,216 cases (2.3%), more than the 1
         in 100 set before. That is no fault in reading: both send the same request and read it with the same code, and a video's
         own readings go down in the same way without it (686 of 80,205 pairs 15 to 45 minutes apart). So a view count can be a
         little lower than the one before, as until now. The master counts that again after a day.

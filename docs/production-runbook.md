@@ -1474,8 +1474,11 @@ sum by (type, field, result) (increase(yt_comment_page_compare_total{gap="0-2m"}
 `type` is `video`, `short`, `live` (live or about to start), `was_live` or `comments_off`; `field` is `views`, `likes` or
 `comments`; `gap` is how old the reading was (`0-2m` or `2-10m`). `result`:
 - `same`, and `close` (within 2% or 5: what a few minutes can add);
-- `differs`: more than that. For `video`, `short`, `was_live` and `comments_off` it should be close to none at `0-2m`. A new
-  video's numbers can really grow that fast; if it is more than about 1 in 100, tell yts's session before switching on;
+- `differs`: more than that. For `likes` and `comments` it should be close to none at `0-2m` for `video`, `short`, `was_live` and
+  `comments_off`; if it is more than about 1 in 100, tell yts's session before switching on. **`views` differ more often,** about
+  2 in 100 (the day before 27 December: 99 of 4,216 at `0-2m`, with likes and comments never), and no more often after 10 minutes
+  than after 2. That is no fault in reading: the video's own refresh sends the same request and reads it with the same code, and
+  its own readings go down in the same way (below);
 - `missing` (from the page only), `rounded` (on the page), `extra` (missing from the reading only), `absent` (from both). With
   `on` the first two keep the separate refresh. `absent` for `comments` is mostly videos without comments.
 
@@ -1491,13 +1494,53 @@ and comments, `comments_switched`, `just_read`, `suppressed`, `error`). `error` 
 `usable` and `no_count_either` together. Both counters start again at 0 when the worker restarts; they name no channel or
 video.
 
+**Can a view count be lower than the one before?** Yes, with `on` or without: YouTube's answers sometimes hold an older count, and
+yts stores what it reads. How often, in the last 24 hours (read-only; without the numbers of the channels' feeds):
+
+```sql
+SET statement_timeout = '60s';
+SELECT CASE WHEN gap < interval '15 minutes' THEN '0-15m' WHEN gap < interval '45 minutes' THEN '15-45m' ELSE '45m-7h' END AS gap,
+       count(*) AS pairs,
+       count(*) FILTER (WHERE views < was) AS lower,
+       count(*) FILTER (WHERE was - views > greatest(5, was / 50)) AS clearly_lower,
+       count(*) FILTER (WHERE views - was > greatest(5, was / 50)) AS clearly_higher,
+       count(*) FILTER (WHERE was - views > greatest(5, was / 50) AND likes_min < likes_was) AS clearly_lower_likes_too
+FROM (SELECT views, likes_min, taken_at - lag(taken_at) OVER w AS gap, lag(views) OVER w AS was, lag(likes_min) OVER w AS likes_was
+      FROM video_snapshots WHERE taken_at > now() - interval '24 hours' AND comments_min IS NOT NULL AND live_viewers IS NULL
+      WINDOW w AS (PARTITION BY video_id ORDER BY taken_at)) s
+WHERE was IS NOT NULL AND gap < interval '7 hours' GROUP BY 1 ORDER BY 1;
+```
+
+`clearly_lower` is by more than 2% and 5 views. In the 24 hours before `on` (27 December, 05:54): 686 of 80,205 pairs that were
+15 to 45 minutes apart (0.86%), in 159 of them with fewer likes too; 31 of 81,051 further apart (0.04%). After a day of `on` the
+shares should be about the same. If they are clearly higher, go back to `compare`.
+
 **To switch it on or off:** set `worker.commentPageNumbers` and deploy (the worker restarts). An unquoted `on` or `off`, which
 YAML reads as true or false, works too. Going back to `compare` or `off` needs nothing else: each video's own refresh is still in
 the queue, at most an interval and a tenth away.
 
-**After switching it on:** `video` jobs and requests fall while `comments` stays as it is. The capacity plan's `video` line
-doesn't fall by itself: it counts each video's refresh by its interval, whether a comment check replaces it or not, so it asks
-for more exits than needed until yts's session adapts it to the share measured here.
+**After switching it on:** the videos' own refreshes fall while `comments` stays as it is. **All `video` jobs together needn't
+fall:** first readings of older videos (P3) take the room that becomes free. This tells the two apart, hour by hour (read-only;
+about 2 seconds on 1.6 million readings):
+
+```sql
+SET statement_timeout = '60s';
+WITH first AS (
+  SELECT date_trunc('hour', at) AS hour, count(*) AS n
+  FROM (SELECT video_id, min(taken_at) AS at FROM video_snapshots GROUP BY 1) x GROUP BY 1)
+SELECT to_char(v.hour AT TIME ZONE 'Asia/Baghdad', 'DD Mon HH24:MI') AS iraq_hour, v.jobs AS video_jobs,
+       COALESCE(f.n, 0) AS first_readings, v.jobs - COALESCE(f.n, 0) AS refreshes, v.requests AS video_requests,
+       c.jobs AS comment_jobs, c.requests AS comment_requests
+FROM usage_hourly v LEFT JOIN first f ON f.hour = v.hour
+     LEFT JOIN usage_hourly c ON c.hour = v.hour AND c.kind = 'comments'
+WHERE v.kind = 'video' AND v.hour >= now() - interval '42 hours' ORDER BY v.hour;
+```
+
+`refreshes` is what `on` saves. Compare the same hours of two days, as the refreshes of a day's videos come in waves. Pages that a
+first reading of comments or a full re-read opens count as `taken` too, but mostly replace no refresh that was due.
+
+The capacity plan's `video` line doesn't fall by itself: it counts each video's refresh by its interval, whether a comment check
+replaces it or not, so it asks for more exits than needed until yts's session adapts it to the share measured here.
 
 ## 33. Videos that are about Iraq only by their tags
 
@@ -1775,6 +1818,15 @@ SELECT width_bucket(look_score, 0, 1, 10) / 10.0 AS estimate_up_to, count(*) AS 
        count(*) FILTER (WHERE status = 'checked' AND follow_score >= 0.5) AS good,
        round(avg(follow_score)::numeric, 2) AS follow_score
 FROM candidates WHERE look_score IS NOT NULL AND checked_at > looked_at GROUP BY 1 ORDER BY 1 DESC;
+```
+
+**How many good ones wait?** The estimates of the channels that still wait for their check:
+
+```sql
+SELECT CASE WHEN looked_at IS NULL THEN 'no look yet' WHEN look_score >= 0.5 THEN 'a 0.5 and more' WHEN look_score >= 0.35 THEN 'b 0.35 to 0.5'
+            WHEN look_score >= 0.2 THEN 'c 0.2 to 0.35' WHEN look_score > 0 THEN 'd under 0.2' ELSE 'e 0 (gone or empty)' END AS estimate,
+       count(*) AS waiting, count(*) FILTER (WHERE hits >= 3) AS found_3_times
+FROM candidates WHERE status = 'new' GROUP BY 1 ORDER BY 1;
 ```
 
 **Why did Google refuse?** The reason it gave:

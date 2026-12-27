@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **26 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **27 December 2026** (Iraq time).
 
 ## Where it stands
 
@@ -11,8 +11,17 @@ The current state of the YouTube collector, for the owner and the master session
     present, and `worker.workers=20` since 14:31 on 25 December (10 before). From 17:50 that day it ran `ea7e313` (the
     picture fix and up to 3 jobs at once for one channel), with `worker.channelJobs=3`, `worker.avatarWorkers=1` and
     `worker.imagesPerMinute=60`; thumbnails are still held. `9f869e5` before it (from 15:04). `36f99d7` from about 04:28 on 26
-    December (one page for both, comparing only, and the tags fix, both below). **Since 05:26 that day it runs `7b9a189`** (the
-    same, comparing with the right reading and counting videos without comments).
+    December (one page for both, comparing only, and the tags fix, both below), and from 05:26 that day `7b9a189` (the same,
+    comparing with the right reading and counting videos without comments). **Since 05:57 on 27 December it runs `5c71cfa`:**
+    everything merged up to then, with `worker.commentPageNumbers: on`, `worker.workers` 24, `discovery.ranked: true`,
+    `discovery.checksPerDay` 480, `discovery.followPerDay` 0, `api.firstLook: true` and `api.commentCounts: compare`.
+  - **The first full hour of `5c71cfa` (the master's counts, 27 December, 07:05):** 48,981 requests (43,937 two hours earlier), 7
+    blocked (0.14 per 1,000), nothing late. The official API: 749 of 9,500 units used, none refused; 32,500 waiting channels had
+    their first look, 30,268 still to come. Of the pages that comment checks opened, 7,202 of 7,916 stand for a video's reading;
+    no errors.
+    - **What `on` saves is not measured yet.** `video` jobs rose from 10,386 to 12,264 an hour. The likely reason: first readings
+      of older videos take the free room. A query that tells the two apart is with the master (runbook §32). About 3,600
+      comment checks an hour come back to a video read before, and each can save one request at most: about 7% of all.
   - **The set-up is at its limit with tiers A and B (the master's counts of 26 December, 08:46 to 09:12):**
     - **All 20 jobs are busy:** 19.2 to 20.8 at once in every hour from 03:00 to 08:59, at about 46,300 requests an hour and
       0.2 blocks per 1,000. So nothing is stuck; there is no room left. Of the 08:00 hour's jobs in use, 13.0 were comment
@@ -20,8 +29,6 @@ The current state of the YouTube collector, for the owner and the master session
     - **P0 to P2 are on time;** P3 gets what is left. Older videos fell from 66,231 to 2,876 since 14:45 on 25 December, and
       their comments rose from 8,089 to 61,600 in tier A (13,724 in tier B). Of the 75,000 or so waiting comment jobs, 25,621
       are of videos that show no comment count and 38,233 of videos with 1 to 20 comments. Tier B's 177 backfills wait.
-    - **Next, 27 December at about 05:30:** if the day of comparing is good, `worker.commentPageNumbers: on` and 24 jobs at once
-      (the master brings the 24 to the owner first).
   - **None of the channels discovery found had been checked: 57,673 waited on 26 December (the master's count).** The check comes
     behind all older work of tiers A and B, so with those tiers on 40 exits it never got its turn. About 12,800 new ones come
     every day. Once that work was done, all would have been checked, and every accepted one followed at once.
@@ -31,8 +38,8 @@ The current state of the YouTube collector, for the owner and the master session
     itself while other work is late. **All of it is off until the values `discovery.*` are set**; the release alone changes only
     that titles from the official API no longer count towards a decision. Migration `0043` adds columns to `candidates`,
     yts's own table; no contract change. Runbook §35.
-    - **Merged on 26 December at about 15:40 Iraq time** ([PR 148](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/148)); not on
-      the server yet.
+    - **Merged on 26 December at about 15:40 Iraq time** ([PR 148](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/148)); live
+      since 05:57 on 27 December, with 480 checks a day and nothing followed yet.
     - **The owner's own lists get at least half of the places (the owner's choice of 26 December, through the master).** List C's
       628 channels and November's 1,632 mention channels can go into the same ranking (`ytcollect channels import -ranked`)
       instead of being listed at once: best first, without a minimum, so that all of them are followed in the end. New finds get
@@ -41,8 +48,8 @@ The current state of the YouTube collector, for the owner and the master session
     - **Suggested first values:** `ranked: true`, `checksPerDay: 480`, `followPerDay: 0`. After a day with the ranking looked
       at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800 on the second day, then at most 20,000 (58,641 wait, 9,496 of them found three
       times or more, and 11,347 came in 24 hours).
-    - **Merged on 26 December at about 15:58 Iraq time** ([PR 149](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/149)); not on
-      the server yet.
+    - **Merged on 26 December at about 15:58 Iraq time** ([PR 149](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/149)); live
+      since 05:57 on 27 December. The two lists aren't loaded into the ranking yet.
   - **The official API beside the website (the owner, 26 December: "Use it wherever it speeds things up, keep all the other
     methods, and keep the website as the backup", and later that day "You have it go ahead").** The approval's text isn't with
     yts's session; the owner told the master that it allows ranking channels and keeping data, with 10,000 units a day.
@@ -50,17 +57,19 @@ The current state of the YouTube collector, for the owner and the master session
       checks, so that the best come first; the check itself still reads the website and decides. When the units are used up or
       Google refuses, the checks go on in the order they have, with an alert. Values: `api.firstLook` (off), `api.unitsPerDay`
       (9,500). Migration `0045`: the table `api_units` and two columns on `candidates`; no contract change. Runbook §36.
-      Merged on 26 December at about 16:52 Iraq time ([PR 150](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/150)); not on
-      the server yet, and no call to the API has been made for it.
+      Merged on 26 December at about 16:52 Iraq time ([PR 150](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/150)); live and
+      on since 05:57 on 27 December.
     - **Built second: comment counts over the API, compared only.** One unit gives the numbers of 50 videos. Comment checks make
       about half of all requests, and in 84% of those counted (tier A's videos under 3 days old) the count was the same as
       before. `api.commentCounts: compare` (off by default) reads the API's count before each check and counts whether it would
       have told what the check then finds. Every check still runs. About 3,000 units a day. Migration `0046`: the table
-      `api_counts`; no contract change. Runbook §36.
+      `api_counts`; no contract change. Runbook §36. Merged on 26 December at about 17:02 Iraq time
+      ([PR 151](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/151)); live since 05:57 on 27 December. In its first 65 minutes
+      3,938 checks, all with the API's count in time; 129 had one from before to compare with: 122 the same, 7 changed.
     - **Then the owner's decision,** with a day or two of those figures: whether a check is left out when the API's count is the
       same. The master's wishes hold: never two in a row for more than a day on a video under 7 days, never on a rounded count
       (the API's are exact), never for channels that clients watch.
-  - **How many comment checks find nothing new is counted from the next release on (the master's yes, 26 December).** Tier A's
+  - **How many comment checks find nothing new is counted since 05:57 on 27 December (the master's yes, 26 December).** Tier A's
     videos under 3 days old already had such a count: in 35,680 of 42,324 checks in 24 hours (84%) YouTube's comment count was
     the same as before, and 79 of those found something new. A check that stops at the first page then would save about 3 of its 4
     requests. The new counters say it for every tier and age, with the requests and how late a comment would come. **Nothing is
@@ -76,12 +85,12 @@ The current state of the YouTube collector, for the owner and the master session
       the videos given as evidence in `discovery.candidate.v1`.
       **The master's counts confirm it:** of 13,820 videos that a search found and whose exact date is known, 12,037 were off by
       more than a day at first: up to 7 days where the list said weeks, 35 where it said months, 437 where it said years. Where
-      it said hours or days, none was.
+      it said hours or days, none was. Of the 13,024 wrong first dates, 13,015 came from searches and hashtag pages.
     - **And a vague date no longer stays:** when YouTube's player gives no exact date, the date on the video's page now replaces
       a less precise one. Before, the first estimate was kept. No migration, contract change or extra request. Runbook §25.
     - **899 videos still have such a rough date, marked precise to the day** (651 from the search, 248 from hashtag pages; all
       were read, and the player gave no exact date). Migration `0042` marks them as rough as they are and brings their next
-      reading forward, spread over the half day after the restart: about 2 requests each, 1,800 together. The page's date, or
+      reading forward, spread over the half day after the restart of 05:57 on 27 December: about 2 requests each, 1,800 together. The page's date, or
       the player's exact one, then takes its place. The migration changes no date and deletes nothing. It does the same for
       videos first found through the official API (not counted yet), so that the API's date doesn't stay.
     - **What the portal must know:** where the player still gives no exact date, the right date comes marked "to the day", like
@@ -121,16 +130,22 @@ The current state of the YouTube collector, for the owner and the master session
       - **Live in `compare` since about 04:28 on 26 December, with `36f99d7`.** That version often compared a new video's page with
         the numbers of its channel's feed, which can lag, and not with the video's own reading. Fixed with `7b9a189`; the full
         day of counts started at 05:26. In its first 5 minutes about 730 of 755 pages could have saved a request.
+      - **The full day (to 05:35 on 27 December): the numbers agree, so it is `on` since 05:57.** Within 2 minutes of the video's own
+        reading, likes and comment counts never differed by more than 2%; views did in 99 of 4,216 cases (2.3%), more than the 1
+        in 100 set before. That is no fault in reading: both send the same request and read it with the same code, and a video's
+        own readings go down in the same way without it (686 of 80,205 pairs 15 to 45 minutes apart). So a view count can be a
+        little lower than the one before, as until now. The master counts that again after a day.
       - **Videos without comments count too (the master's yes, 26 December).** YouTube shows no comment count on them: 6,551 of the
         17,806 videos checked in 24 hours. The video's own reading finds none either, so it is skipped for them as well, unless
         yts holds a comment of the video or a reading once showed a count. Counted apart as `no_count_either`.
-    - **Jobs at once (`worker.workers`):** 20 while comparing. About 24 once it is `on` (16 busy, plus room to catch up), or
-      about 28 without it.
+    - **Jobs at once (`worker.workers`):** 24 since 05:57 on 27 December (the owner's yes, through the master), 20 before. Back to
+      10 if more than 1 request in 1,000 is blocked.
     - No other chart setting lowers tiers A and B: the planner slows only C, D and M.
   - **Videos about Iraq only by their tags kept losing that mark (fixed on 26 December, the master's yes; no schema or
     contract change, no extra request).** Tags come only with a video's first reading, and each later reading matched without
     them. Now a reading matches on what is stored. The lost marks come back at each video's next reading. Live since about
-    04:28; 7,097 videos had lost it, and all but 88 come back within a day (the master's count at 04:33). Runbook §33. It
+    04:28; 7,097 videos had lost it (the master's count at 04:33). A day later 89 are left: 83 come back within 8 days, and 6 are
+    removed from YouTube. Runbook §33. It
     touches mostly the channels collected in full, where only the mark and the matched keywords were missing: the numbers and
     comments went on. In channels collected only for what matches, a new upload is opened only when its title or description
     matches or a search finds it, so one that matches only by its tags is mostly never collected there. That is as before.

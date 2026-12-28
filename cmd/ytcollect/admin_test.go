@@ -222,6 +222,9 @@ func TestSchedulerRefusesBadFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"-outbox-keep=30m"},
 		{"-min-stretch=9"},
+		{"-target-use=0.4"},
+		{"-target-use=1.01"},
+		{"-target-use=NaN"},
 		{"-candidate-checks-per-day=-1"},
 		{"-candidate-checks-per-day=20001"},
 		{"-follow-per-day=-1"},
@@ -233,6 +236,36 @@ func TestSchedulerRefusesBadFlags(t *testing.T) {
 		if err := schedulerCmd(context.Background(), nil, quietLog, append([]string{"-metrics-addr="}, args...)); err == nil {
 			t.Errorf("scheduler %v: want a refusal", args)
 		}
+	}
+}
+
+// The scheduler's planner works with the share it was given.
+func TestSchedulerPlansWithTargetUse(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	others := "metrics,candidate checks,channel following,partitions,rearm,search terms,API data expiry,commenter graph,privacy audit," +
+		"suppression list copy,archive,archive scrub,raw scrub,erasure answers,retention,database size,coverage roll-up," +
+		"comment coverage catch-up,outbox prune,keyword variants,keyword list,keyword suggestions,facebook discovery,enrichment order,tiers"
+	done := make(chan error, 1)
+	go func() {
+		done <- schedulerCmd(ctx, pool, quietLog, []string{"-metrics-addr=", "-target-use=0.85", "-pause-tasks=" + others})
+	}()
+	var use float64
+	for use == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("the scheduler stopped before a plan: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		_ = pool.QueryRow(ctx, `SELECT (detail->>'target_use')::float8 FROM capacity_reports`).Scan(&use)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if use != 0.85 {
+		t.Errorf("planned with %v of the IPs' limit, want 0.85", use)
 	}
 }
 

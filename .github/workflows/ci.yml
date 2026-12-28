@@ -233,6 +233,9 @@ jobs:
           for a in rank-candidates=true candidate-checks-per-day=20000 follow-per-day=200 follow-min-score=0.6 follow-owner-share=1; do
             grep -q -- "-$a\$" out/ranked.txt || { echo "discovery's values didn't become -$a"; exit 1; }
           done
+          # The planner fills 70% of the IPs' limit by default, 90% in production (measured on 28 December).
+          grep -q -- '-target-use=0.9$' out/production.yaml || { echo "production must plan with 90% of the IPs' limit"; exit 1; }
+          grep -q -- '-target-use=0.7$' out/scheduler-paused.yaml || { echo "scheduler.targetUse must be 0.7 by default"; exit 1; }
           for a in api-units-per-day=9500 api-first-look=false api-comment-counts=off; do
             grep -q -- "-$a\$" out/production.yaml || { echo "the API beside the website must be off by default (-$a)"; exit 1; }
           done
@@ -261,6 +264,8 @@ jobs:
           refuses() { if helm template yts deploy/helm/yts "$@" >/dev/null 2>&1; then echo "rendered, but must refuse: $*"; exit 1; fi; }
           refuses --set image.repository=registry.invalid/yts --set worker.replicas=2
           refuses --set image.repository=registry.invalid/yts --set scheduler.replicas=2
+          refuses --set image.repository=registry.invalid/yts --set scheduler.targetUse=1.1
+          refuses --set image.repository=registry.invalid/yts --set scheduler.targetUse=0
           refuses --set image.repository=registry.invalid/yts --set worker.workers=20 --set worker.avatarWorkers=20
           refuses --set image.repository=registry.invalid/yts --set worker.channelJobs=0
           refuses --set image.repository=registry.invalid/yts --set worker.commentPageNumbers=yes

@@ -229,6 +229,11 @@ scheduler:
   # 1: only as much as the capacity planner needs to fit the IPs. New-upload
   # detection and tiers A and B are never slowed. Runbook §7.
   minStretch: 1
+  # The share of the IPs' limit (0.5 to 1) that the capacity planner may fill
+  # before it refreshes tiers C, D and M less often. What it leaves is for
+  # retries, rests and spare-time work. It changes no request's pace, and the
+  # IPs the planner recommends are always counted at 0.7. Runbook §7.
+  targetUse: 0.7
   # Facebook discovery (the owner, D-065): every 10 minutes the scheduler
   # sends the Facebook links found on listed channels' About panels and
   # descriptions to the Facebook collector, each link once, at most

@@ -15,6 +15,10 @@
 {{- if and (not $d.ranked) (or (gt (int $d.checksPerDay) 0) (gt (int $d.followPerDay) 0)) -}}
 {{- fail "discovery.checksPerDay and discovery.followPerDay need discovery.ranked: true; without it every accepted channel is followed at once" -}}
 {{- end }}
+{{- $use := float64 .Values.scheduler.targetUse -}}
+{{- if or (lt $use 0.5) (gt $use 1.0) -}}
+{{- fail "scheduler.targetUse must be 0.5 to 1" -}}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,6 +59,7 @@ spec:
             - scheduler
             - -metrics-addr=:{{ .Values.scheduler.opsPort }}
             - -min-stretch={{ .Values.scheduler.minStretch }}
+            - -target-use={{ $use }}
             - -candidate-checks-per-day={{ int $d.checksPerDay }}
             - -follow-per-day={{ int $d.followPerDay }}
             - -follow-min-score={{ $d.followMinScore }}

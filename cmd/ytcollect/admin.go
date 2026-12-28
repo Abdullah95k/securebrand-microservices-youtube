@@ -262,6 +262,7 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	outboxKeep := fs.Duration("outbox-keep", outbox.Keep, "how long sent outbox events stay before the hourly prune deletes them (unsent ones always stay; the owner set 7 days on 7 November)")
 	pauseTasks := fs.String("pause-tasks", "", "scheduler tasks not to run for now, comma-separated by name (for an incident; nothing is deleted)")
 	minStretch := fs.Float64("min-stretch", 1, "refresh tiers C, D and M at least this many times less often (1: only as the capacity planner needs; at most 8)")
+	targetUse := fs.Float64("target-use", usage.TargetUse, "the share (0.5 to 1) of the IPs' limit that the capacity planner may fill before it refreshes tiers C, D and M less often")
 	fbURL := fs.String("fb-url", "", "the Facebook collector's API address: send it the Facebook links of listed channels (D-065; empty: off)")
 	fbKeyFile := fs.String("fb-key-file", "/etc/yts-fb-discovery/key", "the file holding the Facebook collector's API key (with -fb-url)")
 	fbDaily := fs.Int("fb-daily", fbdisc.DefaultDaily, "most new Facebook links sent a day (UTC); -1: no daily limit")
@@ -305,6 +306,9 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	}
 	if *minStretch < 1 || *minStretch > capacity.MaxStretch {
 		return fmt.Errorf("scheduler: -min-stretch %v is not between 1 and %v", *minStretch, capacity.MaxStretch)
+	}
+	if !(*targetUse >= 0.5 && *targetUse <= 1) {
+		return fmt.Errorf("scheduler: -target-use %v is not between 0.5 and 1", *targetUse)
 	}
 	reg := metrics.New()
 	health := &ops.Health{}
@@ -442,11 +446,11 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			return err
 		}},
 		{Name: "capacity", Every: time.Hour, Run: func() error {
-			r, err := capacity.PlanWith(ctx, pool, time.Now(), capacity.Options{MinStretch: *minStretch, ChecksPerDay: *checksPerDay})
+			r, err := capacity.PlanWith(ctx, pool, time.Now(), capacity.Options{MinStretch: *minStretch, TargetUse: *targetUse, ChecksPerDay: *checksPerDay})
 			if err == nil {
-				log.Info("capacity plan", "supply_per_hour", int(r.SupplyPerHour), "demand_per_hour", int(r.DemandPerHour),
+				log.Info("capacity plan", "supply_per_hour", int(r.SupplyPerHour), "target_use", r.TargetUse, "demand_per_hour", int(r.DemandPerHour),
 					"fixed_per_hour", int(r.FixedPerHour), "stretchable_per_hour", int(r.StretchablePerHour),
-					"spare_time_per_hour", int(r.SpareTimePerHour), "spare_debt_hours", r.SpareDebtHours, "top_kinds", r.TopKinds(6),
+					"pages_per_hour", int(r.PagesPerHour), "spare_time_per_hour", int(r.SpareTimePerHour), "spare_debt_hours", r.SpareDebtHours, "top_kinds", r.TopKinds(6),
 					"stretch", r.Stretch, "min_stretch", *minStretch, "recommended_ips", r.RecommendedIPs, "debt_hours", r.DebtHours)
 			}
 			return err

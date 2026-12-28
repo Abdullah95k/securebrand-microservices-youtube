@@ -16,6 +16,20 @@ The current state of the YouTube collector, for the owner and the master session
     everything merged up to then, with `worker.commentPageNumbers: on`, `worker.workers` 24, `discovery.ranked: true`,
     `discovery.checksPerDay` 480, `discovery.followPerDay` 0, `api.firstLook: true` and `api.commentCounts: compare`.
     **Since 20:59 on 27 December it runs `41b97df`** (the fix of the channel check below), with `discovery.checksPerDay` 4,800.
+  - **Room for more channels (the master's counts, 28 December, 21:03 to 21:12):** 1,218,963 requests in 24 hours, 95% of what 40
+    IPs can make, 80 blocked (0.07 per 1,000), nothing late, no dead check. No older video waits for its reading. One tier A
+    channel still has 4,208 older videos without comments, one tier B channel 3,895.
+    - **30,065 channels are checked,** as free time went to the checks. In the ranking with 0.7 or more: 170 of the owner's lists
+      and 1,454 new finds; with 0.5 or more: 552 and 5,075.
+    - **The plan's sum was too high, and is corrected (the master's yes of 28 December; no migration, no schema or contract
+      change).** It counted every refresh of a video, also those that a comment check's page stands for since `on`: 46,315
+      requests an hour, where about 36,500 are needed. As soon as channels of tier C are followed, it would have slowed them
+      down, in the end to 8 times less often. Now it leaves out what doesn't run. New value `scheduler.targetUse` (0.7 by
+      default, 0.9 in production): how much of the IPs the plan may fill. The IPs it recommends are still counted at 70%.
+      New metrics `yt_capacity_target_use` and `yt_capacity_pages_per_hour`. Runbook §7.
+    - **Asked of the owner on 28 December, open:** 100 or 50 new channels a day. Proposed: 100, half from the owner's lists, new
+      finds from 0.7 on, and a look at the real cost and the disk after 7 days. Nothing new is followed until the owner answers
+      and the corrected plan runs.
   - **The first night of `41b97df` (the master's counts, 28 December, 08:12):** in 8 hours 407,618 requests (about 51,000 an hour),
     33 blocked (0.08 per 1,000), nothing late, no dead check.
     - **All of tier B's older videos are read:** 35,815 waited at 23:47, 1 at 08:12. Their comments are next: 28,743 comment jobs

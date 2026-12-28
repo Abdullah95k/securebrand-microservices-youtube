@@ -11,11 +11,11 @@ import (
 )
 
 // What the checks of videos' comments find, beside the comment count that
-// the watch page shows before anything else is read (runbook §34). It only
-// counts: whether a check could stop at that page when the count hasn't
-// changed is the owner's decision, with these numbers.
+// the watch page shows before anything else is read (runbook §34). It counts
+// the full checks; those that stop at that page are counted apart (light.go).
 
-// lastCount is what the page showed at the video's last full scan.
+// lastCount is what the page showed at the video's last full scan. One that
+// stopped at the page leaves it as it is.
 type lastCount struct {
 	count int64 // 0: no count shown
 	at    time.Time
@@ -125,6 +125,8 @@ func (e *Engine) keepCount(ctx context.Context, v video, first bool, last *lastC
 	return err
 }
 
+const checkRequestsHelp = "Requests of the checks of videos' comments: the page read first, and the rest"
+
 // countCheck counts one full scan. The labels name no channel or video.
 func (e *Engine) countCheck(v video, label, found string, last *lastCount, res readResult) {
 	if e.Metrics == nil {
@@ -142,9 +144,8 @@ func (e *Engine) countCheck(v video, label, found string, last *lastCount, res r
 	const newHelp = "New comments and replies that the checks of videos' comments found"
 	add("yt_comment_check_new_total", newHelp, "kind", "comment", int64(res.newOnes-res.newReplies))
 	add("yt_comment_check_new_total", newHelp, "kind", "reply", int64(res.newReplies))
-	const reqHelp = "Requests of the checks of videos' comments: the page read first, and the rest"
-	add("yt_comment_check_requests_total", reqHelp, "part", "page", res.pageRequests)
-	add("yt_comment_check_requests_total", reqHelp, "part", "rest", res.restRequests)
+	add("yt_comment_check_requests_total", checkRequestsHelp, "part", "page", res.pageRequests)
+	add("yt_comment_check_requests_total", checkRequestsHelp, "part", "rest", res.restRequests)
 
 	n, ok := res.pageCount()
 	if last != nil && last.late != "" {

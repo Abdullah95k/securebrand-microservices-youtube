@@ -222,6 +222,12 @@ jobs:
             helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set worker.commentPageNumbers="${v%:*}" |
               grep -q -- "-comment-page-numbers=${v#*:}\$" || { echo "worker.commentPageNumbers=${v%:*} must mean ${v#*:}"; exit 1; }
           done
+          # The owner, 29 December: lighter comment checks, by tier. Off by default.
+          if grep -q -- '-light-comment-checks' out/production.yaml out/scheduler-paused.yaml; then echo "lighter comment checks must be off by default"; exit 1; fi
+          for v in '{A}:A' '{A,B}:A,B' 'C:C'; do
+            helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set "worker.lightCommentChecks=${v%:*}" |
+              grep -q -- "-light-comment-checks=${v#*:}\$" || { echo "worker.lightCommentChecks=${v%:*} must mean ${v#*:}"; exit 1; }
+          done
           # The owner, 26 December: one overall ranking of accepted channels. Off by default; the values reach both programs.
           for f in production scheduler-paused; do
             for a in rank-candidates=false candidate-checks-per-day=0 follow-per-day=0 follow-min-score=0.5 follow-owner-share=0.5; do
@@ -269,6 +275,8 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set worker.workers=20 --set worker.avatarWorkers=20
           refuses --set image.repository=registry.invalid/yts --set worker.channelJobs=0
           refuses --set image.repository=registry.invalid/yts --set worker.commentPageNumbers=yes
+          refuses --set image.repository=registry.invalid/yts --set 'worker.lightCommentChecks={A,X}'
+          refuses --set image.repository=registry.invalid/yts --set worker.lightCommentChecks=true
           refuses --set image.repository=registry.invalid/yts --set discovery.checksPerDay=480
           refuses --set image.repository=registry.invalid/yts --set discovery.followPerDay=50
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.checksPerDay=20001

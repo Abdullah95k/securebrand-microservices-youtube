@@ -67,7 +67,11 @@ type Engine struct {
 	// SkipByCount: a hot channel's comment scan stops after its first page
 	// when YouTube's comment count is what it was at the last full scan.
 	SkipByCount bool
-	Metrics     *metrics.Registry // nil: none
+	// Light: the tiers whose videos' comment checks may stop at the page
+	// that is read first, when its comment count says that nothing is new
+	// (light.go). Never on a hot channel.
+	Light   map[policy.Tier]bool
+	Metrics *metrics.Registry // nil: none
 	// Videos also uses the watch pages that comment checks open (nil: no).
 	Videos Videos
 	// APICounts: the official API's numbers are read before each check of a
@@ -136,6 +140,7 @@ type video struct {
 	displayed     ytparse.Count
 	hot           bool      // a client watches its channel (registry.Hot): never log that
 	skipAt        *int64    // stop when the page still shows this comment count
+	light         bool      // skipAt is for Engine.Light, not SkipByCount
 	api           *apiCount // what the official API gave for this check
 }
 
@@ -257,9 +262,11 @@ func (e *Engine) read(ctx context.Context, v video, stopEarly bool) (readResult,
 // readSection is read after the page that holds the comment section.
 func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *readResult, sectionToken, prefer string) error {
 	displayed := res.onPage
-	if v.skipAt != nil && displayed.Exact && displayed.Min == *v.skipAt {
-		res.skipped = true
-		return nil
+	if v.skipAt != nil {
+		if stop, err := e.stopsAtPage(ctx, v, *res, sectionToken); err != nil || stop {
+			res.skipped = stop
+			return err
+		}
 	}
 	if sectionToken == "" {
 		res.complete, res.noSection = true, true // comments off, or none
@@ -663,6 +670,8 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 		}
 		if last != nil && e.SkipByCount && v.hot && e.counted(v) && e.now().Sub(last.at) < countTrust {
 			v.skipAt = &last.count
+		} else if e.lightNow(v, last) {
+			v.skipAt, v.light = &last.count, true
 		}
 		if v.api, err = e.apiCount(ctx, v.id); err != nil {
 			return time.Time{}, err
@@ -673,7 +682,9 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 		return time.Time{}, err
 	}
 	if res.skipped {
-		if e.Metrics != nil {
+		if v.light {
+			e.countStopped(v, last, res)
+		} else if e.Metrics != nil {
 			e.Metrics.Add("yt_comment_scans_skipped_total", "Comment scans that stopped after one page: YouTube's comment count had not changed", nil, 1)
 		}
 		return e.nextScan(ctx, j, v, age)
@@ -711,22 +722,30 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 	return e.nextScan(ctx, j, v, age)
 }
 
-// nextScan is when a video's or post's comments are scanned again, by its
-// age.
-func (e *Engine) nextScan(ctx context.Context, j queue.Job, v video, age time.Duration) (time.Time, error) {
-	// New comments (P1) while it is new, refreshes (P2) after (D-052).
-	d, prio := policy.CommentScan(v.tier, age), queue.ScanPriority(age)
+// interval is how long after a scan a video's or post's comments are scanned
+// again, by its age. 0: never.
+func (e *Engine) interval(v video, age time.Duration) time.Duration {
+	d := policy.CommentScan(v.tier, age)
 	if v.hot {
 		d = policy.HotCommentScan(age)
-		if age < policy.HotCommentsFor {
-			prio = queue.P1
-		}
-	}
-	if d == 0 {
-		return time.Time{}, nil // past the plan's last late-comment scan
 	}
 	if e.Stretch != nil {
 		d = policy.Stretch(d, v.tier, e.Stretch())
+	}
+	return d
+}
+
+// nextScan is when a video's or post's comments are scanned again, by its
+// age.
+func (e *Engine) nextScan(ctx context.Context, j queue.Job, v video, age time.Duration) (time.Time, error) {
+	d := e.interval(v, age)
+	if d == 0 {
+		return time.Time{}, nil // past the plan's last late-comment scan
+	}
+	// New comments (P1) while it is new, refreshes (P2) after (D-052).
+	prio := queue.ScanPriority(age)
+	if v.hot && age < policy.HotCommentsFor {
+		prio = queue.P1
 	}
 	if err := queue.Reprioritize(ctx, e.Pool, j, prio); err != nil {
 		return time.Time{}, err

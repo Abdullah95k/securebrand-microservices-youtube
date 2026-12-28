@@ -127,6 +127,12 @@ worker:
   # of about 4. Off until yt_comment_count_checks_total shows that the count
   # keeps up with the comments (runbook §31).
   commentCountSkip: false
+  # Lighter comment checks, by tier (the owner, 29 December), for example
+  # [A, B]: a check stops at the video's page, 1 request instead of 3 or 4,
+  # when YouTube's comment count is that of the last full check. A full one
+  # still comes at least once a day, once a week for videos over 7 days old.
+  # Clients' channels are always checked in full. Runbook §34.
+  lightCommentChecks: []
   # A video's views, likes and comment count from the page its comment check
   # opens anyway, instead of a request of their own (runbook §32):
   # "off"; "compare": only compared with the video's last reading and counted

@@ -18,8 +18,8 @@ import (
 // video's coverage goes out in the same transaction, when it is due
 // (outbox.CommentCoverage). It returns the completeness in percent.
 //
-// A scan that stopped at an unchanged comment count (SkipByCount) read no
-// comments and doesn't come here.
+// A scan that stopped at an unchanged comment count (SkipByCount, Light) read
+// no comments and doesn't come here.
 func (e *Engine) finish(ctx context.Context, v video, res readResult, full bool) (float64, error) {
 	pct := 100.0
 	err := pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {

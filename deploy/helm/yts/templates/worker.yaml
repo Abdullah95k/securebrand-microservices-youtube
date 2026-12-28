@@ -21,6 +21,12 @@
 {{- if not (has $pages (list "off" "compare" "on")) -}}
 {{- fail (printf "worker.commentPageNumbers must be off, compare or on, not %q" $pages) -}}
 {{- end }}
+{{- $light := splitList "," (join "," .Values.worker.lightCommentChecks) | compact -}}
+{{- range $light -}}
+{{- if not (has . (list "A" "B" "C" "D" "M")) -}}
+{{- fail (printf "worker.lightCommentChecks holds tiers (A, B, C, D, M), not %q" .) -}}
+{{- end -}}
+{{- end }}
 {{- $counts := toString .Values.api.commentCounts -}}
 {{- $counts = get (dict "false" "off") $counts | default $counts -}}
 {{- if not (has $counts (list "off" "compare")) -}}
@@ -78,6 +84,9 @@ spec:
             - -comment-cap={{ .Values.worker.commentCap }}
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}
             - -comment-page-numbers={{ $pages }}
+            {{- with $light }}
+            - -light-comment-checks={{ join "," . }}
+            {{- end }}
             - -drain={{ .Values.worker.drain }}
             - -backfill-days={{ .Values.worker.backfillDays }}
             - -raw-sample={{ .Values.worker.rawSample }}

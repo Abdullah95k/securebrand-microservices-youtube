@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **28 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **29 December 2026** (Iraq time).
 
 ## Where it stands
 
@@ -27,9 +27,25 @@ The current state of the YouTube collector, for the owner and the master session
       down, in the end to 8 times less often. Now it leaves out what doesn't run. New value `scheduler.targetUse` (0.7 by
       default, 0.9 in production): how much of the IPs the plan may fill. The IPs it recommends are still counted at 70%.
       New metrics `yt_capacity_target_use` and `yt_capacity_pages_per_hour`. Runbook §7.
-    - **Asked of the owner on 28 December, open:** 100 or 50 new channels a day. Proposed: 100, half from the owner's lists, new
-      finds from 0.7 on, and a look at the real cost and the disk after 7 days. Nothing new is followed until the owner answers
-      and the corrected plan runs.
+    - **100 new channels a day and more (the owner, 29 December, through the master, asked whether to follow 100 a day, half of
+      them from the owner's lists):** "Yes and if more if possible then even better". The master starts with 150 a day, 75 from
+      the lists and 75 new finds from 0.7 on, once two plans in a row are right with the corrected sum (release `fbcb15d`,
+      planned for about 03:45 on 29 December). After 4 days yts and the master look at the real cost, the disk and late work.
+      Back to 0 when the plan slows channels in two hourly plans in a row, or more than 100 jobs are late for an hour. The limit
+      is the total, not the pace: about 1,000 more channels at 8 requests an hour each.
+    - **Lighter comment checks (the owner, 29 December, through the master): "yes, use the lighter comment checks".** A check
+      stops at the video's page, 1 request instead of 3 or 4, when YouTube's comment count is that of the last full check. A
+      full check still comes at least about once a day, once a week for videos over 7 days old. Always full: rounded counts,
+      videos over 30 days old and the channels that clients watch. New value `worker.lightCommentChecks`, a list of tiers, empty
+      by default: tier A can go first. New metric `yt_comment_checks_stopped_total`; no migration, no schema or contract change.
+      What others can notice: a video's `synced_at` stays at the last full check, so it can be a day (a week) old, and a
+      comment's new likes and edits come about once a day. Runbook §34.
+      - **What it saves (from the master's counts of the 24 hours to 02:02 on 29 December, with 1,222,602 requests):** tier A
+        made 101,000 checks that found the count unchanged or no comments. Up to 88,900 of them would stop, about 7,700 requests
+        an hour or 15% of all; tier B up to 17,000 of 23,900, about 1,400 an hour.
+      - **What would come later:** 100 of tier A's 101,000 such checks and 38 of tier B's 23,900 found something new.
+    - **View counts (the master's last count, 29 December):** clearly lower than the one before in 0.75% of the pairs 15 to 45
+      minutes apart and 0.09% of those further apart. As before; this is no longer counted.
   - **The first night of `41b97df` (the master's counts, 28 December, 08:12):** in 8 hours 407,618 requests (about 51,000 an hour),
     33 blocked (0.08 per 1,000), nothing late, no dead check.
     - **All of tier B's older videos are read:** 35,815 waited at 23:47, 1 at 08:12. Their comments are next: 28,743 comment jobs
@@ -106,12 +122,13 @@ The current state of the YouTube collector, for the owner and the master session
       3,938 checks, all with the API's count in time; 129 had one from before to compare with: 122 the same, 7 changed.
     - **Then the owner's decision,** with a day or two of those figures: whether a check is left out when the API's count is the
       same. The master's wishes hold: never two in a row for more than a day on a video under 7 days, never on a rounded count
-      (the API's are exact), never for channels that clients watch.
+      (the API's are exact), never for channels that clients watch. On 29 December the owner chose the count on the video's page
+      instead (lighter comment checks, above); the API's stays compared only.
   - **How many comment checks find nothing new is counted since 05:57 on 27 December (the master's yes, 26 December).** Tier A's
     videos under 3 days old already had such a count: in 35,680 of 42,324 checks in 24 hours (84%) YouTube's comment count was
     the same as before, and 79 of those found something new. A check that stops at the first page then would save about 3 of its 4
-    requests. The new counters say it for every tier and age, with the requests and how late a comment would come. **Nothing is
-    skipped; that would be the owner's decision,** with these numbers. Migration `0041` adds one column to `comment_counts`,
+    requests. The new counters say it for every tier and age, with the requests and how late a comment would come. Nothing was
+    skipped; the owner decided on 29 December (lighter comment checks, above). Migration `0041` adds one column to `comment_counts`,
     yts's own table; no contract or event change, no new setting, no extra request. Runbook §34.
   - **Dates: the exact ones are right, some first ones weren't (found by the portal, 26 December).** For 99.97% of 110,995
     videos the exact date and the date on the page are the same day. But for about 1 in 10 of the 32,725 videos whose first

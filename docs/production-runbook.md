@@ -989,8 +989,9 @@ the reading ended. At once when the state or a count changed; when only the time
 last reading of each video is in the table `comment_reads`. What `synced_at` says and doesn't:
 - It is when the comments were last read, not when all of them were. A usual reading takes the newest comments and stops at the
   ones it knows; every comment is read again in the full re-reads (at 7 and 30 days, or at 30 days for tiers C and D).
-- With `worker.commentCountSkip` on, a check that stops because YouTube's comment count hasn't changed reads no comments, so
-  `synced_at` stays, for up to 4 hours.
+- A check that stops because YouTube's comment count hasn't changed reads no comments, so `synced_at` stays: for about a day at
+  most in the tiers of `worker.lightCommentChecks`, a week for videos over 7 days old (§34), and up to 4 hours with
+  `worker.commentCountSkip` (§31).
 - It is empty for a video whose comments were never read.
 
 Videos read before this was sent (before 23 December) are sent once by the scheduler's `comment coverage catch-up`, at most 500
@@ -1652,12 +1653,42 @@ ON CONFLICT (kind, entity_id) DO NOTHING;
 description in the feed matches, or when a search finds it. Its tags can't be seen before it is opened, so one that matches only
 by its tags is noted and not collected, unless a search finds it.
 
-## 34. How many comment checks find nothing new
+## 34. Comment checks: how many find nothing new, and lighter ones
 
 A check of a video's comments opens the video's page first, and that page shows YouTube's comment count. It then reads the
-comment section, usually 3 requests more. Since the release with migration `0041` every such check is counted by what the count
-said and by what the check then found. **It only counts:** every check still reads what it read before. Whether a check may stop
-at the page when nothing changed is the owner's decision, with these numbers.
+comment section, usually 2 or 3 requests more. Since the release with migration `0041` every such check is counted by what the
+count said and by what the check then found. With these numbers the owner decided (29 December: "yes, use the lighter comment
+checks") that a check may stop at the page when the count says nothing is new.
+
+**Lighter checks** (`worker.lightCommentChecks`, a list of tiers, for example `[A]` or `[A, B]`; empty, the default: every check
+is full). In those tiers a check stops at the page, 1 request instead of 3 or 4, when the page shows exactly the count of the
+last full check, or no count and yts holds no comment of the video. It is always a full check:
+- when the last full one is a day old, or would be before the next check comes: a week for videos over 7 days old. A check runs
+  a little after its time, so it can be up to an hour more, and as late as the queue is. So a comment that the count doesn't
+  show, an edit and a comment's new likes come after a day (a week) at most;
+- on videos over 30 days old, and wherever checks are a day (a week) apart anyway, as in tier C after the second day;
+- when the count is rounded ("1.2K"), gone although comments are held, or was not exact last time;
+- after a full check that found something new under an unchanged count: YouTube's count lags on that video;
+- on the channels that clients watch, which have a setting of their own (§31).
+
+The video's own numbers still come from the page (§32), at every check. `synced_at` in the video's coverage stays at the last
+full check, so it can be a day (a week) old while the video is checked every hour.
+
+**After switching a tier on,** a day later:
+
+```
+sum by (tier, age, count) (increase(yt_comment_checks_stopped_total[24h]))
+```
+
+These are the checks that stopped. They are not in `yt_comment_checks_total`, which counts full checks alone; their page is in
+`yt_comment_check_requests_total{part="page"}`. Then compare with the day before:
+
+```
+sum by (tier, kind) (increase(yt_comment_check_new_total{count!~"first.*"}[24h]))
+```
+
+It should stay about the same: what is found later is still found. A clear drop in that tier, without fewer new videos, means
+that something is missed: take the tier out of the list and deploy. Nothing is lost by that; the next checks are full.
 
 **What the page's count said, and what the check found,** in the last 24 hours:
 
@@ -1669,7 +1700,8 @@ sum by (tier, age, count, new) (increase(yt_comment_checks_total[24h]))
 - `new`: `comments` (at least one new comment), `replies` (only replies were new) or `no`. New means that yts didn't hold it.
 - `count`:
   - `same`: the exact count of the last check. `none`: no count on the page, and yts holds no comment of the video. With
-    `new="no"` the check could have stopped at the page; with anything else, stopping would have delayed what it found.
+    `new="no"` the check could have stopped at the page; with anything else, stopping would have delayed what it found. In a
+    tier with lighter checks, these are the full checks of the day or week, and something new was found that late.
   - `changed`: another count. With `new="no"`, a comment was deleted, or the new one is a reply that a check doesn't reach: it
     reads replies only in the threads of its first pages.
   - `gone`: no count, although yts holds comments of the video. `rounded` ("1.2K"): says nothing. `unknown`: no exact count from
@@ -1679,8 +1711,8 @@ sum by (tier, age, count, new) (increase(yt_comment_checks_total[24h]))
 
 The full re-reads at 7 and 30 days (job kind `sweep`) aren't counted here, nor are community posts.
 
-**The requests that stopping would save,** beside all requests of these checks (`part="page"` is the page, `rest` everything
-after it):
+**The requests that stopping would save** at most, in a tier without lighter checks, beside all requests of these checks
+(`part="page"` is the page, `rest` everything after it):
 
 ```
 sum by (tier, age, count) (increase(yt_comment_check_requests_total{part="rest"}[24h]))

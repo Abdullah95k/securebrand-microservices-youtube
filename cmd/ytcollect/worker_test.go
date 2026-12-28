@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -62,6 +63,26 @@ func TestAPICommentCounts(t *testing.T) {
 		}
 		if got := strings.Contains(err.Error(), "-api-comment-counts"); got != refused {
 			t.Errorf("%s: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
+// The tiers with lighter comment checks: none by default, and a list with
+// anything but tiers stops the worker before it starts.
+func TestLightCommentChecksHoldTiers(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for list, want := range map[string]string{"": "map[]", "A": "map[A:true]", " A, b,": "map[A:true B:true]"} {
+		if got, err := parseTiers(list); err != nil || fmt.Sprint(got) != want {
+			t.Errorf("%q: %v (%v), want %s", list, got, err, want)
+		}
+	}
+	for list, refused := range map[string]bool{"": false, "A,B": false, "A,X": true, "true": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), []string{"-light-comment-checks=" + list})
+		if err == nil {
+			t.Fatalf("%q: started without a proxy list", list)
+		}
+		if got := strings.Contains(err.Error(), "-light-comment-checks"); got != refused {
+			t.Errorf("%q: %v; refused %v, want %v", list, err, got, refused)
 		}
 	}
 }

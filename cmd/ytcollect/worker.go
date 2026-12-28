@@ -30,6 +30,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/monitor"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ops"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/phase0"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
@@ -104,6 +105,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	apiCounts := fs.String("api-comment-counts", "off", "with an API key: compare reads the official API's numbers of 50 videos a unit before their comment checks and counts whether they would have told what each check finds; every check still runs")
 	suggestedDaily := fs.Int("suggested-daily", discovery.DefaultSuggestedDaily, "most new discovery candidates a day from suggested videos (0: off; -1: no daily limit)")
 	skipByCount := fs.Bool("comment-count-skip", false, "stop the comment scan of a client's channel's video after one page when YouTube's comment count has not changed (switch on once yt_comment_count_checks_total shows the count keeps up)")
+	lightChecks := fs.String("light-comment-checks", "", "tiers, comma-separated, whose videos' comment checks stop after one page when YouTube's comment count is that of the last full check; a full one still comes at least once a day, once a week for videos over 7 days old, and clients' channels are always checked in full (empty: every check is full)")
 	pageNumbers := fs.String("comment-page-numbers", string(collect.PagesOff), "a video's views, likes and comment count from the page its comment check opens: off, compare (only compared with the video's last reading and counted) or on (stored; the video's own refresh then comes an interval later)")
 	mediaHold := fs.String("media-hold", "", "image kinds not downloaded for now, comma-separated (thumb, avatar, banner, author_avatar, post_image): their jobs stay queued")
 	if err := fs.Parse(args); err != nil {
@@ -116,6 +118,10 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	pages, err := collect.ParsePageNumbers(*pageNumbers)
 	if err != nil {
 		return fmt.Errorf("-comment-page-numbers: %w", err)
+	}
+	light, err := parseTiers(*lightChecks)
+	if err != nil {
+		return fmt.Errorf("-light-comment-checks: %w", err)
 	}
 	if *avatarWorkers < 0 || *avatarWorkers > 0 && *avatarWorkers >= *workers {
 		return fmt.Errorf("-avatar-workers must be 0 or more and below -workers (%d), not %d", *workers, *avatarWorkers)
@@ -204,7 +210,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		handlers[k] = h
 	}
 	eng := &comments.Engine{Pool: pool, Client: fetch.Client, Sup: sup, Log: log, Cap: *commentCap, Stretch: stretch.Value, Fill: rec,
-		Media: store != nil, SkipByCount: *skipByCount, Metrics: reg, Videos: svc}
+		Media: store != nil, SkipByCount: *skipByCount, Light: light, Metrics: reg, Videos: svc}
+	log.Info("comment checks", "light_tiers", *lightChecks)
 	for k, h := range eng.Handlers() {
 		handlers[k] = h
 	}
@@ -508,4 +515,17 @@ func serveOps(ctx context.Context, addr string, reg *metrics.Registry, health *o
 func announcement(proxies int, interval time.Duration, backfillDays int, pages collect.PageNumbers, now time.Time) capacity.Worker {
 	return capacity.Worker{Proxies: proxies, IntervalS: interval.Seconds(), BackfillDays: backfillDays,
 		PageNumbers: pages == collect.PagesOn, At: now}
+}
+
+// parseTiers reads a comma-separated list of tiers.
+func parseTiers(s string) (map[policy.Tier]bool, error) {
+	out := map[policy.Tier]bool{}
+	for _, p := range splitList(s) {
+		t, err := policy.ParseTier(p)
+		if err != nil {
+			return nil, err
+		}
+		out[t] = true
+	}
+	return out, nil
 }

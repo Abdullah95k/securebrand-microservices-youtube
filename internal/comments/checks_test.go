@@ -59,6 +59,23 @@ func (c *checks) check(want ...string) int {
 		c.t.Fatal(err)
 	}
 	sent := len(c.yt.Requests()) - before
+	moved := c.reset()
+	for _, w := range want {
+		i := strings.LastIndex(w, " ")
+		if moved[w[:i]] != w[i+1:] {
+			c.t.Errorf("%s moved by %q, want %s", w[:i], moved[w[:i]], w[i+1:])
+		}
+		delete(moved, w[:i])
+	}
+	for k, v := range moved {
+		c.t.Errorf("%s moved by %s, not expected", k, v)
+	}
+	return sent
+}
+
+// reset returns by how much the counters moved since it was last called.
+func (c *checks) reset() map[string]string {
+	c.t.Helper()
 	var b strings.Builder
 	if _, err := c.reg.WriteTo(&b); err != nil {
 		c.t.Fatal(err)
@@ -80,17 +97,7 @@ func (c *checks) check(want ...string) int {
 		}
 		c.was[l[:i]] = l[i+1:]
 	}
-	for _, w := range want {
-		i := strings.LastIndex(w, " ")
-		if moved[w[:i]] != w[i+1:] {
-			c.t.Errorf("%s moved by %q, want %s", w[:i], moved[w[:i]], w[i+1:])
-		}
-		delete(moved, w[:i])
-	}
-	for k, v := range moved {
-		c.t.Errorf("%s moved by %s, not expected", k, v)
-	}
-	return sent
+	return moved
 }
 
 // row is the count kept for the next check: "count late", or "none".

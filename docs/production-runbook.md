@@ -367,12 +367,17 @@ the schedule asks for:
 
 - **What the IPs can do:** each IP makes a request every gap plus about 0.7 s for the answer: about 1,333 an hour at 2 s. That is
   counted at 70% busy, which leaves 30% for retries, rests and the lowest-priority work (backfill, commenter enrichment, images).
+  `scheduler.targetUse` sets that share, 90% in production ("How much of the IPs the plan may fill", below).
 - **What the schedule asks for,** from what each kind of job really cost in the last day. A job that comes back within the day
   counts as often as it runs, by its own last interval (since 22 December; before, each counted once a day, so the plan and
   its IP advice were too low). A job that hasn't run yet counts once, so on a new database the first hours' plans are low. It
   comes in two parts:
   - work that is never slowed: new uploads, the feeds and tab checks of every channel, tiers A and B, backfill and discovery;
   - refreshes that can be: tiers C, D and M's channel snapshots, posts, playlists, video stats and comment scans.
+
+  With `worker.commentPageNumbers: on`, a comment check's page stands for the video's own reading, so many of a video's
+  refreshes never run. Since the release after 28 December the plan leaves those out (the log's `pages_per_hour`,
+  `yt_capacity_pages_per_hour`). Before, it counted 46,315 requests an hour on 28 December where about 36,500 were needed.
 
   Images and commenter enrichment, the lowest priority, are left out: they run in whatever time is left and never slow a
   refresh (the log's `spare_time_per_hour`). Their backlog is not freshness debt either: the log shows it as
@@ -495,6 +500,26 @@ To slow refreshes down on purpose, set a floor (1 to 8) in the chart. The planne
 ```yaml
 scheduler:
   minStretch: 2
+```
+
+**How much of the IPs the plan may fill.** `scheduler.targetUse` (0.5 to 1; 0.7 by default, 0.9 in production) is the share of
+the IPs' limit up to which the planner slows nothing. It changes no request's pace: the gap per IP, the brake and the rests stay
+as they are. On 28 December the 40 IPs ran at 95% of their limit for 24 hours with 80 blocks in 1.2 million requests, so 70% would
+have slowed tier C for nothing.
+
+- **The IPs it recommends don't depend on it.** `recommended_ips`, `yt_capacity_recommended_ips` and `ytcollect report` always
+  count 70% busy. (They do fall with the release that leaves out the refreshes that never run: that is the count, not the setting.)
+- **What it risks:** on a day when YouTube slows the IPs, less room is left, and the planner doesn't see it: it counts what the
+  IPs can do at their normal speed.
+- **The first sign of such a day is `yt_discovery_late_jobs`** (jobs of new uploads, comments and refreshes over 30 minutes
+  late): normally 0 to a few. Over 100, following new channels pauses by itself (§35). Tier C is late first, because A and B go
+  before it. `yt_pool_speed` below 1 or more than 1 blocked request in 1,000 says it is the IPs; `yt_freshness_debt_hours` for
+  C shows how much is late.
+- **The way back** is one value, and only the scheduler restarts. The next hourly plan uses it:
+
+```yaml
+scheduler:
+  targetUse: 0.7
 ```
 
 When the stretch sits at 8 and `yt_freshness_debt_hours` still grows, the work that is never slowed fills the IPs alone: add IPs, or

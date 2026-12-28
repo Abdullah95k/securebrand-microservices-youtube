@@ -280,8 +280,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	host, _ := os.Hostname()
 	owner := fmt.Sprintf("%s/%d", host, os.Getpid())
 	announce := func() capacity.Worker {
-		return capacity.Worker{Proxies: len(proxies), IntervalS: interval.Seconds(), BackfillDays: *backfillDays, At: time.Now()}
+		return announcement(len(proxies), *interval, *backfillDays, pages, time.Now())
 	}
+
 	// At shutdown the planner stops counting this worker at once, so the
 	// next pod's capacity isn't counted twice for 15 minutes.
 	defer func() {
@@ -501,4 +502,10 @@ func serveOps(ctx context.Context, addr string, reg *metrics.Registry, health *o
 		health.Drain()
 	}()
 	ops.Serve(context.WithoutCancel(ctx), addr, ops.Mux(health, reg.Handler()), log)
+}
+
+// announcement is what the worker tells the capacity planner about itself.
+func announcement(proxies int, interval time.Duration, backfillDays int, pages collect.PageNumbers, now time.Time) capacity.Worker {
+	return capacity.Worker{Proxies: proxies, IntervalS: interval.Seconds(), BackfillDays: backfillDays,
+		PageNumbers: pages == collect.PagesOn, At: now}
 }

@@ -86,6 +86,10 @@ worker:
   suggestedDaily: -1
 
 scheduler:
+  # 40 IPs ran at 95% of their limit for a whole day with 80 blocks in 1.2
+  # million requests (28 December), so the plan may fill 90%. Back to 0.7
+  # when tier C's debt grows or the pool slows down (runbook §7).
+  targetUse: 0.9
   # fbs's API, if it is ever switched on: no daily limit either.
   fbDiscovery:
     dailyLimit: -1

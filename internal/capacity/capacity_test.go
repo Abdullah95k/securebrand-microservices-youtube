@@ -315,3 +315,172 @@ func TestPlanCountsCandidateChecksAtTheirPace(t *testing.T) {
 	near(t, "fixed at 480 a day", r.FixedPerHour, f.first.FixedPerHour+60, 0.01)
 	near(t, "spare-time work", r.SpareTimePerHour, f.first.SpareTimePerHour+6000, 0.01)
 }
+
+// repeats adds n jobs of a kind for a tier's channel that come back every
+// interval, each half-way between two runs.
+func (f *fixture) repeats(kind, prefix, channel string, prio, n int, every time.Duration) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(context.Background(), `INSERT INTO schedule (kind, entity_id, channel_id, priority, last_ok, due_at)
+		SELECT $1, $2::text || i, $3, $4, $5, $6 FROM generate_series(1, $7::int) i`,
+		kind, prefix, channel, prio, f.at.Add(-every/2), f.at.Add(every/2), n); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// announce makes w1 the only live worker, with pages of comment checks
+// standing for videos' own readings or not.
+func (f *fixture) announce(proxies int, pages bool) {
+	f.t.Helper()
+	if err := capacity.Announce(context.Background(), f.pool, "w1",
+		capacity.Worker{Proxies: proxies, IntervalS: 2, PageNumbers: pages, At: f.at}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// uploads fills the schedule with a tier's videos and their comment checks in
+// steady state: perDay new ones a day for 30 days, as the policy times them.
+func (f *fixture) uploads(tier policy.Tier, channel string, perDay int) {
+	f.t.Helper()
+	const day = 24 * time.Hour
+	for _, a := range []struct {
+		age  time.Duration
+		days int
+	}{{day, 2}, {4 * day, 5}, {15 * day, 23}} {
+		id := fmt.Sprintf("fake%s%d-", tier, a.age/day)
+		f.repeats("video", id, channel, 2, perDay*a.days, policy.VideoStats(tier, a.age))
+		f.repeats("comments", id, channel, 1, perDay*a.days, policy.CommentScan(tier, a.age))
+	}
+}
+
+// With comment checks' pages standing for videos' own readings, the plan
+// counts the refreshes that really run. On 28 December production had 1,377
+// uploads a day in tier A and 1,043 in tier B. Its videos took 10,374 jobs
+// and 10,658 requests an hour that evening; counting every refresh by
+// itself, as the planner did, gives 18,400 requests. Here at a tenth, at that
+// day's 10,610 jobs and 12,653 requests an hour.
+func TestPlanCountsRefreshesAsTheyRun(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	const chA, chB = "UCfakeCAPACITY0000000002", "UCfakeCAPACITY0000000003"
+	for id, tier := range map[string]policy.Tier{chA: policy.A, chB: policy.B} {
+		if err := registry.List(ctx, f.pool, nil, id, registry.Input{Input: id, Tier: tier}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.exec(`DELETE FROM schedule`)
+	f.exec(`INSERT INTO usage_hourly (hour, kind, jobs, failures, requests, bytes, blocks, run_ms)
+		VALUES (date_trunc('hour', now(), 'UTC'), 'video', 10610, 0, 12653, 0, 0, 0)`)
+	f.uploads(policy.A, chA, 138)
+	f.uploads(policy.B, chB, 104)
+
+	f.announce(4, false)
+	own := f.plan(capacity.Options{})
+	near(t, "every refresh by itself", own.DemandByKind["video"], 1840, 40)
+	if own.PagesPerHour != 0 {
+		t.Errorf("%v requests on pages that stand for nothing", own.PagesPerHour)
+	}
+	f.announce(4, true)
+	r := f.plan(capacity.Options{})
+	near(t, "with the pages", r.DemandByKind["video"], 1141, 5)
+	near(t, "beside the measured requests", r.DemandByKind["video"], 1066, 107) // within a tenth
+	near(t, "beside the measured jobs", r.DemandByKind["video"]*10610/12653, 1037, 104)
+	near(t, "what the pages save", r.PagesPerHour, own.DemandByKind["video"]-r.DemandByKind["video"], 0.01)
+	near(t, "comment checks", r.DemandByKind["comments"], own.DemandByKind["comments"], 0.01)
+	near(t, "fixed", r.FixedPerHour, own.FixedPerHour-r.PagesPerHour, 0.01)
+	if r.RecommendedIPs >= own.RecommendedIPs {
+		t.Errorf("recommended IPs %d with the pages, %d without", r.RecommendedIPs, own.RecommendedIPs)
+	}
+}
+
+// Each video's share of refreshes that run, by how its two intervals fit, and
+// the jobs whose refreshes all run.
+func TestPlanRefreshesBetweenChecks(t *testing.T) {
+	const chA, chC = "UCfakeCAPACITY0000000002", "UCfakeCAPACITY0000000001"
+	const hour = time.Hour
+	f := setup(t)
+	if err := registry.List(context.Background(), f.pool, nil, chA, registry.Input{Input: chA, Tier: policy.A}); err != nil {
+		t.Fatal(err)
+	}
+	f.announce(1, true)
+	for _, c := range []struct {
+		name            string
+		refresh, checks time.Duration
+		change          string
+		want            float64 // refreshes a day, if every page stood for a reading
+	}{
+		{"one between two checks", hour / 2, hour, "", 24},
+		{"the check a little later than planned", hour / 2, hour + time.Minute, "", 24 / (61.0 / 60)},
+		{"one between two checks, the second waits", 2 * hour, 3 * hour, "", 8},
+		{"none: they come together", 6 * hour, 6 * hour, "", 0},
+		{"none: checks come more often", 6 * hour, 2 * hour, "", 0},
+		{"none: checks come far more often", 24 * hour, hour, "", 0},
+		{"three of four", 6 * hour, 24 * hour, "", 3},
+		{"six of seven", 24 * hour, 7 * 24 * hour, "", 6.0 / 7},
+		{"no comment check", hour, 0, "", 24},
+		{"a dead comment check", hour, hour, `UPDATE schedule SET dead_at = now() WHERE kind = 'comments'`, 24},
+		{"comments never read yet", hour, hour, `UPDATE schedule SET last_ok = NULL WHERE kind = 'comments'`, 24},
+		{"an older video's first comment check, in spare time", hour, hour, `UPDATE schedule SET priority = 3 WHERE kind = 'comments'`, 24},
+		{"a live stream", hour, hour, `UPDATE schedule SET priority = 0 WHERE kind = 'video'`, 24},
+		{"another video's comment check", hour, hour, `UPDATE schedule SET entity_id = 'fakeOTHER' WHERE kind = 'comments'`, 24},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f.t = t
+			f.exec(`DELETE FROM schedule`)
+			f.repeats("video", "fakeV", chA, 2, 1, c.refresh)
+			if c.checks > 0 {
+				f.repeats("comments", "fakeV", chA, 1, 1, c.checks)
+			}
+			if c.change != "" {
+				f.exec(c.change)
+			}
+			r := f.plan(capacity.Options{})
+			all := float64(24*hour) / float64(c.refresh)
+			near(t, "refreshes a day", r.DemandByKind["video"]*24/capacity.Cost["video"], all-0.9*(all-c.want), 0.01)
+			near(t, "all of them", (r.DemandByKind["video"]+r.PagesPerHour)*24/capacity.Cost["video"], all, 0.01)
+		})
+	}
+
+	// Under a stretch both intervals are longer: the share is the same, and
+	// the demand is what it would be without the stretch.
+	f.t = t
+	f.exec(`DELETE FROM schedule`)
+	f.repeats("video", "fakeV", chC, 2, 1, 2*4*hour)
+	f.repeats("comments", "fakeV", chC, 1, 1, 2*8*hour)
+	f.setStretch(2)
+	r := f.plan(capacity.Options{})
+	near(t, "tier C's refreshes a day, without the stretch", r.DemandByKind["video"]*24/capacity.Cost["video"], 6-0.9*3, 0.01)
+	near(t, "on pages", r.PagesPerHour*24/capacity.Cost["video"], 0.9*3, 0.01)
+}
+
+// The share of the IPs' limit that the plan may fill is a setting. A plan
+// that asks for more than that still slows tier C, and the IPs it recommends
+// don't change with the setting.
+func TestPlanTargetUse(t *testing.T) {
+	f := setup(t)
+	full := 2 * 3600 / 4.7
+	r := f.plan(capacity.Options{TargetUse: 0.9})
+	near(t, "supply at 90%", r.SupplyPerHour, full*0.9, 0.01)
+	near(t, "the share", r.TargetUse, 0.9, 0)
+	near(t, "the default share", f.first.TargetUse, 0.7, 0)
+	// 1,000 of comment scans fit beside the 202 of fixed work: 1,379.
+	near(t, "stretch at 90%", r.Stretch, 1, 0)
+	if r.RecommendedIPs != f.first.RecommendedIPs {
+		t.Errorf("recommended IPs %d at 90%%, %d at 70%%; the advice must not depend on the setting", r.RecommendedIPs, f.first.RecommendedIPs)
+	}
+	// Twice the comment scans don't: 2,000 / (1,379 - 202) = 1.7, one step.
+	f.exec(`INSERT INTO usage_hourly (hour, kind, jobs, failures, requests, bytes, blocks, run_ms)
+		VALUES (date_trunc('hour', now(), 'UTC'), 'comments', 100, 0, 800, 0, 0, 0)`)
+	f.setStretch(1)
+	near(t, "the first step", f.plan(capacity.Options{TargetUse: 0.9}).Stretch, 1.5, 0.001)
+	// Fixed work alone over the limit: slowed further each hour, to 8 times.
+	f.exec(`INSERT INTO schedule (kind, entity_id, priority, due_at)
+		SELECT 'search', 'fake more ' || i, 2, now() + make_interval(secs => i * 10) FROM generate_series(0, 7999) i`)
+	f.setStretch(1)
+	for i := range 6 {
+		r = f.plan(capacity.Options{TargetUse: 0.9})
+		if i == 0 {
+			near(t, "over the limit, the first step", r.Stretch, 1.5, 0.001)
+		}
+	}
+	near(t, "over the limit", r.Stretch, capacity.MaxStretch, 0.001)
+}

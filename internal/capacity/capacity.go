@@ -5,10 +5,17 @@
 // it reports the freshness debt per tier and how many IPs would close the
 // gap.
 //
-// Supply is what the IPs make at the plan's 70% busy (usage.TargetUse),
-// counting each answer's time on top of the gap (usage.PerIPHour). Demand
-// splits into work the stretch can't slow (new uploads, the feeds and tabs,
-// tiers A and B, backfill, discovery, enrichment and images) and the
+// Supply is what the IPs make at Options.TargetUse of their limit (the
+// plan's 70% by default), counting each answer's time on top of the gap
+// (usage.PerIPHour). The IPs it recommends are always counted at the plan's
+// 70% (usage.TargetUse), so that the setting never changes the advice.
+//
+// While comment checks' pages stand for videos' own readings
+// (worker.commentPageNumbers: on), a video's refresh runs only between two
+// comment checks, and the demand counts it so.
+//
+// Demand splits into work the stretch can't slow (new uploads, the feeds
+// and tabs, tiers A and B, backfill, discovery, enrichment and images) and the
 // refreshes it can (C, D and M channels' snapshots, posts, playlists, video
 // stats and comment scans). The stretch is what makes them fit, moved at
 // most 1.5 times up or down per run, and never below Options.MinStretch
@@ -67,12 +74,20 @@ var Cost = map[string]float64{
 var Stretched = []string{queue.KindChannel, queue.KindPosts, queue.KindPlaylists, queue.KindVideo,
 	queue.KindComments, queue.KindPostComments}
 
+// pagesStand is the share of comment checks whose page can stand for the
+// video's own reading; after the others the refresh runs all the same. On 27
+// December 7,202 of 7,916 pages could.
+const pagesStand = 0.9
+
 // Worker is what a worker process announces about itself.
 type Worker struct {
-	Proxies      int       `json:"proxies"`
-	IntervalS    float64   `json:"interval_s"`
-	BackfillDays int       `json:"backfill_days,omitempty"` // for "ytcollect report"
-	At           time.Time `json:"at"`
+	Proxies      int     `json:"proxies"`
+	IntervalS    float64 `json:"interval_s"`
+	BackfillDays int     `json:"backfill_days,omitempty"` // for "ytcollect report"
+	// PageNumbers: a comment check's page stands for the video's own reading,
+	// whose refresh then comes an interval later (collect.PagesOn).
+	PageNumbers bool      `json:"page_numbers,omitempty"`
+	At          time.Time `json:"at"`
 	// Stopped is set when the worker shuts down, so the planner stops
 	// counting it at once (a new pod announces itself while the old one's
 	// announcement is still fresh). The report still reads the rest.
@@ -94,6 +109,10 @@ func Withdraw(ctx context.Context, q db.Querier, owner string, w Worker, at time
 type Options struct {
 	// MinStretch is the least stretch for C, D and M; 1 or less: none.
 	MinStretch float64
+	// TargetUse is the share of the IPs' limit the plan may fill; 0:
+	// usage.TargetUse. At more than that, refreshes of C, D and M are slowed
+	// later, and less room is left for a day on which YouTube slows the IPs.
+	TargetUse float64
 	// ChecksPerDay is the pace of candidate checks (discovery.PaceChecks).
 	// Above 0 the plan counts that many a day, and the checks that wait
 	// behind it as spare-time work: their number only grows, and counted as
@@ -104,13 +123,17 @@ type Options struct {
 // Report is one planner run.
 type Report struct {
 	At            time.Time `json:"at"`
-	SupplyPerHour float64   `json:"supply_per_hour"` // at usage.TargetUse
+	SupplyPerHour float64   `json:"supply_per_hour"` // at TargetUse
+	TargetUse     float64   `json:"target_use"`
 	// DemandPerHour is the work the schedule asks for without any stretch:
 	// FixedPerHour, which the stretch can't slow, plus StretchablePerHour.
 	DemandPerHour      float64 `json:"demand_per_hour"`
 	FixedPerHour       float64 `json:"fixed_per_hour"`
 	StretchablePerHour float64 `json:"stretchable_per_hour"`
 	SpareTimePerHour   float64 `json:"spare_time_per_hour"` // P4 work, not in the demand
+	// PagesPerHour is what the videos' refreshes would add to the demand if
+	// no comment check's page stood for them.
+	PagesPerHour float64 `json:"pages_per_hour"`
 	// DemandByKind splits the demand (fixed and stretchable, without any
 	// stretch) by job kind, in requests per hour.
 	DemandByKind   map[string]float64 `json:"demand_by_kind,omitempty"`
@@ -118,15 +141,17 @@ type Report struct {
 	MinStretch     float64            `json:"min_stretch,omitempty"`
 	DebtHours      map[string]float64 `json:"debt_hours"`       // overdue job-hours per tier, P4 work left out
 	SpareDebtHours float64            `json:"spare_debt_hours"` // overdue job-hours of P4 work (images, enrichment)
-	RecommendedIPs int                `json:"recommended_ips"`  // to do it all without a stretch
+	RecommendedIPs int                `json:"recommended_ips"`  // to do it all without a stretch, at usage.TargetUse
 	Workers        int                `json:"workers"`
 	Measured       map[string]float64 `json:"measured_cost,omitempty"` // requests per job, last day
 }
 
 // PerIPHour is what one IP makes in an hour at a gap of intervalS seconds,
 // at the plan's 70% busy.
-func PerIPHour(intervalS float64) float64 {
-	return usage.PerIPHour(time.Duration(intervalS*float64(time.Second))) * usage.TargetUse
+func PerIPHour(intervalS float64) float64 { return perIPHour(intervalS, usage.TargetUse) }
+
+func perIPHour(intervalS, use float64) float64 {
+	return usage.PerIPHour(time.Duration(intervalS*float64(time.Second))) * use
 }
 
 // Plan computes a report, stores it, and sets the stretch.
@@ -140,12 +165,16 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 	if o.MinStretch > 1 {
 		r.MinStretch = math.Min(o.MinStretch, MaxStretch)
 	}
+	if r.TargetUse = o.TargetUse; r.TargetUse <= 0 {
+		r.TargetUse = usage.TargetUse
+	}
 	// Supply: live workers (announced within 15 minutes).
 	rows, err := q.Query(ctx, `SELECT value FROM settings WHERE key LIKE 'capacity/%'`)
 	if err != nil {
 		return r, err
 	}
 	var interval float64
+	pages := false
 	for rows.Next() {
 		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
@@ -157,7 +186,8 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 			continue
 		}
 		r.Workers++
-		r.SupplyPerHour += float64(w.Proxies) * PerIPHour(w.IntervalS)
+		r.SupplyPerHour += float64(w.Proxies) * perIPHour(w.IntervalS, r.TargetUse)
+		pages = pages || w.PageNumbers
 		interval = math.Max(interval, w.IntervalS)
 	}
 	rows.Close()
@@ -197,22 +227,36 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 	// comes back within the day (a tier A feed: every 30 minutes) counts as
 	// often as it runs, by its own last interval: from its last run
 	// (last_ok) to when it is due. One that has not run yet counts once.
-	rows, err = q.Query(ctx, `SELECT s.kind,
-			COALESCE(c.tier, '') IN ('C', 'D', 'M') AND s.kind = ANY($2) AND s.priority > $3 AS stretched,
-			s.priority >= $4 AS spare,
-			COALESCE(sum(CASE WHEN s.last_ok IS NULL OR s.due_at <= s.last_ok THEN 1
-				ELSE GREATEST(1, 86400 / GREATEST(EXTRACT(EPOCH FROM s.due_at - s.last_ok)::float8, $5::float8)) END)
-				FILTER (WHERE s.due_at <= $1::timestamptz + interval '24 hours'), 0)::float8
-		FROM schedule s LEFT JOIN channels c ON c.id = s.channel_id
-		WHERE s.dead_at IS NULL GROUP BY 1, 2, 3`, now, Stretched, queue.P0, queue.P4, minRepeat.Seconds())
+	//
+	// With pages, a video's refresh (P2) starts its interval anew at each
+	// comment check of the video (queue.Postpone), and one due a tenth of its
+	// interval or less before a check waits for it (queue.Behind). So of the
+	// r refreshes that fit between two checks, ceil(r - 0.1) - 1 run: with a
+	// check every hour and a refresh every 30 minutes one of two, with both
+	// every 6 hours none. A page that can't stand for a reading saves nothing
+	// (pagesStand).
+	rows, err = q.Query(ctx, `SELECT kind, stretched, spare, COALESCE(sum(runs), 0)::float8,
+			COALESCE(sum(CASE WHEN r IS NULL THEN 0 ELSE runs * (1 - GREATEST(0, CEIL(r - 0.1) - 1) / r) END), 0)::float8
+		FROM (SELECT s.kind,
+				COALESCE(c.tier, '') IN ('C', 'D', 'M') AND s.kind = ANY($2) AND s.priority > $3 AS stretched,
+				s.priority >= $4 AS spare,
+				CASE WHEN s.due_at > $1::timestamptz + interval '24 hours' THEN 0 WHEN s.last_ok IS NULL OR s.due_at <= s.last_ok THEN 1
+					ELSE GREATEST(1, 86400 / GREATEST(EXTRACT(EPOCH FROM s.due_at - s.last_ok)::float8, $5::float8)) END AS runs,
+				EXTRACT(EPOCH FROM k.due_at - k.last_ok)::float8 / EXTRACT(EPOCH FROM s.due_at - s.last_ok)::float8 AS r
+			FROM schedule s LEFT JOIN channels c ON c.id = s.channel_id
+				LEFT JOIN schedule k ON $6 AND s.kind = $7 AND s.priority = $8 AND s.due_at > s.last_ok
+					AND k.kind = $9 AND k.entity_id = s.entity_id AND k.priority <= $8 AND k.due_at > k.last_ok AND k.dead_at IS NULL
+			WHERE s.dead_at IS NULL) j GROUP BY 1, 2, 3`, now, Stretched, queue.P0, queue.P4, minRepeat.Seconds(),
+		pages, queue.KindVideo, queue.P2, queue.KindComments)
 	if err != nil {
 		return r, err
 	}
 	for rows.Next() {
 		var kind string
 		var stretched, spare bool
-		var next24 float64 // runs in the next 24 hours
-		if err := rows.Scan(&kind, &stretched, &spare, &next24); err != nil {
+		var next24 float64  // runs in the next 24 hours
+		var onPages float64 // of them, those that a comment check's page stands for
+		if err := rows.Scan(&kind, &stretched, &spare, &next24, &onPages); err != nil {
 			rows.Close()
 			return r, err
 		}
@@ -220,6 +264,12 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 		if !ok {
 			c = 2
 		}
+		onPages *= pagesStand
+		next24 -= onPages
+		if stretched {
+			onPages *= current
+		}
+		r.PagesPerHour += onPages * c / 24
 		switch {
 		case spare, kind == queue.KindCandidate && o.ChecksPerDay > 0:
 			r.SpareTimePerHour += next24 * c / 24

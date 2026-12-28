@@ -209,18 +209,22 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 			Stretchable float64 `json:"stretchable_per_hour"`
 			SpareTime   float64 `json:"spare_time_per_hour"`
 			SpareDebt   float64 `json:"spare_debt_hours"`
+			TargetUse   float64 `json:"target_use"`
+			Pages       float64 `json:"pages_per_hour"`
 		}
 		if json.Unmarshal(detail, &parts) == nil {
 			reg.Set("yt_capacity_fixed_per_hour", "Requests per hour of work the stretch can't slow.", nil, parts.Fixed)
 			reg.Set("yt_capacity_stretchable_per_hour", "Requests per hour of refreshes the stretch can slow, without any stretch.", nil, parts.Stretchable)
 			reg.Set("yt_capacity_spare_time_per_hour", "Requests per hour of lowest-priority work (images, enrichment), done in spare time.", nil, parts.SpareTime)
 			reg.Set("yt_capacity_spare_debt_hours", "Overdue job-hours of lowest-priority work (images, enrichment).", nil, parts.SpareDebt)
+			reg.Set("yt_capacity_target_use", "The share of the proxies' limit that yt_capacity_supply_per_hour counts (scheduler -target-use).", nil, parts.TargetUse)
+			reg.Set("yt_capacity_pages_per_hour", "Requests per hour that comment checks' pages save the videos' own refreshes; not in the demand.", nil, parts.Pages)
 		}
-		reg.Set("yt_capacity_supply_per_hour", "Requests per hour the proxies can do at 70% busy.", nil, supply)
+		reg.Set("yt_capacity_supply_per_hour", "Requests per hour the proxies can do, at yt_capacity_target_use of their limit.", nil, supply)
 		reg.Set("yt_capacity_demand_per_hour", "Requests per hour the schedule asks for, without any stretch.", nil, demand)
 		reg.Set("yt_capacity_stretch", "Interval stretch for tiers C, D and M (1 = none).", nil, float64(stretch))
 		if ips != nil {
-			reg.Set("yt_capacity_recommended_ips", "Proxy IPs that would close the gap.", nil, float64(*ips))
+			reg.Set("yt_capacity_recommended_ips", "Proxy IPs that would close the gap, each at most 70% busy whatever yt_capacity_target_use is.", nil, float64(*ips))
 		}
 		reg.Reset("yt_freshness_debt_hours")
 		var d map[string]float64

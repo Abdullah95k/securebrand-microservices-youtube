@@ -5,6 +5,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/collect"
 )
 
 // At least one job per channel: none would stop the channels' work.
@@ -80,6 +83,25 @@ func TestAvatarWorkersBelowWorkers(t *testing.T) {
 		}
 		if got := strings.Contains(err.Error(), "-avatar-workers"); got != refused {
 			t.Errorf("%s: %v; refused for the share %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
+// The planner leaves refreshes out only when pages really stand for them:
+// not while they are off or only compared.
+func TestAnnouncement(t *testing.T) {
+	now := time.Now()
+	for mode, want := range map[string]bool{"off": false, "compare": false, "on": true} {
+		pages, err := collect.ParsePageNumbers(mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := announcement(40, 2*time.Second, 45, pages, now)
+		if w.PageNumbers != want {
+			t.Errorf("%s: announced %v, want %v", mode, w.PageNumbers, want)
+		}
+		if w.Proxies != 40 || w.IntervalS != 2 || w.BackfillDays != 45 || !w.At.Equal(now) {
+			t.Errorf("announced %+v", w)
 		}
 	}
 }

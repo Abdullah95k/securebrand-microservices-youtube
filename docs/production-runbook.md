@@ -423,7 +423,27 @@ goes first.
 - **P3:** backfill, the first comment scan and the first thumbnail of a backfilled video or post, a thumbnail's recheck a
   week on, playlists and candidate checks.
 - **P4:** commenter profiles and the other images (older ones queued before D-061, post images, commenters' avatars), in
-  spare time only. Commenters' avatars also have a share of the jobs (next paragraph).
+  spare time only. Commenters' avatars also have a share of the jobs (below).
+
+**What runs now, and what waits?** (read-only, no channel names; 23 ms on 400,000 jobs). Run it three times, a minute apart:
+
+```sql
+SET statement_timeout = '60s';
+WITH q AS (
+  SELECT lease_until IS NOT NULL AND lease_until >= now() AS running, priority, tier_rank, kind, channel_id, count(*) AS n, min(due_at) AS oldest
+  FROM schedule WHERE dead_at IS NULL AND (due_at <= now() OR lease_until >= now()) GROUP BY 1, 2, 3, 4, 5)
+SELECT CASE WHEN running THEN 'a running now' ELSE 'b waiting' END AS state, priority, tier_rank, kind, sum(n) AS jobs,
+       count(channel_id) AS channels, max(n) AS most_in_one_channel,
+       to_char(min(oldest) AT TIME ZONE 'Asia/Baghdad', 'DD Mon HH24:MI') AS oldest_due
+FROM q GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4;
+```
+
+- Work at P3 stands still while older work of the same tier, or of a tier before it, waits. On 27 December none of tier B's 43,010
+  older videos ran for hours, because tier B's older comments came first; by the next morning all were read.
+- Little falls although jobs are free: look at `most_in_one_channel`. One channel gets `worker.channelJobs` jobs at most, and its new
+  videos and refreshes take them first.
+- P3 has no running job in all three runs, and P0 to P2 wait: there is no room left. More jobs help only while the requests are well
+  below what the exits can do (about 53,300 an hour with 40).
 
 **Jobs at once for one channel** (the owner, 25 December: "yes to up to 3 jobs at once for one channel"). `worker.channelJobs`
 (3 in production, 1 by default) is the most jobs that run at the same time for one channel, whatever their kind. They are part
@@ -1513,7 +1533,9 @@ WHERE was IS NOT NULL AND gap < interval '7 hours' GROUP BY 1 ORDER BY 1;
 
 `clearly_lower` is by more than 2% and 5 views. In the 24 hours before `on` (27 December, 05:54): 686 of 80,205 pairs that were
 15 to 45 minutes apart (0.86%), in 159 of them with fewer likes too; 31 of 81,051 further apart (0.04%). After a day of `on` the
-shares should be about the same. If they are clearly higher, go back to `compare`.
+shares should be about the same. If they are clearly higher, go back to `compare`. In the 24 hours to 08:12 on 28 December, all with
+`on`: 550 of 77,967 (0.71%), in 131 of them with fewer likes too, and 61 of 95,053 further apart (0.06%). Together 0.35%, before
+0.44%.
 
 **To switch it on or off:** set `worker.commentPageNumbers` and deploy (the worker restarts). An unquoted `on` or `off`, which
 YAML reads as true or false, works too. Going back to `compare` or `off` needs nothing else: each video's own refresh is still in

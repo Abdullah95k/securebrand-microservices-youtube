@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **27 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **28 December 2026** (Iraq time).
 
 ## Where it stands
 
@@ -12,9 +12,22 @@ The current state of the YouTube collector, for the owner and the master session
     picture fix and up to 3 jobs at once for one channel), with `worker.channelJobs=3`, `worker.avatarWorkers=1` and
     `worker.imagesPerMinute=60`; thumbnails are still held. `9f869e5` before it (from 15:04). `36f99d7` from about 04:28 on 26
     December (one page for both, comparing only, and the tags fix, both below), and from 05:26 that day `7b9a189` (the same,
-    comparing with the right reading and counting videos without comments). **Since 05:57 on 27 December it runs `5c71cfa`:**
+    comparing with the right reading and counting videos without comments). From 05:57 on 27 December `5c71cfa`:
     everything merged up to then, with `worker.commentPageNumbers: on`, `worker.workers` 24, `discovery.ranked: true`,
     `discovery.checksPerDay` 480, `discovery.followPerDay` 0, `api.firstLook: true` and `api.commentCounts: compare`.
+    **Since 20:59 on 27 December it runs `41b97df`** (the fix of the channel check below), with `discovery.checksPerDay` 4,800.
+  - **The first night of `41b97df` (the master's counts, 28 December, 08:12):** in 8 hours 407,618 requests (about 51,000 an hour),
+    33 blocked (0.08 per 1,000), nothing late, no dead check.
+    - **All of tier B's older videos are read:** 35,815 waited at 23:47, 1 at 08:12. Their comments are next: 28,743 comment jobs
+      in 78 channels, 10,005 of them in one.
+    - **One busy tier A channel still has 6,225 older videos without comments.** They fell by about 120 an hour in the night, so
+      they take about two days more. Its new videos and refreshes come first, and it gets 3 jobs at once at most.
+    - **The channel checks:** about 200 an hour, as set. The owner's two lists are loaded since 21:08 on 27 December (601 of list
+      C, 1,620 found in November; none refused) and are checked first. Nothing new is followed: `discovery.followPerDay` is 0
+      until the owner has seen the ranking (the master counts it at about 21:00 on 28 December).
+    - **View counts after a day of `on`:** clearly lower than the one before in 0.71% of the pairs 15 to 45 minutes apart (0.86%
+      before) and 0.06% of those further apart (0.04% before); 0.35% of all pairs, 0.44% before. So `on` makes them no worse,
+      and it stays.
   - **The first full hour of `5c71cfa` (the master's counts, 27 December, 07:05):** 48,981 requests (43,937 two hours earlier), 7
     blocked (0.14 per 1,000), nothing late. The official API: 749 of 9,500 units used, none refused; 32,500 waiting channels had
     their first look, 30,268 still to come. Of the pages that comment checks opened, 7,202 of 7,916 stand for a video's reading;
@@ -30,11 +43,9 @@ The current state of the YouTube collector, for the owner and the master session
       and an Iraqi channel could be turned down for 90 days. Now such a check never turns a channel down and is tried again.
       **It had done no harm:** no channel had been turned down at all (the master's counts, 27 December, 20:23). Of that day's
       130 closed checks, 71 were channels already followed, and the other 59 were all accepted. Runbook §35.
-    - **Next, on 28 December (the master's proposal, yts agrees):** this fix and `discovery.checksPerDay` 4,800 in one change, then the
-      owner's lists. About 6,075 channels with an estimate of 0.5 or more wait, without the 80 that are followed already: with
-      the lists, not quite two days of checks. `discovery.followPerDay` stays 0 until the owner has seen the ranking.
-    - **Tier B's 177 backfills are done** (10:09 to 13:19 on 27 December), and tier A's too. 43,010 of tier B's older videos waited at
-      20:00.
+    - About 6,075 channels with an estimate of 0.5 or more waited then, without the 80 that were followed already: about 30 hours
+      of checks, after the owner's lists.
+    - **Tier B's 177 backfills are done** (10:09 to 13:19 on 27 December), and tier A's too.
   - **The set-up is at its limit with tiers A and B (the master's counts of 26 December, 08:46 to 09:12):**
     - **All 20 jobs are busy:** 19.2 to 20.8 at once in every hour from 03:00 to 08:59, at about 46,300 requests an hour and
       0.2 blocks per 1,000. So nothing is stuck; there is no room left. Of the 08:00 hour's jobs in use, 13.0 were comment
@@ -62,7 +73,7 @@ The current state of the YouTube collector, for the owner and the master session
       at, 50 a day; 200 once `commentPageNumbers` is on with 24 jobs. Checks to 4,800 on the second day, then at most 20,000 (58,641 wait, 9,496 of them found three
       times or more, and 11,347 came in 24 hours).
     - **Merged on 26 December at about 15:58 Iraq time** ([PR 149](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/149)); live
-      since 05:57 on 27 December. The two lists aren't loaded into the ranking yet.
+      since 05:57 on 27 December. The two lists are in the ranking since 21:08 that day.
   - **The official API beside the website (the owner, 26 December: "Use it wherever it speeds things up, keep all the other
     methods, and keep the website as the backup", and later that day "You have it go ahead").** The approval's text isn't with
     yts's session; the owner told the master that it allows ranking channels and keeping data, with 10,000 units a day.
@@ -174,8 +185,8 @@ The current state of the YouTube collector, for the owner and the master session
     does that, so `worker.avatarWorkers` is 1 in the production values (3 before). Runbook §7.
   - **Loaded:** the channel lists of tiers A (80) and B (177). At 13:10 on 25 December: 140,650 videos of 257 channels and
     691,392 comments; no dead jobs, about 0.1 blocks per 1,000 requests.
-  - **Not loaded yet:** tiers C and D, then the 1,632 mention channels, all found by discovery in November, so all with
-    `-added-by discovery` (runbook §21). They wait for the queue to come down ("Before C and D" below).
+  - **Tier C's list and November's mention channels** are in the ranking since 27 December (above) and not followed yet. Tier D
+    isn't loaded.
   - **The queue on 25 December is real work:** tier A had 66,233 older videos waiting (38,033 ordinary videos, 24,742 Shorts,
     3,458 streams), and none of tier B's 177 backfills had run. Only 36 of those Shorts are certainly outside the 45 days. The
     limit was the ten jobs at once.

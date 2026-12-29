@@ -73,6 +73,10 @@ func TestDatabaseMetrics(t *testing.T) {
 		('UCfakeRANK6', '{import}', 'new', NULL, NULL, NULL, NULL, NULL, 'mention')`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO api_reviews (channel_id, reviewed_at, kind, decision) VALUES
+		('UCfakeRANK1', now(), 'mention', 'x'), ('UCfakeRANK4', now(), NULL, 'x'), ('UCfakeRANK5', now(), NULL, 'channel not found')`); err != nil {
+		t.Fatal(err)
+	}
 	// The official API: refused since a while today; yesterday's row is past.
 	if _, err := pool.Exec(ctx, `INSERT INTO api_units (day, used, cap, refused_until) VALUES ($1::date, 120, 9500, now() + interval '30 minutes'),
 		($1::date - 1, 9000, 9500, now() + interval '30 minutes')`, ytapi.PacificDay(time.Now())); err != nil {
@@ -129,6 +133,9 @@ func TestDatabaseMetrics(t *testing.T) {
 		`yt_discovery_followed_24h{list="owner"} 1`,
 		"yt_discovery_owner_unchecked 1",
 		`yt_discovery_looks{look="waiting"} 1`,
+		`yt_discovery_reviews{api="mention",website="core"} 1`,
+		`yt_discovery_reviews{api="no_match",website="core"} 1`,
+		`yt_discovery_reviews{api="gone",website="gone"} 1`,
 		"yt_api_units_used 120",
 		"yt_api_units_cap 9500",
 		"yt_api_units_refused 1",

@@ -1863,7 +1863,7 @@ Every use is off until its value is set.
 reviewing the channels only and the channels that are approved by the review stays in the list and then the posts gets collected
 using our standard method not api, this way we avoid any possible issue with google".
 
-- **In use:** searches and the most-popular chart (they find channels), and the first look at channels (below).
+- **In use:** searches and the most-popular chart (they find channels), the first look at channels, and the review (both below).
 - **What a search or the chart shows of a channel already followed** is no longer stored or read because of it. Its uploads are
   found on the website: feeds, tab checks, website searches. Videos stored that way before stay, and are read on the website.
 - **To stay off:** `api.commentCounts` (below) and `api.videoLooks` (§37), both about videos. They are kept as a record of what was
@@ -1884,6 +1884,49 @@ limit for them; the hourly most-popular chart takes about 100 of the rest. When 
   check itself reads the website and decides, as without the API. A channel the API doesn't know goes last.
 - A channel without a first look has its place in the middle (0.25): behind those that name Iraq as their country.
 - The score and its time are all that is stored. They are in no event, and are cleared after 30 days.
+
+**The review of channels** (`api.channelReview`: `off`, the default, or `compare`; it needs `discovery.ranked` and the key):
+
+- The job `review` (entity `candidates`, P1) asks the API for a channel's page (50 for one unit) and for its latest 50 uploads,
+  with titles and exact dates (one unit a channel). It decides by the same rules as the website's check: followed in full, for what
+  matches only, or not at all, with the same scores (§35).
+- **`compare`: nothing follows from it.** It reviews the 3,000 channels that the website's check decided last, in the last 7 days
+  at most, 50 a minute: about 3,060 units and a little over an hour by calculation. The owner's lists stay out, as they are
+  followed whatever a check finds. Every check runs as before.
+- **What differs by design:** the check sees up to 30 regular videos with rough dates ("3 weeks ago"), the review up to 50 uploads
+  of all kinds, Shorts and streams too.
+- The outcome is all that is stored, in the table `api_reviews`: the kind, the scores, the reason, how many uploads it saw. No title
+  or description; no event. It is deleted after 30 days.
+- When a channel has no list of uploads that the API shows, the review goes by its page, and `uploads` is empty.
+
+**How well the two agree** (read-only; counts only). First, what each says, and which channels reach 0.7, the least score that is
+followed:
+
+```sql
+SELECT CASE WHEN c.decision = 'channel not found' THEN 'gone' WHEN c.status = 'no_match' THEN 'no_match' ELSE c.follow_kind END AS website,
+       CASE WHEN a.decision = 'channel not found' THEN 'gone' ELSE COALESCE(a.kind, 'no_match') END AS api,
+       count(*) AS channels,
+       count(*) FILTER (WHERE c.status <> 'no_match' AND c.follow_score >= 0.7) AS website_follows,
+       count(*) FILTER (WHERE a.kind IS NOT NULL AND a.follow_score >= 0.7) AS api_follows,
+       count(*) FILTER (WHERE c.status <> 'no_match' AND c.follow_score >= 0.7 AND a.kind IS NOT NULL AND a.follow_score >= 0.7) AS both_follow,
+       round(avg(abs(a.follow_score - c.follow_score)) FILTER (WHERE c.status <> 'no_match')::numeric, 3) AS mean_difference,
+       count(*) FILTER (WHERE a.uploads IS NULL) AS no_list
+FROM api_reviews a JOIN candidates c USING (channel_id) GROUP BY 1, 2 ORDER BY 3 DESC;
+```
+
+Then why they differ:
+
+```sql
+SELECT regexp_replace(c.decision, '[0-9]+', 'N', 'g') AS website_says, regexp_replace(COALESCE(a.kind || ': ', '') || a.decision, '[0-9]+', 'N', 'g') AS api_says,
+       count(*) AS channels, round(avg(a.uploads)) AS uploads,
+       count(*) FILTER (WHERE a.kind IS NOT NULL AND a.follow_score >= 0.7) AS api_follows
+FROM api_reviews a JOIN candidates c USING (channel_id)
+WHERE COALESCE(a.kind, '') <> CASE WHEN c.status = 'no_match' THEN '' ELSE COALESCE(c.follow_kind, '') END
+GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 20;
+```
+
+The review may decide by itself (a later step, `on`) when it follows at least 95 of 100 channels that the website's check would
+follow, and when those that only the review would follow are explained by what it sees more of (Shorts, 50 uploads).
 
 **Comment counts** (`api.commentCounts: compare`; it needs the key). Off since 29 December, to stay off (D-171, above):
 
@@ -1931,6 +1974,8 @@ always.
 **What to watch:**
 
 - `yt_discovery_looks{look}`: channels waiting for their check, with (`done`) and without (`waiting`) a first look;
+- `yt_discovery_reviews{website,api}`: channels reviewed over the API, by what the website's check and the review say (`core`,
+  `mention`, `no_match`, `gone`);
 - `yt_api_units_used`, `yt_api_units_cap`, `yt_api_units_refused`.
 
 **Was the order good?** The estimate beside what the check then found (read-only):

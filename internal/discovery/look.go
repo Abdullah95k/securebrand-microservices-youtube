@@ -119,10 +119,6 @@ func (r *Runner) lookScore(c ytapi.Channel, titles []string, now time.Time) floa
 	if c.Videos == 0 {
 		return 0
 	}
-	country := c.Country
-	if country == "IQ" {
-		country = "Iraq" // as the website shows it
-	}
 	own := c.Title + "\n" + c.Description + "\n" + c.Keywords
 	all, matching := own, 0
 	for _, t := range titles {
@@ -136,6 +132,6 @@ func (r *Runner) lookScore(c ytapi.Channel, titles []string, now time.Time) floa
 	if c.Videos > 0 {
 		shown = math.Min(shown, float64(c.Videos))
 	}
-	relevance := iraq.Score(iraq.Signals(country, own), len(r.Write.ContractIDs(all, matched)), math.Min(1, float64(matching)/shown))
+	relevance := iraq.Score(iraq.Signals(siteCountry(c.Country), own), len(r.Write.ContractIDs(all, matched)), math.Min(1, float64(matching)/shown))
 	return ScoreChannel(Signals{Subscribers: c.Subscribers, Relevance: &relevance}, now).FollowScore()
 }

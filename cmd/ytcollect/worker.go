@@ -102,6 +102,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	rankCandidates := fs.Bool("rank-candidates", false, "a candidate check lists nothing: the channels it accepts wait in one ranking, and the scheduler follows the best (scheduler -follow-per-day)")
 	apiUnits := fs.Int("api-units-per-day", apiunits.DefaultPerDay, "most units a day of the official API for everything but searches, which Google counts apart (Google's allowance: 10,000)")
 	apiLook := fs.Bool("api-first-look", false, "with an API key: a first look over the official API at the channels that wait for their check, 50 a unit, sets the order of the checks (scheduler -candidate-checks-per-day)")
+	apiReview := fs.String("api-channel-review", "off", "with an API key: compare also reviews over the official API channels that the website's check has just decided, about one unit each, and keeps both outcomes beside each other; the check decides")
 	apiCounts := fs.String("api-comment-counts", "off", "with an API key: compare reads the official API's numbers of 50 videos a unit before their comment checks and counts whether they would have told what each check finds; every check still runs")
 	videoLooks := fs.String("api-video-looks", string(collect.PresenceOff), "with an API key: every held video is looked at once a day over the official API, 50 a unit: off, compare (kept beside what the videos' own checks find) or on (where the API differs, the video's own check on the website comes at once and decides)")
 	videoLookUnits := fs.Int("api-video-look-units-per-day", apiunits.DefaultPerDay, "most units a day of -api-video-looks: Google counts them apart from all others (its allowance: 10,000)")
@@ -143,6 +144,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if *videoLookUnits < 0 {
 		return fmt.Errorf("-api-video-look-units-per-day must be 0 or more, not %d", *videoLookUnits)
+	}
+	if *apiReview != "off" && *apiReview != "compare" {
+		return fmt.Errorf("-api-channel-review must be off or compare, not %q", *apiReview)
 	}
 	if *apiCounts != "off" && *apiCounts != "compare" {
 		return fmt.Errorf("-api-comment-counts must be off or compare, not %q", *apiCounts)
@@ -237,7 +241,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	units := apiunits.Budget{Pool: pool, PerDay: *apiUnits}
 	disc := &discovery.Runner{Pool: pool, Fetch: fetch, API: api, Write: wr, Sup: sup, Log: log, Ranked: *rankCandidates,
-		Look: *apiLook, Units: units}
+		Look: *apiLook, Units: units, CompareReviews: *apiReview == "compare"}
 	eng.API, eng.Units, eng.APICounts = api, units, *apiCounts == "compare"
 	if eng.APICounts && api == nil {
 		log.Warn("comment counts over the official API are on, but there is no API key: nothing is compared")
@@ -262,6 +266,14 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if *apiLook && api != nil {
 		if _, err := queue.Ensure(ctx, pool, queue.KindLook, discovery.LookEntity, "", queue.P1, time.Now()); err != nil {
+			return err
+		}
+	}
+	if disc.CompareReviews && api == nil {
+		log.Warn("the review of channels over the official API is on, but there is no API key: nothing is compared")
+	}
+	if disc.CompareReviews && api != nil {
+		if _, err := queue.Ensure(ctx, pool, queue.KindReview, discovery.ReviewEntity, "", queue.P1, time.Now()); err != nil {
 			return err
 		}
 	}

@@ -314,12 +314,18 @@ func TestExpireAPIData(t *testing.T) {
 	exec(`INSERT INTO videos (id, channel_id, kind) VALUES ('fakeCNTold1', 'UCfakeCounts0000000000001', 'video'), ('fakeCNTnew1', 'UCfakeCounts0000000000001', 'video')`)
 	exec(`INSERT INTO api_counts (video_id, count, read_at) VALUES ('fakeCNTold1', 5, $1), ('fakeCNTnew1', 5, $2)`, old, recent)
 
+	// Reviews over the API: old and recent.
+	exec(`INSERT INTO api_reviews (channel_id, reviewed_at, decision) VALUES ('UCfakeCandChk000000000001', $1, 'x'), ('UCfakeCandWeb000000000001', $2, 'x')`, old, recent)
+
 	e, err := discovery.ExpireAPIData(ctx, pool, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e != (discovery.APIExpiry{Hits: 1, Videos: 1, Candidates: 1, Prioritised: 1, Looks: 1, Counts: 1}) {
-		t.Errorf("expiry %+v; want 1 hit, 1 video, 1 candidate removed, 1 moved up, 1 first look cleared, 1 video's numbers deleted", e)
+	if e != (discovery.APIExpiry{Hits: 1, Videos: 1, Candidates: 1, Prioritised: 1, Looks: 1, Counts: 1, Reviews: 1}) {
+		t.Errorf("expiry %+v; want 1 hit, 1 video, 1 candidate removed, 1 moved up, 1 first look cleared, 1 video's numbers and 1 review deleted", e)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM api_reviews WHERE channel_id = 'UCfakeCandWeb000000000001'`); n != 1 {
+		t.Error("the recent review must stay")
 	}
 	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id = 'UCfakeCandWeb000000000001' AND looked_at IS NULL AND look_score IS NULL`) +
 		count(t, pool, `SELECT count(*) FROM candidates WHERE look_score IS NOT NULL AND looked_at IS NOT NULL`); n != 2 {

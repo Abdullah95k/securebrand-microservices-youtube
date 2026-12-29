@@ -43,8 +43,9 @@ The current state of the YouTube collector, for the owner and the master session
     - **100 new channels a day and more (the owner, 29 December, through the master, asked whether to follow 100 a day, half of
       them from the owner's lists):** "Yes and if more if possible then even better". The master started with 150 a day at
       06:12 on 29 December, 75 from the lists and 75 new finds from 0.7 on, once the corrected plan was right.
-      After 4 days yts and the master look at the real cost, the disk and late work. Back to 0 when the plan slows channels in two hourly plans in a row, or more than 100 jobs are late for an hour. The limit
-      is the total, not the pace: about 1,000 more channels at 8 requests an hour each.
+      After 4 days yts and the master look at the real cost, the disk and late work. Back to 0 when the plan slows channels in
+      two hourly plans in a row, or more than 100 jobs are late for an hour. The limit is the total, not the pace: about 1,000
+      more channels at 8 requests an hour each.
     - **Lighter comment checks (the owner, 29 December, through the master): "yes, use the lighter comment checks".** A check
       stops at the video's page, 1 request instead of 3 or 4, when YouTube's comment count is that of the last full check. A
       full check still comes at least about once a day, once a week for videos over 7 days old. Always full: rounded counts,

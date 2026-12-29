@@ -15,7 +15,20 @@ The current state of the YouTube collector, for the owner and the master session
     comparing with the right reading and counting videos without comments). From 05:57 on 27 December `5c71cfa`:
     everything merged up to then, with `worker.commentPageNumbers: on`, `worker.workers` 24, `discovery.ranked: true`,
     `discovery.checksPerDay` 480, `discovery.followPerDay` 0, `api.firstLook: true` and `api.commentCounts: compare`.
-    **Since 20:59 on 27 December it runs `41b97df`** (the fix of the channel check below), with `discovery.checksPerDay` 4,800.
+    From 20:59 on 27 December `41b97df` (the fix of the channel check below), with `discovery.checksPerDay` 4,800.
+    **Since 03:49 on 29 December it runs `932a0a1`** (the corrected plan and the lighter comment checks, both below), with
+    `scheduler.targetUse` 0.9. **Since 06:12 that day new channels are followed** (`discovery.followPerDay` 150,
+    `discovery.ownerShare` 0.5, `discovery.followMinScore` 0.7) and tier A has the lighter checks
+    (`worker.lightCommentChecks` `[A]`).
+  - **The first hours of `932a0a1` (the master's report, 29 December, 06:17):** the plan of 05:56 is right: 37,872 requests an hour
+    needed of the 48,000 that 40 IPs may make at 90%, nothing slowed down, 41 IPs recommended (50 before the correction). Nothing
+    late; 26 of 107,000 requests blocked in two hours (0.24 per 1,000). The first channel was followed at 06:12.
+    - **Waiting with 0.7 or more:** 170 of the owner's lists and 2,275 new finds. Between 0.5 and 0.7: 382 of the lists. At 75 a
+      day the lists' 552 with 0.5 or more are all in around 5 January.
+    - **To compare tier A with (24 hours to 02:38 on 29 December, without videos' first readings):** its checks found 24,491
+      new comments and 6,841 new replies; tier B's 6,872 and 2,124.
+    - **Next looks:** on 30 December in the morning tier A's lighter checks, then tier B's; on 2 January the real cost per
+      channel and the disk, before more than 150 a day are followed.
   - **Room for more channels (the master's counts, 28 December, 21:03 to 21:12):** 1,218,963 requests in 24 hours, 95% of what 40
     IPs can make, 80 blocked (0.07 per 1,000), nothing late, no dead check. No older video waits for its reading. One tier A
     channel still has 4,208 older videos without comments, one tier B channel 3,895.
@@ -28,18 +41,18 @@ The current state of the YouTube collector, for the owner and the master session
       default, 0.9 in production): how much of the IPs the plan may fill. The IPs it recommends are still counted at 70%.
       New metrics `yt_capacity_target_use` and `yt_capacity_pages_per_hour`. Runbook §7.
     - **100 new channels a day and more (the owner, 29 December, through the master, asked whether to follow 100 a day, half of
-      them from the owner's lists):** "Yes and if more if possible then even better". The master starts with 150 a day, 75 from
-      the lists and 75 new finds from 0.7 on, once two plans in a row are right with the corrected sum (release `fbcb15d`,
-      planned for about 03:45 on 29 December). After 4 days yts and the master look at the real cost, the disk and late work.
-      Back to 0 when the plan slows channels in two hourly plans in a row, or more than 100 jobs are late for an hour. The limit
+      them from the owner's lists):** "Yes and if more if possible then even better". The master started with 150 a day at
+      06:12 on 29 December, 75 from the lists and 75 new finds from 0.7 on, once the corrected plan was right.
+      After 4 days yts and the master look at the real cost, the disk and late work. Back to 0 when the plan slows channels in two hourly plans in a row, or more than 100 jobs are late for an hour. The limit
       is the total, not the pace: about 1,000 more channels at 8 requests an hour each.
     - **Lighter comment checks (the owner, 29 December, through the master): "yes, use the lighter comment checks".** A check
       stops at the video's page, 1 request instead of 3 or 4, when YouTube's comment count is that of the last full check. A
       full check still comes at least about once a day, once a week for videos over 7 days old. Always full: rounded counts,
       videos over 30 days old and the channels that clients watch. New value `worker.lightCommentChecks`, a list of tiers, empty
-      by default: tier A can go first. New metric `yt_comment_checks_stopped_total`; no migration, no schema or contract change.
-      What others can notice: a video's `synced_at` stays at the last full check, so it can be a day (a week) old, and a
-      comment's new likes and edits come about once a day. Runbook §34.
+      by default; on for tier A since 06:12 on 29 December. New metric `yt_comment_checks_stopped_total`; no migration, no
+      schema or contract change. What others can notice: a video's `synced_at` stays at the last full check, so it can be a day
+      (a week) old, and a comment's new likes and edits come about once a day (a week). Neither the portal nor analysis reads
+      `synced_at` today (the master, 29 December). Runbook §34.
       - **What it saves (from the master's counts of the 24 hours to 02:02 on 29 December, with 1,222,602 requests):** tier A
         made 101,000 checks that found the count unchanged or no comments. Up to 88,900 of them would stop, about 7,700 requests
         an hour or 15% of all; tier B up to 17,000 of 23,900, about 1,400 an hour.
@@ -53,8 +66,8 @@ The current state of the YouTube collector, for the owner and the master session
     - **One busy tier A channel still has 6,225 older videos without comments.** They fell by about 120 an hour in the night, so
       they take about two days more. Its new videos and refreshes come first, and it gets 3 jobs at once at most.
     - **The channel checks:** about 200 an hour, as set. The owner's two lists are loaded since 21:08 on 27 December (601 of list
-      C, 1,620 found in November; none refused) and are checked first. Nothing new is followed: `discovery.followPerDay` is 0
-      until the owner has seen the ranking (the master counts it at about 21:00 on 28 December).
+      C, 1,620 found in November; none refused) and are checked first. Nothing new was followed until 06:12 on 29
+      December.
     - **View counts after a day of `on`:** clearly lower than the one before in 0.71% of the pairs 15 to 45 minutes apart (0.86%
       before) and 0.06% of those further apart (0.04% before); 0.35% of all pairs, 0.44% before. So `on` makes them no worse,
       and it stays.

@@ -1944,3 +1944,29 @@ SELECT day, used, cap, refused_until, refused_reason FROM api_units ORDER BY day
 
 **To stop,** set `api.firstLook: false` or `api.commentCounts: off`: the job goes at its next run. The order of what was looked
 at stays.
+
+## 37. When a video is gone
+
+A video's own check decides whether it is gone, on the website: a page without a video, twice, an hour apart. Then
+`videos.removed_at` is set, the removal goes out (`content.post`, `UNAVAILABLE`), and its checks end. Everything held about it
+stays, its comments too. `removed_at` is when yts noticed, which can be later than the removal by as much as the video's
+interval: minutes on a new video, a week on one over 30 days old in tiers A, B and M, up to three months on old ones in C and D.
+
+**Its comments** (since 29 December):
+- A check or a full re-read of its comments that meets a page without a video neither reads nor misses any comment, and brings
+  the video's own check forward to now, at most once an hour. A re-read is tried again a day later.
+- Once the video is removed, its comment checks end without a request.
+- When the page is there but its comments are switched off, no comment is missed either.
+
+Before, two full re-reads (the 7th and the 30th day) of a video that was gone, or whose comments were switched off, marked all
+its comments deleted, one by one. A comment is marked deleted only when two full re-reads of an open comment section don't
+find it.
+
+**How often comment checks meet such a page,** in the last 24 hours (`comments` are checks, `sweep` full re-reads):
+
+```
+sum by (kind) (increase(yt_comment_checks_gone_total[24h]))
+```
+
+A video that comes back is noticed when something reads it again: its own check then clears `removed_at` and starts its comment
+checks again.

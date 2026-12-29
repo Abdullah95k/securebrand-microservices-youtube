@@ -20,6 +20,20 @@ The current state of the YouTube collector, for the owner and the master session
     `scheduler.targetUse` 0.9. **Since 06:12 that day new channels are followed** (`discovery.followPerDay` 150,
     `discovery.ownerShare` 0.5, `discovery.followMinScore` 0.7) and tier A has the lighter checks
     (`worker.lightCommentChecks` `[A]`).
+  - **Noticing when a channel removes many videos at once (D-168, the owner's wish through the master, 29 December):** everything
+    held about them stays. The master counts "many at once" in ClickHouse for all platforms; yts gives it the right date.
+    - **Today:** every held video of a followed channel is checked at any age, but videos over 30 days old once a week to once in
+      three months. So a channel's removal of many older videos looks spread over weeks.
+    - **Step 1, built (the master's yes, 29 December; no migration, no schema or contract change):** a fault found on the way. A
+      video that was gone, or whose comments were switched off, had all its comments marked deleted after two full re-reads, at 7
+      and 30 days. Now its comments stay as they are, its comment checks end, and a comment check that meets a page without a
+      video brings the video's own check forward. New metric `yt_comment_checks_gone_total`. Runbook §37. Whether any comments
+      were already marked wrongly is being counted by the master; if so, a repair follows.
+    - **Step 2, next (the master's yes):** every held video looked at once a day over the official API's `videos.batchGetStats`
+      (50 videos a unit, 10,000 units a day of its own), a day in compare mode first. The website still decides.
+    - **Step 3, waits for a count:** each channel's own number of videos, which also shows removals of videos yts never held.
+    - **Open, the owner's own yes needed:** asking YouTube's player once for each video that is gone whether it was made private
+      or removed.
   - **The first hours of `932a0a1` (the master's report, 29 December, 06:17):** the plan of 05:56 is right: 37,872 requests an hour
     needed of the 48,000 that 40 IPs may make at 90%, nothing slowed down, 41 IPs recommended (50 before the correction). Nothing
     late; 26 of 107,000 requests blocked in two hours (0.24 per 1,000). The first channel was followed at 06:12.

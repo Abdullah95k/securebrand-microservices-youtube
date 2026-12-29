@@ -33,6 +33,7 @@ func newLight(t *testing.T, tier string, age time.Duration, on ...policy.Tier) *
 
 func (l *light) Opened(context.Context, string, ytparse.WatchInfo) { l.opened++ }
 func (l *light) ScanDue(context.Context, string, time.Time)        {}
+func (l *light) Gone(context.Context, string)                      {}
 
 // next runs a check, says whether it was a full one, and moves the clock to
 // when the next one runs: late minutes after it is due.

@@ -70,7 +70,8 @@ source operation (`browse`, `next`, `player`…), the job ID, `raw_ref` (fix 8) 
 - **Counts:** a count YouTube abbreviated ("1.2K") is `ROUNDED`, a plain number `EXACT`; a video's views are exact from its own check
   and a lower bound from a listing; channel video and view totals are lower bounds.
 - **Partial events:** a removal (two misses) is the keys and `UNAVAILABLE` (logged out, YouTube's deleted, private and removed look
-  alike); a comment missing from two complete re-reads is `DELETED`. An item whose publish time isn't known yet (a Short seen in its
+  alike); a comment missing from two complete re-reads of an open comment section is `DELETED`
+  (since 29 December never because its video is gone or its comments are switched off, runbook §37). An item whose publish time isn't known yet (a Short seen in its
   tab) is partial until its own check.
 - **A video's comment coverage** (`ItemCoverage`, 23 December) goes out after each reading of its comments, as a partial event
   with the coverage alone, and in the video's own event. `synced_at` is when the last reading ended (a check that stops at an

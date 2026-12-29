@@ -291,6 +291,7 @@ func (e eraser) Opened(ctx context.Context, id string, _ ytparse.WatchInfo) {
 	}
 }
 func (eraser) ScanDue(context.Context, string, time.Time) {}
+func (eraser) Gone(context.Context, string)               {}
 
 // A video erased during a check of its comments doesn't fail the check, in
 // any tier.

@@ -89,6 +89,9 @@ type Videos interface {
 	Opened(ctx context.Context, videoID string, page ytparse.WatchInfo)
 	// ScanDue gets the time of the video's next comment check.
 	ScanDue(ctx context.Context, videoID string, due time.Time)
+	// Gone says that the page held no video: only the video's own check
+	// decides whether it is removed.
+	Gone(ctx context.Context, videoID string)
 }
 
 func (e *Engine) now() time.Time {
@@ -136,6 +139,7 @@ type video struct {
 	published     time.Time
 	hasPublished  bool
 	everRead      bool // a first full read happened
+	removed       bool // the video's own checks found it gone, twice
 	detailParams  string
 	displayed     ytparse.Count
 	hot           bool      // a client watches its channel (registry.Hot): never log that
@@ -150,9 +154,9 @@ func (e *Engine) loadVideo(ctx context.Context, id string) (video, bool, error) 
 	var published *time.Time
 	var complete *float32
 	err := e.Pool.QueryRow(ctx, `SELECT v.channel_id, c.tier, c.kind, c.status, v.relevant, v.published_at, v.comments_complete_pct,
-			EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = v.channel_id)
+			v.removed_at IS NOT NULL, EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = v.channel_id)
 		FROM videos v JOIN channels c ON c.id = v.channel_id WHERE v.id = $1`, id).
-		Scan(&v.channelID, &tier, &v.channelKind, &status, &v.relevant, &published, &complete, &v.hot)
+		Scan(&v.channelID, &tier, &v.channelKind, &status, &v.relevant, &published, &complete, &v.removed, &v.hot)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, false, nil
 	}
@@ -355,12 +359,18 @@ func (e *Engine) open(ctx context.Context, v video) (token string, displayed ytp
 		return ytparse.CommentSectionToken(r.Data), v.displayed, r.Proxy, nil
 	}
 	w, err := e.Client.Call(ctx, innertube.Next, map[string]any{"videoId": v.id})
+	if errors.Is(err, innertube.ErrNotFound) {
+		return "", displayed, "", errGone
+	}
 	if err != nil {
 		return "", displayed, "", err
 	}
 	watch := ytparse.ParseWatch(w.Data)
 	if e.Videos != nil {
 		e.Videos.Opened(ctx, v.id, watch)
+	}
+	if watch.Title == "" && watch.CommentsToken == "" {
+		return "", displayed, "", errGone
 	}
 	e.compareAPI(v.api, watch)
 	return watch.CommentsToken, watch.CommentCount, w.Proxy, nil
@@ -661,6 +671,9 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 	if e.Sup != nil && (e.Sup.Suppressed(privacy.Video, v.id) || e.Sup.Suppressed(privacy.Channel, v.channelID)) {
 		return time.Time{}, nil
 	}
+	if v.removed {
+		return time.Time{}, nil // should it come back, its own check starts them again
+	}
 	first := !v.everRead
 	age := e.age(v)
 	var last *lastCount
@@ -678,6 +691,13 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 		}
 	}
 	res, err := e.read(ctx, v, !first)
+	if errors.Is(err, errGone) {
+		next, err := e.nextScan(ctx, j, v, age)
+		if err == nil {
+			e.gone(ctx, j, v) // after nextScan, which may put the video's own check later
+		}
+		return next, err
+	}
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -762,7 +782,29 @@ func (e *Engine) nextScan(ctx context.Context, j queue.Job, v video, age time.Du
 // as it was, so a full scan still comes at least this often.
 const countTrust = 4 * time.Hour
 
-// sweep reads everything and counts known comments that were not found.
+// errGone: the page a check of a video's comments opened holds no video. It
+// says nothing about the comments: they are neither read nor missed.
+var errGone = errors.New("comments: the page holds no video")
+
+// goneSweep is how long after such a page a full re-read is tried again. By
+// then the video's own two checks, an hour apart, have decided.
+const goneSweep = 24 * time.Hour
+
+// gone counts a check that met errGone, and has the video's own check look.
+func (e *Engine) gone(ctx context.Context, j queue.Job, v video) {
+	if e.Metrics != nil {
+		e.Metrics.Add("yt_comment_checks_gone_total",
+			"Checks (comments) and full re-reads (sweep) of videos' comments whose page held no video: the video's own check is brought forward, and the comments stay as they are",
+			map[string]string{"kind": j.Kind}, 1)
+	}
+	if e.Videos != nil {
+		e.Videos.Gone(ctx, v.id)
+	}
+}
+
+// sweep reads everything and counts known comments that were not found: not
+// those of a video that is gone or has its comments switched off, which
+// YouTube shows none of.
 func (e *Engine) sweep(ctx context.Context, j queue.Job) (time.Time, error) {
 	v, listed, err := e.loadVideo(ctx, j.EntityID)
 	if err != nil || !listed {
@@ -771,11 +813,18 @@ func (e *Engine) sweep(ctx context.Context, j queue.Job) (time.Time, error) {
 	if e.Sup != nil && (e.Sup.Suppressed(privacy.Video, v.id) || e.Sup.Suppressed(privacy.Channel, v.channelID)) {
 		return time.Time{}, nil
 	}
+	if v.removed {
+		return e.nextSweep(v), nil // the later one stays, should the video come back
+	}
 	res, err := e.read(ctx, v, false)
+	if errors.Is(err, errGone) {
+		e.gone(ctx, j, v)
+		return e.now().Add(goneSweep), nil
+	}
 	if err != nil {
 		return time.Time{}, err
 	}
-	if res.complete && !res.capped {
+	if res.complete && !res.capped && !res.noSection {
 		if err := e.markMissing(ctx, v.id, res.seen); err != nil {
 			return time.Time{}, err
 		}
@@ -783,10 +832,15 @@ func (e *Engine) sweep(ctx context.Context, j queue.Job) (time.Time, error) {
 	if _, err := e.finish(ctx, v, res, true); err != nil {
 		return time.Time{}, err
 	}
+	return e.nextSweep(v), nil
+}
+
+// nextSweep is when a video's comments are read again in full. Zero: never.
+func (e *Engine) nextSweep(v video) time.Time {
 	if s := policy.NextSweep(v.tier, e.age(v)); s > 0 && v.hasPublished {
-		return v.published.Add(s), nil
+		return v.published.Add(s)
 	}
-	return time.Time{}, nil
+	return time.Time{}
 }
 
 // markMissing: a known comment not found in a complete sweep is missed;

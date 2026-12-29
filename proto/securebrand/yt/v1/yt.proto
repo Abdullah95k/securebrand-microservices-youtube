@@ -98,6 +98,9 @@ message Channel {
   optional bool family_safe = 29;
   // The tier was set by hand, not recomputed.
   optional bool tier_manual = 30;
+  // The text videos_min was read from ("1,225 videos", or "1.2K videos" for
+  // 1200); unset for a number read before 29 December 2026.
+  optional string videos_text = 31;
 }
 
 // ChannelCounts are a channel's counts.
@@ -107,6 +110,8 @@ message ChannelCounts {
   optional string subscribers_text = 3;
   optional int64 videos_min = 4;
   optional int64 views_min = 5;
+  // As in Channel.
+  optional string videos_text = 6;
 }
 
 // ChannelSnapshot is a channel's counts at a read (topic

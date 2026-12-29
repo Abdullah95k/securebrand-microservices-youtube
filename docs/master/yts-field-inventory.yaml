@@ -128,17 +128,17 @@ entities:
         notes: "Abbreviated (approximate): stored as the lower bound plus the text. Hidden counts are left empty."
       - name: "videos"
         meaning: "Video count"
-        type: "int64 (lower bound)"
-        example: "345"
+        type: "int64 (lower bound) + text"
+        example: "345 / '345 videos'"
         present: unknown
         present_pct: null
         origin: "InnerTube (scraped web API)"
         source: "browse header; About panel videoCountText"
-        stored_at: "channels.videos_min; channel_snapshots.videos_min"
+        stored_at: "channels.videos_min, videos_text; channel_snapshots.videos_min, videos_text"
         published_at: "not published"
         history: "snapshots"
         personal_data: false
-        notes: "Can be abbreviated."
+        notes: "Can be abbreviated; exact for 201 of 202 channels from 1,000 on (29 December). The text is kept since migration 48."
       - name: "views"
         meaning: "Total channel views"
         type: "int64"

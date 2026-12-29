@@ -107,12 +107,12 @@ var (
 		// relevance_score (the Iraq filter) and score (the channel score)
 		// order the crawl; they are not in yt.channel.v1.
 		payload: "to_jsonb(t) - ARRAY['relevance_score', 'score']",
-		compare: `to_jsonb(t) - ARRAY['subscribers_min', 'subscribers_text', 'videos_min', 'views_min',
+		compare: `to_jsonb(t) - ARRAY['subscribers_min', 'subscribers_text', 'videos_min', 'videos_text', 'views_min',
 			'last_checked', 'missed_checks', 'backfill_until', 'backfill_done_at', 'relevance_score', 'score']`,
 		metricsKind: KindChannelSnapshot,
 		metrics: `jsonb_build_object(
 			'counts', jsonb_build_object('subscribers_min', t.subscribers_min, 'subscribers_text', t.subscribers_text,
-				'videos_min', t.videos_min, 'views_min', t.views_min),
+				'videos_min', t.videos_min, 'videos_text', t.videos_text, 'views_min', t.views_min),
 			'observed', (SELECT to_jsonb(s) - 'channel_id' FROM channel_snapshots s WHERE s.channel_id = t.id AND s.taken_at = $2),
 			'handle', t.handle, 'title', t.title, 'status', t.status, 'removed_at', t.removed_at)`,
 	})

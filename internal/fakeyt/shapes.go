@@ -27,6 +27,7 @@ type FakeChannel struct {
 	Title       string
 	Country     string
 	Subscribers string // display text, e.g. "1.2K subscribers"
+	VideosTxt   string // its number of videos as shown; empty: what Videos holds
 	Videos      []FakeVideo
 	Posts       []FakePost
 	Playlists   []FakePlaylist
@@ -188,11 +189,15 @@ func channelHeader(c FakeChannel) M {
 
 // About is the About-panel continuation response.
 func About(c FakeChannel) M {
+	n := c.VideosTxt
+	if n == "" {
+		n = fmt.Sprintf("%d videos", len(c.Videos))
+	}
 	return M{"onResponseReceivedEndpoints": A{M{"appendContinuationItemsAction": M{"continuationItems": A{
 		M{"aboutChannelRenderer": M{"metadata": M{"aboutChannelViewModel": M{
 			"channelId": c.ID, "description": "Generated channel", "country": c.Country,
 			"joinedDateText": M{"content": "Joined Jan 1, 2020"}, "viewCountText": "1,000 views",
-			"videoCountText": fmt.Sprintf("%d videos", len(c.Videos)), "subscriberCountText": c.Subscribers,
+			"videoCountText": n, "subscriberCountText": c.Subscribers,
 			"links": A{M{"channelExternalLinkViewModel": M{"title": M{"content": "Site"}, "link": M{"content": "example.com/" + c.Handle[1:]}}}},
 		}}}},
 	}}}}}

@@ -167,6 +167,36 @@ func row(kind, id, key, payload string) outbox.Row {
 		Payload: []byte(payload), Provenance: []byte(`{"collector":"yts","collector_version":"dev","parser_version":"1","job_id":"video/x/1","job_kind":"video","operations":["next"]}`)}
 }
 
+// A channel's number of videos is exact when its text was, rounded when the
+// text shortened it, and only a lower bound when the text wasn't stored.
+func TestNumberOfVideosSaysHowExact(t *testing.T) {
+	m := &contract.Mapper{Options: prod}
+	for name, c := range map[string]struct {
+		text  string
+		want  contentv1.CountExactness
+		shown string
+	}{
+		"exact":     {`,"videos_text":"1,225 videos"`, contentv1.CountExactness_COUNT_EXACTNESS_EXACT, "1,225 videos"},
+		"shortened": {`,"videos_text":"1.2K videos"`, contentv1.CountExactness_COUNT_EXACTNESS_ROUNDED, "1.2K videos"},
+		"no text":   {`,"videos_text":null`, contentv1.CountExactness_COUNT_EXACTNESS_LOWER_BOUND, ""},
+		"before":    {``, contentv1.CountExactness_COUNT_EXACTNESS_LOWER_BOUND, ""},
+	} {
+		msgs, err := m.Map(row("channel", chID, chID, `{"id":"`+chID+`","kind":"core","status":"listed","title":"Fake channel","videos_min":1200`+c.text+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		account := msgs[0].Msg.(*contentv1.Account).GetCounts().GetPosts()
+		if msgs, err = m.Map(row("channel_snapshot", chID, chID, `{"counts":{},"observed":{"videos_min":1200`+c.text+`},"title":"Fake channel","status":"listed"}`)); err != nil {
+			t.Fatal(err)
+		}
+		for what, n := range map[string]*contentv1.Count{"account": account, "snapshot": msgs[0].Msg.(*contentv1.AccountSnapshot).GetCounts().GetPosts()} {
+			if n.GetValue() != 1200 || n.GetExactness() != c.want || n.GetDisplayed() != c.shown {
+				t.Errorf("%s, %s: %v", name, what, n)
+			}
+		}
+	}
+}
+
 // A removal and a deletion are partial events: keys and status, no
 // content.
 func TestRemovalsArePartial(t *testing.T) {

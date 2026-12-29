@@ -105,6 +105,27 @@ func TestChannelChangesAndSnapshots(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM channel_snapshots WHERE channel_id = $1 AND subscribers_min = 1200`, ch); n != 2 {
 		t.Errorf("want a snapshot per check, got %d", n)
 	}
+	// The number of videos and its text go together: a check that didn't
+	// read the number keeps both. A new number alone is no news of the
+	// channel, only of its counts.
+	for _, shown := range []string{"1,225 videos", "", "1.2K videos"} {
+		r.now = r.now.Add(time.Hour)
+		c.Videos = ytparse.ParseCount(shown)
+		if _, err := r.w.Channel(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int{"1,225 videos": 1225, "1.2K videos": 1200}[shown]
+		text := shown
+		if shown == "" {
+			want, text = 1225, "1,225 videos"
+		}
+		if n := r.count(t, `SELECT count(*) FROM channels WHERE id = $1 AND videos_min = $2 AND videos_text = $3`, ch, want, text); n != 1 {
+			t.Errorf("after %q the channel must have %d, %q", shown, want, text)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM channel_snapshots WHERE videos_min IS NULL AND videos_text IS NULL`); n != 3 {
+		t.Errorf("%d checks without the number; want 3, without its text too", n)
+	}
 	// Two misses mark it removed; the row stays.
 	if removed, _ := r.w.ChannelMissing(ctx, ch); removed {
 		t.Error("one miss is not enough")
@@ -116,8 +137,9 @@ func TestChannelChangesAndSnapshots(t *testing.T) {
 		t.Error("a removed channel keeps its data")
 	}
 	// Events: the first read (content and counts), the new title (the
-	// counts did not change), nothing for the first miss, the removal.
-	sameEvents(t, "channel", r.events(t, ch), "channel", "channel_snapshot", "channel", "channel")
+	// counts did not change), the two numbers of videos (counts), nothing for
+	// the first miss, the removal.
+	sameEvents(t, "channel", r.events(t, ch), "channel", "channel_snapshot", "channel", "channel_snapshot", "channel_snapshot", "channel")
 }
 
 // A live stream's player has no length: its readings don't count towards

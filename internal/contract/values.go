@@ -151,6 +151,15 @@ func count(v *int64, text *string) *contentv1.Count {
 	return c
 }
 
+// shown is count for a number whose text wasn't always stored: without it
+// only a lower bound.
+func shown(v *int64, text *string) *contentv1.Count {
+	if deref(text) == "" {
+		return atLeast(v)
+	}
+	return count(v, text)
+}
+
 // exactCount is a number YouTube gave as an integer.
 func exactCount(v *int64) *contentv1.Count {
 	if v == nil {

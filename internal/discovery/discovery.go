@@ -254,9 +254,7 @@ type hit struct {
 }
 
 // apiDate is the publish time in an official-API answer. It counts as less
-// precise than any date on the website, also one known only to the day: the
-// video's first website read then replaces it, and the platform's events
-// carry the website's date.
+// precise than any date on the website, also one known only to the day.
 func apiDate(t time.Time) ytparse.TimeEstimate {
 	return ytparse.TimeEstimate{At: t, Precision: 48 * time.Hour, OK: !t.IsZero()}
 }
@@ -325,7 +323,7 @@ func (r *Runner) search(ctx context.Context, j queue.Job) (time.Time, error) {
 				for _, h := range res.Hits {
 					hs = append(hs, hit{videoID: h.VideoID, channelID: h.ChannelID, title: h.Title, published: apiDate(h.PublishedAt)})
 				}
-				if nAPI, err = r.record(ctx, "api", keywordID, hs); err != nil {
+				if nAPI, err = r.record(ctx, apiEngine, keywordID, hs); err != nil {
 					return time.Time{}, err
 				}
 				_, _ = r.Pool.Exec(ctx, `UPDATE search_terms SET last_api = $2 WHERE term = $1`, j.EntityID, now)
@@ -406,8 +404,8 @@ const TrendingRegion = "IQ"
 // trending reads what is trending in Iraq: the website's trending page (the
 // client already asks as region IQ) and, with an API key, the API's
 // most-popular chart for IQ (1 unit per 50). Their channels go to the
-// candidate check, and listed channels' uploads are queued, as with search.
-// Hourly.
+// candidate check, and listed channels' uploads on the website's page are
+// queued, as with search. Hourly.
 func (r *Runner) trending(ctx context.Context, j queue.Job) (time.Time, error) {
 	now := r.now()
 	next := now.Add(time.Hour)
@@ -450,7 +448,7 @@ func (r *Runner) trending(ctx context.Context, j queue.Job) (time.Time, error) {
 	for _, v := range vs {
 		hs = append(hs, hit{videoID: v.VideoID, channelID: v.ChannelID, title: v.Title, published: apiDate(v.PublishedAt)})
 	}
-	_, err = r.record(ctx, "api", 0, hs)
+	_, err = r.record(ctx, apiEngine, 0, hs)
 	return next, err
 }
 
@@ -513,8 +511,14 @@ func (r *Runner) hashtagSearch(ctx context.Context, tag string) ([]hit, error) {
 	return out, nil
 }
 
-// record stores the hits, queues new uploads of listed channels, and makes
-// candidates of channels not on the list. It returns how many hits were new.
+// apiEngine marks what the official API's searches and its chart found. They
+// only find channels: posts are collected on the website (the owner, D-171,
+// 29 December).
+const apiEngine = "api"
+
+// record stores the hits, queues new uploads of listed channels (not the
+// official API's: apiEngine), and makes candidates of channels not on the
+// list. It returns how many hits were new.
 func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs []hit) (int, error) {
 	fresh := 0
 	for _, h := range hs {
@@ -543,6 +547,8 @@ func (r *Runner) record(ctx context.Context, engine string, keywordID int64, hs 
 		var status string
 		err = r.Pool.QueryRow(ctx, `SELECT status FROM channels WHERE id = $1`, h.channelID).Scan(&status)
 		switch {
+		case err == nil && status == "listed" && engine == apiEngine:
+			// Its uploads are found on the website: feeds, tabs, searches.
 		case err == nil && status == "listed":
 			// A listed channel's upload seen in search: make sure we have it.
 			item := ytparse.VideoItem{VideoID: h.videoID, Title: h.title, Kind: ytparse.KindVideo,

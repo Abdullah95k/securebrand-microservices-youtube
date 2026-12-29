@@ -1235,8 +1235,7 @@ nicknames, Kurdish, hashtags).
   once with that date, as precise as the text (hour, day, week, month or year) and with the text in `displayed`; so do the videos
   given as evidence in `discovery.candidate.v1`, without the text. The video's first reading, usually minutes later, brings the
   exact date from the player or, when that gives none, the date on the page, to the day. Until 26 December every such date was
-  called precise to the day. A date is only ever replaced by a more precise one. The official API's date is stored as less precise
-  than any on the website, so the first reading replaces it. Migration `0042` gives the videos stored before that day the
+  called precise to the day. A date is only ever replaced by a more precise one. Migration `0042` gives the videos stored before that day the
   precision their text had and brings their next reading forward: from an hour after it ran, spread over 12 hours.
 - **Extra spellings from a plain list,** one per line, `label<TAB>spelling` or `label<TAB>spelling<TAB>kind` (`|` also
   separates; lines starting with "# " are comments). A label names an existing keyword (case ignored), or a new searched
@@ -1261,7 +1260,8 @@ The owner, 20 December: discovery made more complete, all of it on.
 - **The official API's most-popular chart for IQ,** when its key is there (the Secret `yts`, key `youtube_api_key`):
   4 pages of 50 a run, 1 unit each, within the day's quota ceiling. Stored as API hits, so the API's 30-day rule applies;
   new channels become candidates (source `api_search`).
-- Listed channels' uploads seen there are queued for reading, as with search. There is no daily limit (D-008).
+- Listed channels' uploads seen on the website's page are queued for reading, as with search; those in the API's chart are not
+  (§36). There is no daily limit (D-008).
 
 ## 27. The Iraq filter
 
@@ -1807,8 +1807,8 @@ ytcollect channels import -ranked -kind mention -tier M -added-by discovery -rea
 - **What a channel costs (the master's counts, 29 December, 18:10, of the first 66):** once about 10 requests for each past video
   (its page, the player and all its comments), 627 videos a channel. For good, by calculation, (83 x uploads a day + 10) / 24
   requests an hour in tier C: 8 at 2 uploads a day, 14 at 4, 28 at 8.
-- **The official API's titles** no longer count towards a decision, with or without the ranking: its usual terms allow no
-  score made from its data. Its first look (§36, off by default) sets only the order of the checks.
+- **The official API's search titles** don't count towards a decision, with or without the ranking. Its first look (§36, off by
+  default) sets only the order of the checks.
 - **The planner** counts the checks at their pace. The ones that wait count as spare-time work, so they don't slow tier C.
 - **Events:** no contract change. A waiting candidate goes out as pending with its relevance; when it is followed, as added,
   decided at that time.
@@ -1859,6 +1859,16 @@ The owner, 26 December: "Use it wherever it speeds things up, keep all the other
 Google's approval text isn't in the repository or with yts's session; the owner gave the go-ahead for the approval they have.
 Every use is off until its value is set.
 
+**Only for finding and reviewing channels** (the owner, 29 December, D-171): "use the official api for getting new channels and
+reviewing the channels only and the channels that are approved by the review stays in the list and then the posts gets collected
+using our standard method not api, this way we avoid any possible issue with google".
+
+- **In use:** searches and the most-popular chart (they find channels), and the first look at channels (below).
+- **What a search or the chart shows of a channel already followed** is no longer stored or read because of it. Its uploads are
+  found on the website: feeds, tab checks, website searches. Videos stored that way before stay, and are read on the website.
+- **To stay off:** `api.commentCounts` (below) and `api.videoLooks` (§37), both about videos. They are kept as a record of what was
+  measured. Don't switch them on without a new word from the owner.
+
 **Units.** Google counts searches apart: 100 a day, which yts uses since long (§3, §25). All other methods share 10,000 units a
 day, from midnight to midnight US Pacific time (11:00 in Iraq in winter, 10:00 in summer). `api.unitsPerDay` (9,500) is yts's
 limit for them; the hourly most-popular chart takes about 100 of the rest. When Google raises the allowance, raise the value.
@@ -1875,7 +1885,7 @@ limit for them; the hourly most-popular chart takes about 100 of the rest. When 
 - A channel without a first look has its place in the middle (0.25): behind those that name Iraq as their country.
 - The score and its time are all that is stored. They are in no event, and are cleared after 30 days.
 
-**Comment counts** (`api.commentCounts: compare`; it needs the key):
+**Comment counts** (`api.commentCounts: compare`; it needs the key). Off since 29 December, to stay off (D-171, above):
 
 - Every 2 minutes the job `counts` (entity `comments`, P1) asks for the views, likes and comment counts of the videos whose
   comment checks come in the next 4 minutes, 50 for one unit. With a backlog, those of the 1,000 checks that the queue takes
@@ -1982,7 +1992,8 @@ sum by (kind) (increase(yt_comment_checks_gone_total[24h]))
 A video that comes back is noticed when something reads it again: its own check then clears `removed_at` and starts its comment
 checks again.
 
-**The daily look at every held video** (`api.videoLooks`: `off`, the default, `compare` or `on`; it needs the API key). So that a
+**The daily look at every held video** (`api.videoLooks`: `off`, the default, `compare` or `on`; it needs the API key). Off since
+29 December, to stay off: the official API is only for finding and reviewing channels (D-171, §36). Its purpose was that a
 channel's removal of many older videos shows within about a day and on one date (D-168):
 
 - The job `presence` (entity `videos`, P1) asks the official API once a day for every held video of the followed channels, 50 for

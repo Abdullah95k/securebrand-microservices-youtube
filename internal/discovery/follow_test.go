@@ -276,6 +276,98 @@ func TestFollowPausesWhileWorkIsLate(t *testing.T) {
 	}
 }
 
+// Following pauses while the channels followed before still wait for their
+// first load, which runs in spare time and so is never late.
+func TestFollowPausesWhileFirstLoadsWait(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Now()
+	k, _ := privacy.NewKeyer([]byte("test-secret-0123456789abcdef-0123456789"))
+	sup := privacy.NewSuppressor(k)
+	waiting(t, pool, chCore, 0.9, now)
+	const followed, other = "UCfake0000000000followed", "UCfake00000000000000else"
+	do(t, pool, `INSERT INTO candidates (channel_id, sources, status, followed_at) VALUES ($1, '{web_search}', 'listed', $2)`, followed, now.Add(-time.Hour))
+	do(t, pool, `INSERT INTO candidates (channel_id, sources, status) VALUES ($1, '{web_search}', 'listed')`, other)
+	jobs := func(channel, kind, prefix string, n, prio int) {
+		t.Helper()
+		do(t, pool, `INSERT INTO schedule (kind, entity_id, channel_id, priority, due_at) SELECT $1, $2 || g, $5, $4, $6 FROM generate_series(1, $3::int) g`,
+			kind, prefix, n, prio, channel, now.Add(-time.Minute))
+	}
+	// None of these count: new uploads, refreshes, playlists, jobs that ran,
+	// failed or are dead, and channels that weren't followed from the ranking.
+	jobs(followed, "video", "upload", 700, 0)
+	jobs(followed, "comments", "upload", 700, 1)
+	jobs(followed, "video", "refresh", 700, 2)
+	jobs(followed, "playlists", "list", 700, 3)
+	jobs(followed, "video", "ran", 700, 3)
+	do(t, pool, `UPDATE schedule SET last_ok = $1 WHERE entity_id LIKE 'ran%'`, now.Add(-time.Hour))
+	jobs(followed, "video", "failed", 700, 3)
+	do(t, pool, `UPDATE schedule SET failures = 1 WHERE entity_id LIKE 'failed%'`)
+	jobs(followed, "video", "dead", 700, 3)
+	do(t, pool, `UPDATE schedule SET dead_at = $1 WHERE entity_id LIKE 'dead%'`, now)
+	jobs(other, "video", "other", 11000, 3)
+	jobs("", "backfill", "nobody", 20, 3)
+	// These do: 9,000 videos, 400 comments and a backfill (600).
+	jobs(followed, "video", "past", 9000, 3)
+	jobs(followed, "comments", "past", 400, 3)
+	jobs(followed, "backfill", followed, 1, 3)
+	if f, err := discovery.Follow(ctx, pool, nil, discovery.Plan{PerDay: 0, Least: 0.5}, now); err != nil || f.FirstLoad != 10000 || f.Paused || f.Late != 0 {
+		t.Fatalf("first load %d, paused %v, late %d (err %v); want 10000 and not paused", f.FirstLoad, f.Paused, f.Late, err)
+	}
+	jobs(followed, "comments", "onemore", 1, 3)
+	if f, err := discovery.Follow(ctx, pool, sup, discovery.Plan{PerDay: 24, Least: 0.5}, now); err != nil || f.FirstLoad != 10001 || !f.Paused || f.Followed != 0 {
+		t.Fatalf("first load %d, paused %v, followed %d (err %v); over 10,000 it pauses", f.FirstLoad, f.Paused, f.Followed, err)
+	}
+	do(t, pool, `UPDATE schedule SET last_ok = $1 WHERE entity_id LIKE 'onemore%'`, now)
+	if f, err := discovery.Follow(ctx, pool, sup, discovery.Plan{PerDay: 24, Least: 0.5}, now.Add(time.Second)); err != nil || f.Paused || f.Followed != 1 {
+		t.Fatalf("paused %v, followed %d (err %v); once they are read, it goes on", f.Paused, f.Followed, err)
+	}
+}
+
+// Following pauses when the last two capacity plans slowed refreshes down.
+func TestFollowPausesWhileThePlanDoesNotFit(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Now()
+	plan := func(ago time.Duration, stretch float64, detail string) {
+		t.Helper()
+		do(t, pool, `INSERT INTO capacity_reports (at, supply_per_hour, demand_per_hour, stretch, detail) VALUES ($1, 48000, 40000, $2, $3)`,
+			now.Add(-ago), stretch, detail)
+	}
+	for _, c := range []struct {
+		name  string
+		plans func()
+		want  bool
+	}{
+		{"no plan yet", func() {}, false},
+		{"one plan", func() { plan(time.Minute, 1.5, `{}`) }, false},
+		{"two in a row", func() { plan(time.Minute, 1.2, `{}`); plan(61*time.Minute, 1.5, `{}`) }, true},
+		{"the last two of three", func() {
+			plan(time.Minute, 1.2, `{}`)
+			plan(61*time.Minute, 1.5, `{}`)
+			plan(121*time.Minute, 1, `{}`)
+		}, true},
+		{"only the last", func() { plan(time.Minute, 1.5, `{}`); plan(61*time.Minute, 1, `{}`) }, false},
+		{"only the one before", func() { plan(time.Minute, 1, `{}`); plan(61*time.Minute, 1.5, `{}`); plan(121*time.Minute, 1.5, `{}`) }, false},
+		{"slowed on purpose", func() {
+			plan(time.Minute, 1.13, `{"min_stretch": 1.125}`)
+			plan(61*time.Minute, 1.13, `{"min_stretch": 1.125}`)
+		}, false},
+		{"more than on purpose", func() {
+			plan(time.Minute, 1.5, `{"min_stretch": 1.125}`)
+			plan(61*time.Minute, 1.5, `{"min_stretch": 1.125}`)
+		}, true},
+		{"the planner stopped", func() { plan(2*time.Hour, 1.5, `{}`); plan(181*time.Minute, 1.5, `{}`) }, false},
+	} {
+		do(t, pool, `DELETE FROM capacity_reports`)
+		c.plans()
+		f, err := discovery.Follow(ctx, pool, nil, discovery.Plan{PerDay: 0, Least: 0.5}, now)
+		if err != nil || f.Stretched != c.want || f.Paused != c.want {
+			t.Errorf("%s: stretched %v, paused %v (err %v); want %v", c.name, f.Stretched, f.Paused, err, c.want)
+		}
+	}
+}
+
 // PaceChecks brings a set number of checks a day to the front, the most
 // promising first, and never piles them up there.
 func TestPaceChecks(t *testing.T) {

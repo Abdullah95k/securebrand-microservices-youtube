@@ -37,13 +37,35 @@ The current state of the YouTube collector, for the owner and the master session
       (additions only). No event carries any of it. Runbook §37.
     - **Step 3 isn't needed (the master's count):** the website's own number of videos per channel is exact above 1,000 too, for 201
       of 202 channels. It also shows removals of videos yts never held.
-    - **Instead, built (the master's wish and yes):** yts now keeps the text of that number (`videos_text`), so `counts.posts` of
+    - **Instead, merged (`459099b`; the master's wish and yes):** yts now keeps the text of that number (`videos_text`), so `counts.posts` of
       `content.account` and `content.account_snapshot` says exact, or rounded for "1.2K videos", where it said "at least". Numbers
       read before stay "at least". Compare only exact ones: 1,225 followed by "1.2K videos" is no removal. A fall of 10 or more
       starts a look at all the channel's held videos over the API at once. `yt.channel.v1` and `yt.channel_snapshot.v1` gain
       `videos_text`; new metric `yt_channel_videos_fell_total`; migration `0048`. Runbook §37.
     - **Open, the owner's own yes needed:** asking YouTube's player once for each video that is gone whether it was made private
       or removed.
+  - **The first channels followed cost more than expected (the master's counts, 29 December, 18:10).** 66 channels with their past
+    videos known, and 9 more that wait for theirs:
+
+    | | Expected | Counted |
+    |---|---|---|
+    | Past videos of a channel, read once | about 100 | 627 |
+    | Requests for each of them, with its comments | 4.4 | about 10 |
+    | Uploads a day: mean, median, most | 2.2 | 7.1, 2.0, 71 |
+    | Requests an hour for good, by calculation | 8 | 25 (a few very busy channels make the mean) |
+
+    - **At that cost about 600 more channels fit, not 1,000.** The ranking starts with the biggest channels, so later ones should
+      be quieter. Shorts have no date until they are read, so the real uploads a day are rather more.
+    - **Why so many past videos:** the 45 days are about 60 in effect. YouTube writes "1 month ago" for everything from 30 to 59
+      days, and yts takes that as 30. `worker.backfillDays: 29` would end at 30 days, for new channels only. The owner's choice.
+    - **Following now pauses by itself when there is no room (built; the master's yes; no migration, no schema or contract change):**
+      while over 10,000 first readings of channels followed before wait, and after two hourly plans in a row that slow refreshes
+      down, besides the 100 late jobs as before. `discovery.followPerDay` is then the most a day. New metric
+      `yt_discovery_first_load_jobs`. Runbook §35. Until it is live 150 a day stays (the master).
+    - **Proposed, the owner's yes needed:** the official API for the videos' own readings (views, likes, comment counts), 50 videos
+      for one unit, with the website as the backup. By calculation about 11,300 requests an hour less in tiers A and B, 18.5
+      instead of 25 for a new channel, and room for about 1,400 of them. By D-142 no number from the API becomes a reading or goes
+      out in an event, and showing them to clients was never asked. The master asks the owner; nothing is built before.
   - **The first hours of `932a0a1` (the master's report, 29 December, 06:17):** the plan of 05:56 is right: 37,872 requests an hour
     needed of the 48,000 that 40 IPs may make at 90%, nothing slowed down, 41 IPs recommended (50 before the correction). Nothing
     late; 26 of 107,000 requests blocked in two hours (0.24 per 1,000). The first channel was followed at 06:12.
@@ -69,7 +91,7 @@ The current state of the YouTube collector, for the owner and the master session
       06:12 on 29 December, 75 from the lists and 75 new finds from 0.7 on, once the corrected plan was right.
       After 4 days yts and the master look at the real cost, the disk and late work. Back to 0 when the plan slows channels in
       two hourly plans in a row, or more than 100 jobs are late for an hour. The limit is the total, not the pace: about 1,000
-      more channels at 8 requests an hour each.
+      more channels at 8 requests an hour each (the first ones cost about 25, see above).
     - **Lighter comment checks (the owner, 29 December, through the master): "yes, use the lighter comment checks".** A check
       stops at the video's page, 1 request instead of 3 or 4, when YouTube's comment count is that of the last full check. A
       full check still comes at least about once a day, once a week for videos over 7 days old. Always full: rounded counts,

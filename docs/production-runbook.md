@@ -1795,8 +1795,18 @@ ytcollect channels import -ranked -kind mention -tier M -added-by discovery -rea
   - A channel already listed stays as it is. One that somebody unlisted is refused, with the reason under `ytcollect health`.
   - Importing the same list without `-ranked` lists its channels at once, as before.
 - **Never followed:** a channel somebody unlisted, and an erased one.
-- **It pauses by itself** while more than 100 jobs at P0 to P2 are over 30 minutes late: what is already followed comes
-  first. A pause isn't made up for: at most an hour's share follows at once.
+- **It pauses by itself** while there is no room for more channels; what is already followed comes first. So `followPerDay` is the
+  most a day, and channels come in as fast as the set-up takes them. A pause isn't made up for: at most an hour's share follows
+  at once. It pauses while one of these is true:
+  - more than 100 jobs at P0 to P2 are over 30 minutes late (`yt_discovery_late_jobs`);
+  - more than 10,000 first readings wait, of the past videos and comments of channels followed before
+    (`yt_discovery_first_load_jobs`). They run in spare time (P3), so they are never "late". A channel whose backfill hasn't run
+    counts as 600. About 3,000 an hour got done on 29 December, so 10,000 are some hours of work;
+  - the last two hourly plans both slowed refreshes down (`yt_capacity_stretch` above 1, or above `scheduler.minStretch`): the
+    schedule asks for more than the IPs make. This one doesn't pass by itself as a rule. Make room (§7) or follow no more.
+- **What a channel costs (the master's counts, 29 December, 18:10, of the first 66):** once about 10 requests for each past video
+  (its page, the player and all its comments), 627 videos a channel. For good, by calculation, (83 x uploads a day + 10) / 24
+  requests an hour in tier C: 8 at 2 uploads a day, 14 at 4, 28 at 8.
 - **The official API's titles** no longer count towards a decision, with or without the ranking: its usual terms allow no
   score made from its data. Its first look (§36, off by default) sets only the order of the checks.
 - **The planner** counts the checks at their pace. The ones that wait count as spare-time work, so they don't slow tier C.
@@ -1809,8 +1819,9 @@ ytcollect channels import -ranked -kind mention -tier M -added-by discovery -rea
 - `yt_discovery_ranking{list,kind,score}`: channels waiting, by follow score in tenths; `list` is `owner` or `found`;
 - `yt_discovery_owner_unchecked`: channels of the owner's lists that still wait for their check;
 - `yt_discovery_followed_24h{list}`: channels followed from the ranking in the last 24 hours;
-- `yt_discovery_late_jobs` and `yt_discovery_follow_paused`. Look at the first before switching following on: over 100, it
-  would pause at once.
+- `yt_discovery_follow_paused` (1 while it pauses), with its three reasons: `yt_discovery_late_jobs` over 100,
+  `yt_discovery_first_load_jobs` over 10,000, `yt_capacity_stretch` above 1 in two plans in a row. Look at them before switching
+  following on: it would pause at once.
 
 **The top of the list,** before anything is followed (`ytcollect` isn't needed; read-only):
 

@@ -34,7 +34,6 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/apiunits"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
-	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/iraq"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/jsonx"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
@@ -75,6 +74,9 @@ type Runner struct {
 	// their check, within Units, and sets the checks' order.
 	Look  bool
 	Units apiunits.Budget
+	// CompareReviews: channels that a check decided are reviewed over the
+	// official API too, to see how often the two agree (review).
+	CompareReviews bool
 }
 
 func (r *Runner) now() time.Time {
@@ -92,6 +94,7 @@ func (r *Runner) Handlers() map[string]worker.Handler {
 		queue.KindHandIn:    r.handIn,
 		queue.KindTrending:  r.trending,
 		queue.KindLook:      r.look,
+		queue.KindReview:    r.review,
 	}
 }
 
@@ -180,6 +183,7 @@ type APIExpiry struct {
 	Prioritised int64 // API-only candidate checks moved to the front of the queue
 	Looks       int64 // first looks cleared; a channel still waiting gets a new one
 	Counts      int64 // videos' numbers from the API deleted (api_counts)
+	Reviews     int64 // reviews over the API deleted (api_reviews)
 }
 
 // ExpireAPIData keeps the official Data API's 30-day rule for everything yts
@@ -196,7 +200,8 @@ type APIExpiry struct {
 //     20 days is moved to the front of the queue; a candidate still
 //     unchecked after 30 days is removed, with its job;
 //   - the score of a first look (look) is cleared after 30 days, and a
-//     video's numbers read for its comment checks (api_counts) are deleted.
+//     video's numbers read for its comment checks (api_counts) are deleted,
+//     and so are the reviews over the API (api_reviews).
 //
 // Data read from the website is never touched.
 func ExpireAPIData(ctx context.Context, q db.Querier, now time.Time) (APIExpiry, error) {
@@ -244,6 +249,10 @@ func ExpireAPIData(ctx context.Context, q db.Querier, now time.Time) (APIExpiry,
 		return e, err
 	}
 	e.Counts = tag.RowsAffected()
+	if tag, err = q.Exec(ctx, `DELETE FROM api_reviews WHERE reviewed_at < $1`, cutoff); err != nil {
+		return e, err
+	}
+	e.Reviews = tag.RowsAffected()
 	return e, nil
 }
 
@@ -721,6 +730,10 @@ func TierFor(subscribers int64, newestUpload, now time.Time) policy.Tier {
 // too low.
 const unreadAgain = 24 * time.Hour
 
+// foundTitles are the titles the website's searches found of a channel. The
+// official API's search titles stay out.
+const foundTitles = `SELECT title FROM search_hits WHERE channel_id = $1 AND engine <> 'api' AND title <> '' LIMIT 50`
+
 // candidate checks a channel discovery found. When its About panel (the
 // country) or its Videos tab can't be read, what was read may still accept
 // the channel but never turns it down: the job fails and is tried again.
@@ -765,9 +778,7 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 			}
 		}
 	}
-	// Titles from the official API stay out: its terms allow no decision or
-	// score made from its data.
-	rows, err := r.Pool.Query(ctx, `SELECT title FROM search_hits WHERE channel_id = $1 AND engine <> 'api' AND title <> '' LIMIT 50`, id)
+	rows, err := r.Pool.Query(ctx, foundTitles, id)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -775,40 +786,15 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	if err != nil {
 		return time.Time{}, err
 	}
-	match := func(s string) bool { ok, _ := r.Write.Match(s); return ok }
-	own := match(ch.Channel.Title + "\n" + ch.Channel.Description + "\n" + ch.Channel.Keywords + "\n" + ch.About.Description)
 	subs := ch.About.Subscribers.Min
 	if !ch.About.Subscribers.OK {
 		subs = ch.Channel.Subscribers.Min
 	}
-	d := Classify(ch.About.Country, own, recent, hitTitles, match, subs, newest, r.now())
-	// The Iraq filter (the owner, 20 December): its signals and score go out
-	// with the decision, and order the crawl (low scores last).
-	ownText := ch.Channel.Title + "\n" + ch.Channel.Description + "\n" + ch.Channel.Keywords + "\n" + ch.About.Description
-	rules := iraq.Signals(ch.About.Country, append([]string{ownText}, recent...)...)
-	share := 0.0
-	if len(recent) > 0 {
-		m := 0
-		for _, t := range recent {
-			if match(t) {
-				m++
-			}
-		}
-		share = float64(m) / float64(len(recent))
-	}
-	if share*100 >= CoreSharePct {
-		rules = append(rules, iraq.RuleShare)
-	}
-	allText := strings.Join(append(append([]string{ownText}, recent...), hitTitles...), "\n")
-	_, matched := r.Write.Match(allText)
-	kwIDs := r.Write.ContractIDs(allText, matched)
-	score := iraq.Score(rules, len(kwIDs), share)
-	// A core channel's tier comes from its channel score (the owner, 20
-	// December).
-	sc := ScoreChannel(Signals{Subscribers: subs, Relevance: &score, Newest: newest, Uploads90: uploads90}, r.now())
-	if d.List && d.Kind == registry.Core {
-		d.Tier = sc.Tier
-	}
+	v := r.judge(facts{
+		Country: ch.About.Country, Own: ch.Channel.Title + "\n" + ch.Channel.Description + "\n" + ch.Channel.Keywords + "\n" + ch.About.Description,
+		Recent: recent, Found: hitTitles, Subscribers: subs, Newest: newest, Uploads90: uploads90,
+	})
+	d, sc := v.Decision, v.Score
 	// On the owner's list it is followed whatever the check says, as the list
 	// has it. One that discovery found as a mention channel is followed in
 	// full when the check says so (D-076); one the owner chose never moves.
@@ -831,7 +817,7 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 		return time.Time{}, unread
 	}
 	if _, err := r.Pool.Exec(ctx, `UPDATE candidates SET relevance_score = $2, relevance_rules = $3, relevance_keywords = $4
-		WHERE channel_id = $1`, id, score, nonNilStrings(rules), nonNilStrings(kwIDs)); err != nil {
+		WHERE channel_id = $1`, id, v.Relevance, nonNilStrings(v.Rules), nonNilStrings(v.Keywords)); err != nil {
 		return time.Time{}, err
 	}
 	if !d.List {
@@ -851,7 +837,7 @@ func (r *Runner) candidate(ctx context.Context, j queue.Job) (time.Time, error) 
 	err = registry.List(ctx, r.Pool, r.Sup, id, registry.Input{Input: id, Kind: d.Kind, Tier: d.Tier, AddedBy: addedBy, Reason: cmp.Or(deref(listReason), d.Why)})
 	if err == nil {
 		_, err = r.Pool.Exec(ctx, `UPDATE channels SET relevance_score = $2, score = CASE WHEN kind = 'core' THEN $3::real END
-			WHERE id = $1 AND added_by = 'discovery'`, id, score, sc.Total)
+			WHERE id = $1 AND added_by = 'discovery'`, id, v.Relevance, sc.Total)
 	}
 	if errors.Is(err, registry.ErrSuppressed) {
 		return time.Time{}, nil

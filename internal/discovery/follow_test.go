@@ -69,6 +69,11 @@ func TestRankedCheckWaitsUntilFollowed(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id = $1 AND status = 'no_match' AND follow_score IS NULL`, chNone); n != 1 {
 		t.Error("a channel that isn't about Iraq is not in the ranking")
 	}
+	// One video in five is enough for the signal "its recent items match".
+	if n := count(t, pool, `SELECT count(*) FROM candidates WHERE channel_id IN ($1, $2, $3) AND ('recent-matching' = ANY(relevance_rules)) = (channel_id = $1)`,
+		chMent, chCore, chNone); n != 3 {
+		t.Error("only the channel whose recent videos match has that signal")
+	}
 	// The event tells the platform about the check, not about the ranking.
 	if n := count(t, pool, `SELECT count(*) FROM event_outbox WHERE kind = 'candidate' AND entity_id = $1
 		AND payload->>'status' = 'checked' AND payload ? 'relevance_score' AND NOT payload ?| ARRAY['title', 'subscribers', 'follow_score',

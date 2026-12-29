@@ -37,8 +37,24 @@ func fakeAPI(t *testing.T) (*httptest.Server, *[]*http.Request) {
 			  "statistics":{"viewCount":"12345","likeCount":"678"},"contentDetails":{"duration":"PT12M34S"}}]}`))
 		case "/channels":
 			w.Write([]byte(`{"items":[{"id":"UCfakeCHANNELCHANNEL0001","snippet":{"title":"t","description":"d","country":"IQ"},
-			  "statistics":{"subscriberCount":"1230","videoCount":"45"},"brandingSettings":{"channel":{"keywords":"a b"}}},
+			  "statistics":{"subscriberCount":"1230","videoCount":"45"},"brandingSettings":{"channel":{"keywords":"a b"}},
+			  "contentDetails":{"relatedPlaylists":{"uploads":"UUfakeCHANNELCHANNEL0001"}}},
 			  {"id":"UCfakeCHANNELCHANNEL0002","snippet":{"title":"hidden"},"statistics":{"hiddenSubscriberCount":true}}]}`))
+		case "/playlistItems":
+			switch r.URL.Query().Get("playlistId") {
+			case "UUfakeCHANNELCHANNEL0001": // two uploads, one of them private by now
+				w.Write([]byte(`{"items":[{"snippet":{"title":"بغداد","publishedAt":"2026-11-02T10:00:00Z"},"contentDetails":{"videoId":"fakeV1","videoPublishedAt":"2026-11-01T10:00:00Z"}},
+				  {"snippet":{"title":"Private video","publishedAt":"2026-10-02T10:00:00Z"},"contentDetails":{"videoId":"fakeV2"}}]}`))
+			case "UUfakeHIDDEN":
+				w.WriteHeader(http.StatusForbidden)
+				w.Write([]byte(`{"error":{"errors":[{"reason":"playlistItemsNotAccessible"}]}}`))
+			case "UUfakeQUOTA":
+				w.WriteHeader(http.StatusForbidden)
+				w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error":{"errors":[{"reason":"playlistNotFound"}]}}`))
+			}
 		case "/videoCategories":
 			w.Write([]byte(`{"items":[]}`))
 		default:
@@ -101,7 +117,8 @@ func TestChannelsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Channel{{ID: "UCfakeCHANNELCHANNEL0001", Title: "t", Description: "d", Keywords: "a b", Country: "IQ", Subscribers: 1230, Videos: 45},
+	want := []Channel{{ID: "UCfakeCHANNELCHANNEL0001", Title: "t", Description: "d", Keywords: "a b", Country: "IQ", Subscribers: 1230, Videos: 45,
+		Uploads: "UUfakeCHANNELCHANNEL0001"},
 		{ID: "UCfakeCHANNELCHANNEL0002", Title: "hidden", Videos: -1}}
 	if !slices.Equal(chs, want) {
 		t.Errorf("channels = %+v; want %+v", chs, want)
@@ -117,6 +134,36 @@ func TestChannelsList(t *testing.T) {
 	}
 	if _, err := c.ChannelsList(context.Background(), make([]string, 51)); err == nil {
 		t.Error("want error for more than 50 IDs")
+	}
+}
+
+func TestLatestUploads(t *testing.T) {
+	srv, seen := fakeAPI(t)
+	l, _ := NewLedger("", DefaultDailyQuota)
+	c := New(testKey, srv.URL, l)
+	ctx := context.Background()
+	ups, ok, err := c.LatestUploads(ctx, "UUfakeCHANNELCHANNEL0001")
+	want := []Upload{{Title: "بغداد", PublishedAt: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)}}
+	if err != nil || !ok || !slices.Equal(ups, want) {
+		t.Errorf("uploads %+v, %v, %v; want %+v", ups, ok, err, want)
+	}
+	if q := (*seen)[0].URL.Query(); q.Get("maxResults") != "50" || q.Get("part") != "snippet,contentDetails" {
+		t.Errorf("query = %v", q)
+	}
+	if _, total := l.Used(time.Now()); total != CostPlaylistItems {
+		t.Errorf("ledger total = %d", total)
+	}
+	for _, list := range []string{"UUfakeGONE", "UUfakeHIDDEN", ""} { // no list, or shown to nobody: no refusal
+		if ups, ok, err := c.LatestUploads(ctx, list); ups != nil || ok || err != nil {
+			t.Errorf("%q: %v, %v, %v; want no list and no error", list, ups, ok, err)
+		}
+	}
+	if len(*seen) != 3 {
+		t.Errorf("%d calls; want 3: none without a playlist", len(*seen))
+	}
+	var e *APIError
+	if _, _, err := c.LatestUploads(ctx, "UUfakeQUOTA"); !errors.As(err, &e) || e.Reason != "quotaExceeded" {
+		t.Errorf("err = %v; want the refusal", err)
 	}
 }
 

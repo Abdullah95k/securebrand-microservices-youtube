@@ -242,13 +242,13 @@ jobs:
           # The planner fills 70% of the IPs' limit by default, 90% in production (measured on 28 December).
           grep -q -- '-target-use=0.9$' out/production.yaml || { echo "production must plan with 90% of the IPs' limit"; exit 1; }
           grep -q -- '-target-use=0.7$' out/scheduler-paused.yaml || { echo "scheduler.targetUse must be 0.7 by default"; exit 1; }
-          for a in api-units-per-day=9500 api-first-look=false api-comment-counts=off api-video-looks=off api-video-look-units-per-day=9500; do
+          for a in api-units-per-day=9500 api-first-look=false api-channel-review=off api-comment-counts=off api-video-looks=off api-video-look-units-per-day=9500; do
             grep -q -- "-$a\$" out/production.yaml || { echo "the API beside the website must be off by default (-$a)"; exit 1; }
           done
           helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set discovery.ranked=true \
-            --set discovery.checksPerDay=480 --set api.firstLook=true --set api.unitsPerDay=900 --set api.commentCounts=compare \
+            --set discovery.checksPerDay=480 --set api.firstLook=true --set api.unitsPerDay=900 --set api.channelReview=compare --set api.commentCounts=compare \
             --set api.videoLooks=on --set api.videoLookUnitsPerDay=4000 > out/api.txt
-          for a in api-units-per-day=900 api-first-look=true api-comment-counts=compare api-video-looks=on api-video-look-units-per-day=4000; do
+          for a in api-units-per-day=900 api-first-look=true api-channel-review=compare api-comment-counts=compare api-video-looks=on api-video-look-units-per-day=4000; do
             grep -q -- "-$a\$" out/api.txt || { echo "the API's values didn't become -$a"; exit 1; }
           done
           grep -q -- '-avatar-workers=0$' out/scheduler-paused.yaml || { echo "worker.avatarWorkers must be 0 by default"; exit 1; }
@@ -287,6 +287,9 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set api.firstLook=true
           refuses --set image.repository=registry.invalid/yts --set api.unitsPerDay=-1
           refuses --set image.repository=registry.invalid/yts --set api.commentCounts=on
+          refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set api.channelReview=yes
+          refuses --set image.repository=registry.invalid/yts --set api.channelReview=compare
+          refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set api.channelReview=compare --set api.unitsPerDay=0
           refuses --set image.repository=registry.invalid/yts --set api.videoLooks=yes
           refuses --set image.repository=registry.invalid/yts --set api.videoLooks=compare --set api.videoLookUnitsPerDay=0
           refuses --set image.repository=registry.invalid/yts --set api.commentCounts=compare --set api.unitsPerDay=0

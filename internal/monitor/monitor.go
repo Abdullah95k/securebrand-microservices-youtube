@@ -96,6 +96,10 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 		{"yt_discovery_looks", "Channels waiting for their check, by the first look over the official API (done, waiting).",
 			`SELECT CASE WHEN looked_at IS NULL THEN 'waiting' ELSE 'done' END, count(*) FROM candidates WHERE status = 'new' GROUP BY 1`,
 			nil, []string{"look"}},
+		{"yt_discovery_reviews", "Channels reviewed over the official API beside the website's check, by what each says (core, mention, no_match, gone).",
+			`SELECT CASE WHEN c.decision = 'channel not found' THEN 'gone' WHEN c.status = 'no_match' THEN 'no_match' ELSE COALESCE(c.follow_kind, 'unknown') END,
+				CASE WHEN a.decision = 'channel not found' THEN 'gone' ELSE COALESCE(a.kind, 'no_match') END, count(*)
+			FROM api_reviews a JOIN candidates c USING (channel_id) GROUP BY 1, 2`, nil, []string{"website", "api"}},
 		{"yt_discovery_listed_24h", "Channels discovery listed in the last 24 hours.", `SELECT kind, count(*) FROM channels
 			WHERE added_by = 'discovery' AND first_seen >= $1 GROUP BY 1`, []any{day}, []string{"kind"}},
 		{"yt_fb_candidates", "Facebook links of listed channels for the Facebook collector, by its answer (unsent: not sent yet).",

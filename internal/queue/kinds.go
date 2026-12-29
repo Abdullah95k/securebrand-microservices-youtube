@@ -21,6 +21,7 @@ const (
 	KindMedia        = "media"         // a thumbnail, avatar or banner ("thumb:<video>", "avatar:<channel>", …)
 	KindHandIn       = "handin"        // a handle or address another collector found: resolved, then the candidate check
 	KindLook         = "look"          // a first look over the official API at the channels that wait for their check
+	KindReview       = "review"        // channels reviewed over the official API, beside the website's check
 	KindCounts       = "counts"        // the official API's numbers of the videos whose comment checks come next
 	KindPresence     = "presence"      // a daily look over the official API at every held video: is it still there?
 	KindTrending     = "trending"      // what is trending in a region ("IQ"): the website's page and the API's chart

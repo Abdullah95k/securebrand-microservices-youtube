@@ -27,6 +27,14 @@
 {{- fail (printf "worker.lightCommentChecks holds tiers (A, B, C, D, M), not %q" .) -}}
 {{- end -}}
 {{- end }}
+{{- $review := toString .Values.api.channelReview -}}
+{{- $review = get (dict "false" "off") $review | default $review -}}
+{{- if not (has $review (list "off" "compare")) -}}
+{{- fail (printf "api.channelReview must be off or compare, not %q" $review) -}}
+{{- end }}
+{{- if and (eq $review "compare") (or (lt (int .Values.api.unitsPerDay) 1) (not .Values.discovery.ranked)) -}}
+{{- fail "api.channelReview needs api.unitsPerDay above 0 and discovery.ranked: true (it is compared with the ranking's scores)" -}}
+{{- end }}
 {{- $counts := toString .Values.api.commentCounts -}}
 {{- $counts = get (dict "false" "off") $counts | default $counts -}}
 {{- if not (has $counts (list "off" "compare")) -}}
@@ -87,6 +95,7 @@ spec:
             - -rank-candidates={{ .Values.discovery.ranked }}
             - -api-units-per-day={{ int .Values.api.unitsPerDay }}
             - -api-first-look={{ .Values.api.firstLook }}
+            - -api-channel-review={{ $review }}
             - -api-comment-counts={{ $counts }}
             - -api-video-looks={{ $looks }}
             - -api-video-look-units-per-day={{ int .Values.api.videoLookUnitsPerDay }}

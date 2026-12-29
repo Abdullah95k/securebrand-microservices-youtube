@@ -187,6 +187,11 @@ api:
   # A first look at the channels that wait for their check, 50 for one unit:
   # it sets the order of the checks. Needs discovery.checksPerDay above 0.
   firstLook: false
+  # The review of channels over the API, about one unit each. "compare": the
+  # 3,000 that the website's check decided last are reviewed too, once, and
+  # both outcomes are kept beside each other; the check decides. Needs
+  # discovery.ranked. "off": no call.
+  channelReview: "off"
   # The next two are about videos. To stay off: the API is only for finding
   # and reviewing channels (the owner, D-171, 29 December; runbook §36).
   # Videos' numbers over the API before their comment checks, 50 for one unit

@@ -29,12 +29,15 @@ The current state of the YouTube collector, for the owner and the master session
     switched on.
     - **Off, and to stay off:** the comparison of comment counts (`api.commentCounts`) and the daily look at every held video
       (`api.videoLooks`, D-168's step 2). Searches, the most-popular chart and the first look at channels go on.
-    - **Taken out (no migration, no schema or contract change):** what an API search or the chart showed of a channel already
-      followed was stored as a video and read on the website. Now such a hit does nothing. Website and hashtag searches bring in
-      uploads as before. Runbook §36.
-    - **Next, the review of new channels over the API:** about 1 unit a channel by calculation, so about 9,000 a day within the
-      9,500 units, where 4,800 are checked a day now. First compared with the website's check on channels that it has decided.
-      It frees about 600 website requests an hour, room for about 25 more channels.
+    - **Taken out, merged (`469177d`; no migration, no schema or contract change):** what an API search or the chart showed of a
+      channel already followed was stored as a video and read on the website. Now such a hit does nothing. Website and hashtag
+      searches bring in uploads as before. Runbook §36.
+    - **The review of new channels over the API, first step built (compare; migration `0049`, an addition; no contract change):**
+      about 1 unit a channel by calculation, so about 9,000 a day within the 9,500 units, where 4,800 are checked a day now. It
+      decides by the same rules as the website's check. With `api.channelReview: compare` it reviews once the 3,000 channels that
+      the check decided last; nothing follows from it, and two queries show how well the two agree. Off by default. New metric
+      `yt_discovery_reviews`. Runbook §36. If they agree, a second step lets the review decide, with the website's check as the
+      backup. It then frees about 600 website requests an hour, room for about 25 more channels.
     - **Proposed to the master, for deleted older videos:** when a channel's own number of videos falls by 10 or more, its lists
       are read on the website back to the oldest video yts holds (30 a request), and the own check of each one that is missing
       comes at once. Until then older removals are noticed at the videos' own checks: up to a week in tiers A, B and M, up to

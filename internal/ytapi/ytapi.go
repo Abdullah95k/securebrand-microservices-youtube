@@ -1,8 +1,9 @@
 // Package ytapi is a minimal client for the official YouTube Data API v3,
 // used for keyword search (D4), the most-popular chart, the first look at
-// channels that wait for their check and the numbers compared with comment
-// checks (the owner, 26 December), and the one-time Phase 0 accuracy check
-// (D13).
+// channels that wait for their check and the review of channels (the owner,
+// 29 December, D-171: only for finding and reviewing channels), the
+// comparisons of videos' numbers and presence (switched off by D-171), and
+// the one-time Phase 0 accuracy check (D13).
 //
 // The API key is sent in the X-Goog-Api-Key header, never in the URL, so it
 // can't leak through logged URLs (plan §7.3). Every call is charged to a
@@ -33,6 +34,7 @@ const (
 	CostVideoCategories = 1
 	CostChannelsList    = 1
 	CostVideoStats      = 1
+	CostPlaylistItems   = 1
 )
 
 // MaxIDs is the most IDs of one channels.list or videos.list call.
@@ -356,6 +358,7 @@ type Channel struct {
 	Country     string // two letters ("IQ"); "" when the channel names none
 	Subscribers int64  // 0 when hidden
 	Videos      int64  // public videos; -1 when the API gives no number
+	Uploads     string // the playlist of its uploads
 }
 
 // ChannelsList fetches up to 50 channels in one call (1 unit). A channel
@@ -368,7 +371,7 @@ func (c *Client) ChannelsList(ctx context.Context, ids []string) ([]Channel, err
 		return nil, errors.New("ytapi: at most 50 IDs per channels.list call")
 	}
 	p := url.Values{}
-	p.Set("part", "snippet,statistics,brandingSettings")
+	p.Set("part", "snippet,statistics,brandingSettings,contentDetails")
 	p.Set("id", strings.Join(ids, ","))
 	p.Set("maxResults", strconv.Itoa(MaxIDs))
 	var raw struct {
@@ -388,6 +391,11 @@ func (c *Client) ChannelsList(ctx context.Context, ids []string) ([]Channel, err
 					Keywords string `json:"keywords"`
 				} `json:"channel"`
 			} `json:"brandingSettings"`
+			ContentDetails struct {
+				RelatedPlaylists struct {
+					Uploads string `json:"uploads"`
+				} `json:"relatedPlaylists"`
+			} `json:"contentDetails"`
 		} `json:"items"`
 	}
 	if err := c.get(ctx, "channels", CostChannelsList, p, &raw); err != nil {
@@ -396,13 +404,58 @@ func (c *Client) ChannelsList(ctx context.Context, ids []string) ([]Channel, err
 	var out []Channel
 	for _, it := range raw.Items {
 		ch := Channel{ID: it.ID, Title: it.Snippet.Title, Description: it.Snippet.Description, Country: it.Snippet.Country,
-			Keywords: it.BrandingSettings.Channel.Keywords, Subscribers: atoi(it.Statistics.SubscriberCount), Videos: -1}
+			Keywords: it.BrandingSettings.Channel.Keywords, Subscribers: atoi(it.Statistics.SubscriberCount), Videos: -1,
+			Uploads: it.ContentDetails.RelatedPlaylists.Uploads}
 		if it.Statistics.VideoCount != nil {
 			ch.Videos = atoi(it.Statistics.VideoCount)
 		}
 		out = append(out, ch)
 	}
 	return out, nil
+}
+
+// Upload is one of a channel's uploads: regular videos, Shorts and streams.
+type Upload struct {
+	Title       string
+	PublishedAt time.Time
+}
+
+// LatestUploads reads the 50 latest uploads of a channel from the playlist
+// of its uploads (Channel.Uploads), for one unit. It returns false when the
+// API has no such list or shows it to nobody; that is no refusal of the key.
+func (c *Client) LatestUploads(ctx context.Context, playlist string) ([]Upload, bool, error) {
+	if playlist == "" {
+		return nil, false, nil
+	}
+	p := url.Values{}
+	p.Set("part", "snippet,contentDetails")
+	p.Set("playlistId", playlist)
+	p.Set("maxResults", strconv.Itoa(MaxIDs))
+	var raw struct {
+		Items []struct {
+			Snippet struct {
+				Title string `json:"title"`
+			} `json:"snippet"`
+			ContentDetails struct {
+				VideoPublishedAt time.Time `json:"videoPublishedAt"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "playlistItems", CostPlaylistItems, p, &raw); err != nil {
+		var e *APIError
+		if errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Reason == "playlistItemsNotAccessible") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	var out []Upload
+	for _, it := range raw.Items {
+		if it.ContentDetails.VideoPublishedAt.IsZero() {
+			continue // private or deleted: "Private video"
+		}
+		out = append(out, Upload{Title: it.Snippet.Title, PublishedAt: it.ContentDetails.VideoPublishedAt})
+	}
+	return out, true, nil
 }
 
 // PopularVideo is one video of a region's most-popular chart: IDs only

@@ -2037,6 +2037,36 @@ sum by (kind) (increase(yt_comment_checks_gone_total[24h]))
 A video that comes back is noticed when something reads it again: its own check then clears `removed_at` and starts its comment
 checks again.
 
+**When a channel removes many videos at once** (D-168; since 29 December, on the website alone). A channel's own number of videos
+is read at each of its checks: every 6 hours in tier A, every day in B, every 3 days in C, every week in D and M (C, D and M
+less often while the plan stretches them). When it is lower than at the check before, and by 10 or more with the uploads in
+between counted (`yt_channel_videos_fell_total`), the job `missing` (P1) runs once for that channel:
+
+- It reads the channel's lists on the website, Videos, Shorts and Live, about 30 videos a request, back to the oldest video that
+  yts holds: about 25 requests for 600 held ones, 200 pages of a list at most.
+- Each held video that isn't in them gets its own check at once, 1,000 an hour at most. **The lists never decide:** that check
+  does, by two looks an hour apart, as ever. So nearly all removals of one day get a `removed_at` of the day they are noticed.
+- Held ones older than the last page read are left to their own checks (`not_reached`). A page that can't be read is no end of a
+  list, and a channel page without any tabs is tried again.
+- A shortened number ("1.2K videos") after an exact one says nothing, nor does a number that stayed or rose: a busy channel's may
+  lag behind its uploads. So a channel that uploads more than it removes starts no look, and neither do fewer than 10 removals.
+  Those videos are noticed at their own checks.
+
+What the looks found, and the job's own numbers in the log ("a channel's number of videos fell; its lists were read"):
+
+```
+sum by (result) (increase(yt_channel_lists_videos_total[24h]))
+```
+
+`missing` videos that turn out to be there cost one request each. If there are many, the lists aren't read right: tell the
+yts session. Which days had many removals of one channel (IDs stay on the server; give only counts away):
+
+```sql
+SELECT removed_at::date AS day, count(*) FILTER (WHERE n >= 10) AS channels_with_10_or_more, sum(n) AS videos
+FROM (SELECT date_trunc('day', removed_at) AS removed_at, channel_id, count(*) AS n FROM videos
+      WHERE removed_at > now() - interval '14 days' GROUP BY 1, 2) x GROUP BY 1 ORDER BY 1;
+```
+
 **The daily look at every held video** (`api.videoLooks`: `off`, the default, `compare` or `on`; it needs the API key). Off since
 29 December, to stay off: the official API is only for finding and reviewing channels (D-171, §36). Its purpose was that a
 channel's removal of many older videos shows within about a day and on one date (D-168):
@@ -2053,9 +2083,6 @@ channel's removal of many older videos shows within about a day and on one date 
 - With `compare` nothing is brought forward. What differs is kept in the table `api_presence`, and what the videos' own checks
   find in their time says who was right.
 - When the API was wrong about a video, it isn't asked about again for a week.
-- **A channel whose own number of videos falls by 10 or more** from one check to the next doesn't wait for the daily pass: all its
-  held videos are looked at once, from the same units (the job `presence` with the channel's ID;
-  `yt_channel_videos_fell_total`). A shortened number ("1.2K videos") after an exact one says nothing and doesn't count.
 
 **After a day of `compare`,** how the API's answers stand beside what yts holds:
 

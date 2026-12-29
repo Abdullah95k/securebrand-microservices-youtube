@@ -2,6 +2,7 @@ package fakeyt
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -26,8 +27,9 @@ type FakeChannel struct {
 	Handle      string // "@name"
 	Title       string
 	Country     string
-	Subscribers string // display text, e.g. "1.2K subscribers"
-	VideosTxt   string // its number of videos as shown; empty: what Videos holds
+	Subscribers string   // display text, e.g. "1.2K subscribers"
+	VideosTxt   string   // its number of videos as shown; empty: what Videos holds
+	NoTabs      []string // tabs that its page doesn't have, of videos, shorts, posts and playlists
 	Videos      []FakeVideo
 	Posts       []FakePost
 	Playlists   []FakePlaylist
@@ -108,13 +110,18 @@ func ChannelBrowse(c FakeChannel) M {
 			"commandMetadata": M{"webCommandMetadata": M{"url": "/" + c.Handle + "/" + key}},
 		}}}
 	}
+	tabs := A{}
+	for _, t := range []string{"Videos", "Shorts", "Posts", "Playlists"} {
+		if key := strings.ToLower(t); !slices.Contains(c.NoTabs, key) {
+			tabs = append(tabs, tab(t, key))
+		}
+	}
 	return M{
 		"metadata": M{"channelMetadataRenderer": M{"externalId": c.ID, "title": c.Title, "description": "Generated channel",
 			"vanityChannelUrl": "http://www.youtube.com/" + c.Handle,
 			"avatar":           M{"thumbnails": A{M{"url": "https://img.example/" + c.ID, "width": 900}}}}},
-		"header": channelHeader(c),
-		"contents": M{"twoColumnBrowseResultsRenderer": M{"tabs": A{tab("Videos", "videos"), tab("Shorts", "shorts"), tab("Posts", "posts"),
-			tab("Playlists", "playlists")}}},
+		"header":   channelHeader(c),
+		"contents": M{"twoColumnBrowseResultsRenderer": M{"tabs": tabs}},
 	}
 }
 

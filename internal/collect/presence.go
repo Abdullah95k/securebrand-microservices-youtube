@@ -3,7 +3,6 @@ package collect
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,7 +11,6 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytapi"
-	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
 
 // A video's own check notices that it is gone, but an old video's comes once
@@ -40,8 +38,7 @@ func ParsePresence(s string) (Presence, error) {
 	return "", fmt.Errorf("%q is not off, compare or on", s)
 }
 
-// PresenceEntity is the entity of the job "presence" that passes over all
-// videos. One with a channel's ID looks at that channel's.
+// PresenceEntity is the entity of the job "presence".
 const PresenceEntity = "videos"
 
 const (
@@ -65,17 +62,13 @@ type presencePass struct {
 	Ended   time.Time `json:"ended,omitzero"`
 }
 
-// presence looks at the next videos of the pass, or at a channel's. Without
-// units, or while Google refuses, it waits, and the videos' own checks go on
-// as ever.
+// presence looks at the next videos of the pass. Without units, or while
+// Google refuses, it waits, and the videos' own checks go on as ever.
 func (s *Service) presence(ctx context.Context, j queue.Job) (time.Time, error) {
-	if !s.presenceUsed() {
-		return time.Time{}, nil // switched off: the job goes
+	if !s.presenceUsed() || j.EntityID != PresenceEntity {
+		return time.Time{}, nil // switched off, or a channel's from before (missing.go now): the job goes
 	}
 	now := s.now()
-	if j.EntityID != PresenceEntity {
-		return s.presenceChannel(ctx, now, j.EntityID)
-	}
 	if err := s.presenceDecided(ctx, now); err != nil {
 		return time.Time{}, err
 	}
@@ -129,48 +122,6 @@ func (s *Service) presence(ctx context.Context, j queue.Job) (time.Time, error) 
 // presenceUsed: the look is switched on and there is an API key.
 func (s *Service) presenceUsed() bool {
 	return (s.Presence == PresenceCompare || s.Presence == PresenceOn) && s.API != nil
-}
-
-// presenceChannel looks at all held videos of one channel, whose own number
-// of videos has just fallen (videosFell). When it can't finish, it starts
-// again later.
-func (s *Service) presenceChannel(ctx context.Context, now time.Time, channelID string) (time.Time, error) {
-	held, err := s.presenceHeld(ctx, `v.channel_id = $2`, channelID)
-	if err != nil {
-		return time.Time{}, err
-	}
-	for some := range slices.Chunk(held, ytapi.MaxIDs) {
-		ok, err := s.presenceLook(ctx, now, some, nil)
-		if err != nil {
-			return time.Time{}, err
-		}
-		if !ok {
-			return now.Add(presenceWait), nil
-		}
-	}
-	return time.Time{}, s.presenceAsk(ctx, now)
-}
-
-// presenceFall is by how much a channel's own number of videos must fall
-// between two checks for a look at all its videos at once. The daily look
-// finds the rest.
-const presenceFall = 10
-
-// videosFell starts that look when the number fell from one check to the
-// next. "1.2K videos" after "1,225 videos" is no fall; after "1.2K videos",
-// at least 1,200, "1,190 videos" is one of 10.
-func (s *Service) videosFell(ctx context.Context, channelID string, was, is ytparse.Count) error {
-	if !was.OK || !is.OK || !is.Exact || was.Min-is.Min < presenceFall {
-		return nil
-	}
-	if s.Metrics != nil {
-		s.Metrics.Add("yt_channel_videos_fell_total", "Checks at which a channel's own number of videos, read in full, was at least 10 lower than at the check before", nil, 1)
-	}
-	if !s.presenceUsed() {
-		return nil
-	}
-	_, err := queue.Ensure(ctx, s.Pool, queue.KindPresence, channelID, channelID, queue.P1, s.now())
-	return err
 }
 
 // heldVideo is a video and whether its own checks found it gone.
@@ -246,7 +197,7 @@ func (s *Service) presenceLook(ctx context.Context, now time.Time, held []heldVi
 	if s.Metrics != nil {
 		for _, v := range held {
 			s.Metrics.Add("yt_api_video_looks_total",
-				"Looks at held videos over the official API, once a day each and when their channel's number of videos fell: how yts holds them, and whether the API has them",
+				"Looks at held videos over the official API, once a day each: how yts holds them, and whether the API has them",
 				map[string]string{"held": there(!v.Gone), "api": there(has[v.ID])}, 1)
 		}
 	}

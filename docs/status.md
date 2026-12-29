@@ -32,18 +32,30 @@ The current state of the YouTube collector, for the owner and the master session
     - **Taken out, merged (`469177d`; no migration, no schema or contract change):** what an API search or the chart showed of a
       channel already followed was stored as a video and read on the website. Now such a hit does nothing. Website and hashtag
       searches bring in uploads as before. Runbook §36.
-    - **The review of new channels over the API, first step built (compare; migration `0049`, an addition; no contract change):**
-      about 1 unit a channel by calculation, so about 9,000 a day within the 9,500 units, where 4,800 are checked a day now. It
-      decides by the same rules as the website's check. With `api.channelReview: compare` it reviews once the 3,000 channels that
+    - **The review of new channels over the API, first step merged (`70c32fd`; compare; migration `0049`, an addition; no contract
+      change):** about 1 unit a channel by calculation, so about 9,000 a day within the 9,500 units, where 4,800 are checked a day
+      now. It decides by the same rules as the website's check. With `api.channelReview: compare` it reviews once the 3,000 channels that
       the check decided last; nothing follows from it, and two queries show how well the two agree. Off by default. New metric
       `yt_discovery_reviews`. Runbook §36. If they agree, a second step lets the review decide, with the website's check as the
       backup. It then frees about 600 website requests an hour, room for about 25 more channels.
-    - **Proposed to the master, for deleted older videos:** when a channel's own number of videos falls by 10 or more, its lists
-      are read on the website back to the oldest video yts holds (30 a request), and the own check of each one that is missing
-      comes at once. Until then older removals are noticed at the videos' own checks: up to a week in tiers A, B and M, up to
-      three months in C and D.
+    - **Deleted older videos, on the website instead (built; the master's yes, 29 December; no migration, no setting, no schema or
+      contract change):** when a channel's own number of videos falls from one of its checks to the next, by 10 or more with the
+      uploads in between counted, its lists are read on the website back to the oldest video yts holds (about 25 requests for 600
+      held ones). The own check of each one that is missing comes at once and decides. So such a removal shows within about 6 hours
+      in tier A, a day in B, 3 days in C and a week in D and M. Fewer than 10, and removals by a channel that uploads more than it
+      removes, are noticed at the videos' own checks, as before: up to a week in tiers A, B and M, up to three months in C and D.
+      New metric `yt_channel_lists_videos_total`. Runbook §37.
     - **Room without the API, by calculation:** about 600 more channels as it is, 680 with the lighter comment checks for tier B
       too, 700 with the review over the API, 800 with the lighter checks for tier C as well.
+  - **70 IPs instead of 40 (the owner, 29 December: 20 of the 40 replaced with 50 new ones; being tested by the master).** What
+    follows is by calculation, from the measured 46,300 requests an hour of 20 jobs and 51,250 of 24:
+    - **The new IPs alone bring about a tenth more.** 24 jobs already make 96% of what 40 IPs can do. 70 IPs can make 93,333 an
+      hour at 2 s each; 24 jobs fill about 60% of that, 30 about 75%, 36 about 90%. More than 24 is the owner's word (D-141).
+    - **Proposed steps,** a day each: the new list with 24 jobs, then 30, then 36, with `scheduler.targetUse` 0.55, 0.7 and 0.85. The
+      hourly plan counts IPs and not jobs, so at 0.9 it would plan for more than the jobs can do. Back a step at more than 1
+      blocked request in 1,000 in an hour, late jobs, a slowed pool or waiting database connections.
+    - **Room for channels:** about 390, 950 and 1,500 more at 25 requests an hour each; the cost is counted again on 1 January.
+    - **Asked of the master:** how busy the 4 database connections are, and the worker's CPU and memory at 24 jobs.
   - **Noticing when a channel removes many videos at once (D-168, the owner's wish through the master, 29 December):** everything
     held about them stays. The master counts "many at once" in ClickHouse for all platforms; yts gives it the right date.
     - **Today:** every held video of a followed channel is checked at any age, but videos over 30 days old once a week to once in
@@ -64,7 +76,7 @@ The current state of the YouTube collector, for the owner and the master session
     - **Instead, merged (`459099b`; the master's wish and yes):** yts now keeps the text of that number (`videos_text`), so `counts.posts` of
       `content.account` and `content.account_snapshot` says exact, or rounded for "1.2K videos", where it said "at least". Numbers
       read before stay "at least". Compare only exact ones: 1,225 followed by "1.2K videos" is no removal. A fall of 10 or more
-      starts a look at all the channel's held videos over the API at once. `yt.channel.v1` and `yt.channel_snapshot.v1` gain
+      starts a look at the channel's lists (D-171, above). `yt.channel.v1` and `yt.channel_snapshot.v1` gain
       `videos_text`; new metric `yt_channel_videos_fell_total`; migration `0048`. Runbook §37.
     - **Open, the owner's own yes needed:** asking YouTube's player once for each video that is gone whether it was made private
       or removed.
@@ -90,6 +102,9 @@ The current state of the YouTube collector, for the owner and the master session
   - **The first hours of `932a0a1` (the master's report, 29 December, 06:17):** the plan of 05:56 is right: 37,872 requests an hour
     needed of the 48,000 that 40 IPs may make at 90%, nothing slowed down, 41 IPs recommended (50 before the correction). Nothing
     late; 26 of 107,000 requests blocked in two hours (0.24 per 1,000). The first channel was followed at 06:12.
+    - **The first evening (the master's counts, 29 December, 21:05):** 79 channels followed, 40 of them found and 39 from the owner's
+      lists. 41,557 requests an hour needed of 48,000, nothing slowed down, nothing late; 26,395 first readings wait. 167 of 1.23
+      million requests blocked in 24 hours (0.14 per 1,000). All 24 jobs busy, no restart.
     - **Waiting with 0.7 or more:** 170 of the owner's lists and 2,275 new finds. Between 0.5 and 0.7: 382 of the lists. At 75 a
       day the lists' 552 with 0.5 or more are all in around 5 January.
     - **To compare tier A with (24 hours to 02:38 on 29 December, without videos' first readings):** its checks found 24,491

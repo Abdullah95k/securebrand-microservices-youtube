@@ -269,6 +269,11 @@ func (s *Service) Gone(ctx context.Context, videoID string) {
 // lookNow brings a video's own check forward to now, unless it has looked
 // within goneAgain: then it reports false.
 func (s *Service) lookNow(ctx context.Context, videoID string) (bool, error) {
+	return s.lookBy(ctx, videoID, time.Now())
+}
+
+// lookBy is lookNow with a later time for the check.
+func (s *Service) lookBy(ctx context.Context, videoID string, by time.Time) (bool, error) {
 	var channelID string
 	err := s.Pool.QueryRow(ctx, `SELECT channel_id FROM videos
 		WHERE id = $1 AND (last_checked IS NULL OR last_checked < $2)`, videoID, s.now().Add(-goneAgain)).Scan(&channelID)
@@ -278,7 +283,7 @@ func (s *Service) lookNow(ctx context.Context, videoID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, queue.Hurry(ctx, s.Pool, queue.KindVideo, videoID, channelID)
+	return true, queue.Hurry(ctx, s.Pool, queue.KindVideo, videoID, channelID, by)
 }
 
 // behindScan is ScanDue from the other side: a refresh that has just run

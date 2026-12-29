@@ -29,7 +29,9 @@ import (
 //   - The check (Runner.Ranked) stores what it decided and lists nothing: an
 //     accepted channel waits, with its place in the ranking.
 //   - Follow lists the best of all that wait, a set number a day, spread
-//     over the day, and pauses while the work already taken on is late.
+//     over the day, and pauses while there is no room for more: the work
+//     already taken on is late or doesn't fit, or the channels followed
+//     before are still being read for the first time.
 
 // MaxChecksPerDay is the most checks a day PaceChecks takes: about 2,500
 // requests an hour.
@@ -55,6 +57,23 @@ const (
 	lateAfter = 30 * time.Minute
 	lateJobs  = 100
 )
+
+// Follow also pauses while more than firstLoad jobs of the first load wait:
+// the first readings of the past videos and comments of the channels it
+// followed before. They run in spare time (P3), so they are never late, and
+// channels that come in faster than they are read stay empty for longer and
+// longer. On 29 December the first 66 channels brought 627 past videos each,
+// and about 3,000 such jobs an hour got done: firstLoad is a few hours of
+// them. A channel whose backfill hasn't run counts as backfillLoad, as its
+// videos aren't known yet.
+const (
+	firstLoad    = 10000
+	backfillLoad = 600
+)
+
+// planAge is how old the capacity plans may be that Follow goes by. The
+// planner runs every hour.
+const planAge = 3 * time.Hour
 
 // FollowScore is an accepted channel's place in the ranking, 0 to 1: its
 // channel score times its relevance to Iraq. The channel score alone is
@@ -175,7 +194,9 @@ type Following struct {
 	Followed  int
 	FromLists int  // of them, from the owner's lists
 	Late      int  // jobs at P0 to P2 overdue by more than lateAfter
-	Paused    bool // too many are late: nothing was followed
+	FirstLoad int  // jobs of the first load of channels followed before
+	Stretched bool // the last two plans slowed refreshes down: the work doesn't fit
+	Paused    bool // one of the three is too much: nothing was followed
 }
 
 // Plan is what Follow is to do.
@@ -189,14 +210,20 @@ type Plan struct {
 // a day: the owner's lists get their share of the places, best first, and
 // new finds the others. A side with nobody ready leaves its places to the
 // other. A channel somebody unlisted stays unlisted. PerDay 0 follows none;
-// Late is counted all the same.
+// what would pause it is counted all the same.
 func Follow(ctx context.Context, pool *pgxpool.Pool, sup *privacy.Suppressor, o Plan, now time.Time) (Following, error) {
 	var f Following
 	var err error
 	if f.Late, err = late(ctx, pool, now); err != nil {
 		return f, err
 	}
-	f.Paused = f.Late > lateJobs
+	if f.FirstLoad, err = firstLoadWaiting(ctx, pool); err != nil {
+		return f, err
+	}
+	if f.Stretched, err = stretched(ctx, pool, now); err != nil {
+		return f, err
+	}
+	f.Paused = f.Late > lateJobs || f.FirstLoad > firstLoad || f.Stretched
 	if o.PerDay <= 0 {
 		return f, nil
 	}
@@ -334,6 +361,33 @@ func late(ctx context.Context, q db.Querier, now time.Time) (int, error) {
 	err = q.QueryRow(ctx, `SELECT count(*) FROM schedule WHERE priority <= 2 AND due_at < $1 AND dead_at IS NULL
 		AND (lease_until IS NULL OR lease_until < $2) AND NOT kind = ANY($3)`, now.Add(-lateAfter), now, skip).Scan(&n)
 	return n, err
+}
+
+// firstLoadWaiting counts the jobs of the first load of the channels Follow
+// listed: those of their past videos that never ran, and backfillLoad for
+// each backfill. New uploads (P0, their comments P1) aren't part of it. A job
+// that failed waits for its next try, not for its turn, and doesn't count.
+func firstLoadWaiting(ctx context.Context, q db.Querier) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN s.kind = $1 THEN $2::int ELSE 1 END), 0)
+		FROM candidates k JOIN schedule s ON s.channel_id = k.channel_id
+		WHERE k.followed_at IS NOT NULL AND s.kind IN ($1, $3, $4) AND s.priority = $5
+			AND s.last_ok IS NULL AND s.failures = 0 AND s.dead_at IS NULL`,
+		queue.KindBackfill, backfillLoad, queue.KindVideo, queue.KindComments, queue.P3).Scan(&n)
+	return n, err
+}
+
+// stretched says whether the capacity planner's last two runs both slowed
+// the refreshes of tiers C, D and M down (above the least that is set on
+// purpose): the schedule then asks for more than the IPs make, and every
+// channel more slows all of them. One plan alone can be a busy hour.
+func stretched(ctx context.Context, q db.Querier, now time.Time) (bool, error) {
+	var s bool
+	// The stretch is kept in hundredths, hence the 0.01.
+	err := q.QueryRow(ctx, `SELECT count(*) = 2 AND bool_and(stretch > GREATEST(1, COALESCE((detail->>'min_stretch')::float8, 1)) + 0.01)
+		FROM (SELECT stretch, detail FROM capacity_reports WHERE at > $1 AND at <= $2 ORDER BY at DESC LIMIT 2) p`,
+		now.Add(-planAge), now).Scan(&s)
+	return s, err
 }
 
 // SourceImport is the candidates' source for channels of a list the owner

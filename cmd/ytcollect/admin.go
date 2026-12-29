@@ -543,7 +543,8 @@ func followRanking(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registr
 		paused = 1
 	}
 	reg.Set("yt_discovery_late_jobs", "Jobs at P0 to P2 overdue by more than 30 minutes, without images, commenters, discovery's checks and kinds switched off.", nil, float64(f.Late))
-	reg.Set("yt_discovery_follow_paused", "1 while following channels from the ranking pauses because too many jobs are late (yt_discovery_late_jobs).", nil, paused)
+	reg.Set("yt_discovery_first_load_jobs", "First readings of past videos and comments that wait, of the channels followed from the ranking; a channel whose backfill waits counts as 600.", nil, float64(f.FirstLoad))
+	reg.Set("yt_discovery_follow_paused", "1 while following channels from the ranking pauses: too many jobs are late (yt_discovery_late_jobs), too many first readings wait (yt_discovery_first_load_jobs), or the last two capacity plans slowed refreshes down (yt_capacity_stretch).", nil, paused)
 	if f.Followed > 0 {
 		log.Info("channels followed from the ranking", "channels", f.Followed, "from_owner_lists", f.FromLists)
 	}

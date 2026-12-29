@@ -271,14 +271,14 @@ func Behind(ctx context.Context, q db.Querier, kind, id string, first time.Time)
 	return err
 }
 
-// Hurry brings a waiting refresh forward to now, or adds it when there is no
+// Hurry brings a waiting refresh forward to by, or adds it when there is no
 // such job. Unlike Put it leaves a job that runs now alone, so that it isn't
 // run twice in a row.
-func Hurry(ctx context.Context, q db.Querier, kind, id, channelID string) error {
-	if added, err := Ensure(ctx, q, kind, id, channelID, P2, time.Now()); err != nil || added {
+func Hurry(ctx context.Context, q db.Querier, kind, id, channelID string, by time.Time) error {
+	if added, err := Ensure(ctx, q, kind, id, channelID, P2, by); err != nil || added {
 		return err
 	}
-	_, err := q.Exec(ctx, `UPDATE schedule SET due_at = LEAST(due_at, now()) WHERE `+waitingRefresh, kind, id)
+	_, err := q.Exec(ctx, `UPDATE schedule SET due_at = LEAST(due_at, $3) WHERE `+waitingRefresh, kind, id, by)
 	return err
 }
 

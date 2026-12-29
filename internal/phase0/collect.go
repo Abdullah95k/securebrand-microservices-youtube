@@ -404,6 +404,38 @@ const dateTries = 3
 // errNoDate: the watch page answered, without a date that could be read.
 var errNoDate = errors.New("the watch page shows no publish date")
 
+// TabPages reads a channel tab newest first, like Tab, and hands each page to
+// next until that says enough, the list ends (it then reports true), or
+// maxPages pages were read. An empty page is no end: it may be one that
+// could not be read.
+func (c *Collector) TabPages(ctx context.Context, channelID, params string, maxPages int, cost *Cost, next func([]ytparse.VideoItem) (enough bool)) (ended bool, err error) {
+	if params == "" {
+		return false, errors.New("tab not found on channel page")
+	}
+	payload := map[string]any{"browseId": channelID, "params": params}
+	prefer := ""
+	for range maxPages {
+		r, err := c.callVia(ctx, cost, innertube.Browse, "browse:tab", payload, prefer)
+		if err != nil {
+			return false, err
+		}
+		prefer = r.Proxy
+		l := ytparse.ParseList(r.Data, c.Now())
+		if len(l.Videos) == 0 && l.NextToken == "" {
+			return false, nil
+		}
+		enough := next(l.Videos)
+		if l.NextToken == "" {
+			return true, nil
+		}
+		if enough {
+			return false, nil
+		}
+		payload = map[string]any{"continuation": l.NextToken}
+	}
+	return false, nil
+}
+
 // pageDate gives a page of undated items the publish date of its last one:
 // the player's, or the date line of the watch page when the player doesn't
 // answer or says none. The items before it are tried only when the watch page

@@ -90,6 +90,7 @@ func (s *Service) Handlers() map[string]worker.Handler {
 		queue.KindPosts:     s.posts,
 		queue.KindPlaylists: s.playlists,
 		queue.KindPresence:  s.presence,
+		queue.KindMissing:   s.missing,
 	}
 }
 
@@ -161,8 +162,9 @@ func (s *Service) channel(ctx context.Context, j queue.Job) (time.Time, error) {
 	if err != nil || !listed {
 		return time.Time{}, err // not listed any more: drop the job
 	}
-	var before string // its number of videos, as the last check read it
-	if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(videos_text, '') FROM channels WHERE id = $1`, j.EntityID).Scan(&before); err != nil {
+	var before string      // its number of videos, as the last check read it
+	var checked *time.Time // when that was
+	if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(videos_text, ''), last_checked FROM channels WHERE id = $1`, j.EntityID).Scan(&before, &checked); err != nil {
 		return time.Time{}, err
 	}
 	var cost phase0.Cost
@@ -201,7 +203,7 @@ func (s *Service) channel(ctx context.Context, j queue.Job) (time.Time, error) {
 		}
 		return time.Time{}, err
 	}
-	if err := s.videosFell(ctx, j.EntityID, ytparse.ParseCount(before), ch.Videos); err != nil {
+	if err := s.videosFell(ctx, j.EntityID, ytparse.ParseCount(before), ch.Videos, checked); err != nil {
 		return time.Time{}, err
 	}
 	return s.now().Add(s.stretch(policy.ChannelSnapshot(ci.tier), ci.tier)), nil

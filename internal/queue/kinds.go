@@ -24,5 +24,6 @@ const (
 	KindReview       = "review"        // channels reviewed over the official API, beside the website's check
 	KindCounts       = "counts"        // the official API's numbers of the videos whose comment checks come next
 	KindPresence     = "presence"      // a daily look over the official API at every held video: is it still there?
+	KindMissing      = "missing"       // a channel's lists of videos on the website, after its number of videos fell: which held ones are gone?
 	KindTrending     = "trending"      // what is trending in a region ("IQ"): the website's page and the API's chart
 )

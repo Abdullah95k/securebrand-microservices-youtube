@@ -153,6 +153,42 @@ func TestVideoCounts(t *testing.T) {
 	}
 }
 
+// Only the videos in the answer are there; an answer that isn't one says
+// nothing about any of them.
+func TestVideosPresent(t *testing.T) {
+	answer := `{"kind":"youtube#batchGetStatsResponse","items":[{"kind":"youtube#videoStats","id":"fakeV1"},{"id":"fakeV3"}],"summary":{"failedVideoIds":["fakeV2"]}}`
+	var seen []*http.Request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r)
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(srv.Close)
+	l, _ := NewLedger("", DefaultDailyQuota)
+	c := New(testKey, srv.URL, l)
+	ids := []string{"fakeV1", "fakeV2", "fakeV3"}
+	got, err := c.VideosPresent(context.Background(), ids)
+	if err != nil || len(got) != 2 || !got["fakeV1"] || !got["fakeV3"] {
+		t.Errorf("%v, %v; want fakeV1 and fakeV3", got, err)
+	}
+	if u := seen[0].URL; u.Path != "/videos:batchGetStats" || u.Query().Get("part") != "id" || u.Query().Get("id") != "fakeV1,fakeV2,fakeV3" || strings.Contains(u.String(), testKey) {
+		t.Errorf("called %s", u)
+	}
+	answer = `{"kind":"youtube#batchGetStatsResponse"}`
+	if got, err := c.VideosPresent(context.Background(), ids); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("none of them: %v, %v", got, err)
+	}
+	answer = `{}`
+	if _, err := c.VideosPresent(context.Background(), ids); err == nil {
+		t.Error("an empty answer must be an error")
+	}
+	if got, err := c.VideosPresent(context.Background(), nil); got != nil || err != nil || len(seen) != 3 {
+		t.Error("no IDs: no call")
+	}
+	if _, err := c.VideosPresent(context.Background(), make([]string, 51)); err == nil {
+		t.Error("want error for more than 50 IDs")
+	}
+}
+
 func TestLedgerCeilingAndPacificReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "quota.json")
 	l, err := NewLedger(path, 250)

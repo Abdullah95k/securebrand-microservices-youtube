@@ -32,6 +32,7 @@ const (
 	CostVideosList      = 1
 	CostVideoCategories = 1
 	CostChannelsList    = 1
+	CostVideoStats      = 1
 )
 
 // MaxIDs is the most IDs of one channels.list or videos.list call.
@@ -312,6 +313,38 @@ func (c *Client) VideoCounts(ctx context.Context, ids []string) (map[string]Coun
 	out := map[string]Counts{}
 	for _, it := range raw.Items {
 		out[it.ID] = Counts{Views: number(it.Statistics.ViewCount), Likes: number(it.Statistics.LikeCount), Comments: number(it.Statistics.CommentCount)}
+	}
+	return out, nil
+}
+
+// VideosPresent says which of up to 50 videos the API has: it leaves private
+// and deleted ones out of its answer. It uses videos.batchGetStats, which
+// Google counts by itself (since June 2026: 1 unit a call, 10,000 a day).
+func (c *Client) VideosPresent(ctx context.Context, ids []string) (map[string]bool, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > MaxIDs {
+		return nil, errors.New("ytapi: at most 50 IDs per videos.batchGetStats call")
+	}
+	p := url.Values{}
+	p.Set("part", "id")
+	p.Set("id", strings.Join(ids, ","))
+	var raw struct {
+		Kind  string `json:"kind"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "videos:batchGetStats", CostVideoStats, p, &raw); err != nil {
+		return nil, err
+	}
+	if raw.Kind == "" && len(raw.Items) == 0 {
+		return nil, errors.New("ytapi: videos.batchGetStats gave no answer") // not: none of them is there
+	}
+	out := map[string]bool{}
+	for _, it := range raw.Items {
+		out[it.ID] = true
 	}
 	return out, nil
 }

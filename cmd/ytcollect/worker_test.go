@@ -53,6 +53,21 @@ func TestAPIUnitsPerDay(t *testing.T) {
 	}
 }
 
+// The daily look at every video: off, compare or on, within its own units.
+func TestAPIVideoLooks(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{"-api-video-looks=off": false, "-api-video-looks=compare": false, "-api-video-looks=on": false, "-api-video-looks=yes": true,
+		"-api-video-look-units-per-day=0": false, "-api-video-look-units-per-day=-1": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%s: started without a proxy list", args)
+		}
+		if got := strings.Contains(err.Error(), "-api-video-look"); got != refused {
+			t.Errorf("%s: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
 // Comparing comment counts over the API is on or off, nothing else.
 func TestAPICommentCounts(t *testing.T) {
 	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")

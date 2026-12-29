@@ -38,6 +38,33 @@ func TestBudget(t *testing.T) {
 	}
 }
 
+// What Google counts by itself has days of its own: used up or refused, it
+// leaves the shared units alone, and the other way round.
+func TestAllowancesAreApart(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
+	stats, shared := apiunits.Budget{Pool: pool, PerDay: 1, Of: apiunits.Stats}, apiunits.Budget{Pool: pool, PerDay: 1}
+	for _, b := range []apiunits.Budget{stats, shared} {
+		if ok, err := b.Take(ctx, now, 1); err != nil || !ok {
+			t.Errorf("%q: %v, %v; want its own unit", b.Of, ok, err)
+		}
+		if ok, _ := b.Take(ctx, now, 1); ok {
+			t.Errorf("%q: a second unit of 1", b.Of)
+		}
+	}
+	stats.PerDay, shared.PerDay = 5, 5
+	if _, err := stats.Refused(ctx, now, &ytapi.APIError{Status: 403, Reason: "quotaExceeded"}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := stats.Take(ctx, now, 1); ok {
+		t.Error("stats: refused, but taken")
+	}
+	if ok, err := shared.Take(ctx, now, 1); err != nil || !ok {
+		t.Error("the shared units must go on")
+	}
+}
+
 func TestRefused(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC) // 1 at night in Los Angeles

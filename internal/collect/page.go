@@ -252,9 +252,8 @@ func (s *Service) ScanDue(ctx context.Context, videoID string, due time.Time) {
 	}
 }
 
-// goneAgain is how long after a video's own check a comment check that finds
-// no video may bring the next one forward: the two looks that decide are an
-// hour apart.
+// goneAgain is how long after a video's own check the next one may be brought
+// forward: the two looks that decide are an hour apart.
 const goneAgain = time.Hour
 
 // Gone has a video's own check look now (comments.Videos): the page that a
@@ -262,18 +261,24 @@ const goneAgain = time.Hour
 // read once a week or less, so their removal was noticed that much later. It
 // decides as ever, by two looks an hour apart.
 func (s *Service) Gone(ctx context.Context, videoID string) {
+	if _, err := s.lookNow(ctx, videoID); err != nil && s.Log != nil {
+		s.Log.Warn("a video that its comment check didn't find: its own check was not brought forward", "video", videoID, "err", err)
+	}
+}
+
+// lookNow brings a video's own check forward to now, unless it has looked
+// within goneAgain: then it reports false.
+func (s *Service) lookNow(ctx context.Context, videoID string) (bool, error) {
 	var channelID string
 	err := s.Pool.QueryRow(ctx, `SELECT channel_id FROM videos
 		WHERE id = $1 AND (last_checked IS NULL OR last_checked < $2)`, videoID, s.now().Add(-goneAgain)).Scan(&channelID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return
+		return false, nil
 	}
-	if err == nil {
-		err = queue.Hurry(ctx, s.Pool, queue.KindVideo, videoID, channelID)
+	if err != nil {
+		return false, err
 	}
-	if err != nil && s.Log != nil {
-		s.Log.Warn("a video that its comment check didn't find: its own check was not brought forward", "video", videoID, "err", err)
-	}
+	return true, queue.Hurry(ctx, s.Pool, queue.KindVideo, videoID, channelID)
 }
 
 // behindScan is ScanDue from the other side: a refresh that has just run

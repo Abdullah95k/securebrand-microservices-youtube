@@ -197,3 +197,31 @@ tests:
           - exp_annotations:
               summary: "Google refuses calls to the official API; the website goes on alone"
               runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#36-the-official-api-beside-the-website"
+  # The daily look at every held video, whose units Google counts apart.
+  - interval: 1m
+    input_series:
+      - series: 'yt_api_stats_units_used'
+        values: '9499x20 9500x30'
+      - series: 'yt_api_stats_units_cap'
+        values: '9500x50'
+      - series: 'yt_api_stats_units_refused'
+        values: '0x20 1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: APIVideoLooksUsedUp
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: APIVideoLooksUsedUp
+        exp_alerts:
+          - exp_annotations:
+              summary: "The units for the daily look at every held video are used up; it goes on after midnight Pacific time, so removals of older videos are noticed later"
+              runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#37-when-a-video-is-gone"
+      - eval_time: 20m
+        alertname: APIVideoLooksRefused
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: APIVideoLooksRefused
+        exp_alerts:
+          - exp_annotations:
+              summary: "Google refuses the daily look at every held video; removals of older videos are noticed only by the videos' own checks"
+              runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#37-when-a-video-is-gone"

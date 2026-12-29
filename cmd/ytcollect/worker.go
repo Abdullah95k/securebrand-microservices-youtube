@@ -103,6 +103,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	apiUnits := fs.Int("api-units-per-day", apiunits.DefaultPerDay, "most units a day of the official API for everything but searches, which Google counts apart (Google's allowance: 10,000)")
 	apiLook := fs.Bool("api-first-look", false, "with an API key: a first look over the official API at the channels that wait for their check, 50 a unit, sets the order of the checks (scheduler -candidate-checks-per-day)")
 	apiCounts := fs.String("api-comment-counts", "off", "with an API key: compare reads the official API's numbers of 50 videos a unit before their comment checks and counts whether they would have told what each check finds; every check still runs")
+	videoLooks := fs.String("api-video-looks", string(collect.PresenceOff), "with an API key: every held video is looked at once a day over the official API, 50 a unit: off, compare (kept beside what the videos' own checks find) or on (where the API differs, the video's own check on the website comes at once and decides)")
+	videoLookUnits := fs.Int("api-video-look-units-per-day", apiunits.DefaultPerDay, "most units a day of -api-video-looks: Google counts them apart from all others (its allowance: 10,000)")
 	suggestedDaily := fs.Int("suggested-daily", discovery.DefaultSuggestedDaily, "most new discovery candidates a day from suggested videos (0: off; -1: no daily limit)")
 	skipByCount := fs.Bool("comment-count-skip", false, "stop the comment scan of a client's channel's video after one page when YouTube's comment count has not changed (switch on once yt_comment_count_checks_total shows the count keeps up)")
 	lightChecks := fs.String("light-comment-checks", "", "tiers, comma-separated, whose videos' comment checks stop after one page when YouTube's comment count is that of the last full check; a full one still comes at least once a day, once a week for videos over 7 days old, and clients' channels are always checked in full (empty: every check is full)")
@@ -119,6 +121,10 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	if err != nil {
 		return fmt.Errorf("-comment-page-numbers: %w", err)
 	}
+	presence, err := collect.ParsePresence(*videoLooks)
+	if err != nil {
+		return fmt.Errorf("-api-video-looks: %w", err)
+	}
 	light, err := parseTiers(*lightChecks)
 	if err != nil {
 		return fmt.Errorf("-light-comment-checks: %w", err)
@@ -134,6 +140,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if *apiUnits < 0 {
 		return fmt.Errorf("-api-units-per-day must be 0 or more, not %d", *apiUnits)
+	}
+	if *videoLookUnits < 0 {
+		return fmt.Errorf("-api-video-look-units-per-day must be 0 or more, not %d", *videoLookUnits)
 	}
 	if *apiCounts != "off" && *apiCounts != "compare" {
 		return fmt.Errorf("-api-comment-counts must be off or compare, not %q", *apiCounts)
@@ -235,6 +244,16 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if eng.APICounts && api != nil {
 		if _, err := queue.Ensure(ctx, pool, queue.KindCounts, comments.CountsEntity, "", queue.P1, time.Now()); err != nil {
+			return err
+		}
+	}
+	svc.API, svc.Presence = api, presence
+	svc.PresenceUnits = apiunits.Budget{Pool: pool, PerDay: *videoLookUnits, Of: apiunits.Stats}
+	if presence != collect.PresenceOff && api == nil {
+		log.Warn("the daily look at every video over the official API is on, but there is no API key: the videos' own checks go on")
+	}
+	if presence != collect.PresenceOff && api != nil {
+		if _, err := queue.Ensure(ctx, pool, queue.KindPresence, collect.PresenceEntity, "", queue.P1, time.Now()); err != nil {
 			return err
 		}
 	}

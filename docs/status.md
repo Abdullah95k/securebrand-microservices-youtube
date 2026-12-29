@@ -24,13 +24,16 @@ The current state of the YouTube collector, for the owner and the master session
     held about them stays. The master counts "many at once" in ClickHouse for all platforms; yts gives it the right date.
     - **Today:** every held video of a followed channel is checked at any age, but videos over 30 days old once a week to once in
       three months. So a channel's removal of many older videos looks spread over weeks.
-    - **Step 1, built (the master's yes, 29 December; no migration, no schema or contract change):** a fault found on the way. A
+    - **Step 1, merged (`d54b505`; the master's yes, 29 December; no migration, no schema or contract change):** a fault found on the way. A
       video that was gone, or whose comments were switched off, had all its comments marked deleted after two full re-reads, at 7
       and 30 days. Now its comments stay as they are, its comment checks end, and a comment check that meets a page without a
       video brings the video's own check forward. New metric `yt_comment_checks_gone_total`. Runbook §37. Whether any comments
       were already marked wrongly is being counted by the master; if so, a repair follows.
-    - **Step 2, next (the master's yes):** every held video looked at once a day over the official API's `videos.batchGetStats`
-      (50 videos a unit, 10,000 units a day of its own), a day in compare mode first. The website still decides.
+    - **Step 2, built (the master's yes):** every held video looked at once a day over the official API's `videos.batchGetStats`
+      (50 videos a unit, 10,000 units a day of its own), a day in compare mode first. The website still decides. New values
+      `api.videoLooks` (off by default) and `api.videoLookUnitsPerDay` (9,500), new metrics `yt_api_video_looks_total`,
+      `yt_api_video_looks_decided_total` and `yt_api_stats_units_*`, two alerts, migration `0047` (additions only). No event
+      carries any of it. Runbook §37.
     - **Step 3, waits for a count:** each channel's own number of videos, which also shows removals of videos yts never held.
     - **Open, the owner's own yes needed:** asking YouTube's player once for each video that is gone whether it was made private
       or removed.

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/apiunits"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/discovery"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/innertube"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/media"
@@ -31,6 +32,7 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/writer"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytapi"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
 
@@ -54,6 +56,11 @@ type Service struct {
 	// (comments.Engine.Videos passes them on; "" is PagesOff).
 	Pages   PageNumbers
 	Metrics *metrics.Registry // nil: none
+	// Presence: every held video is looked at once a day over the official
+	// API, within PresenceUnits ("" is PresenceOff; presence.go).
+	Presence      Presence
+	API           *ytapi.Client // nil: no key
+	PresenceUnits apiunits.Budget
 
 	recentTabs tabCache // tab parameters for RecentUploads
 }
@@ -82,6 +89,7 @@ func (s *Service) Handlers() map[string]worker.Handler {
 		queue.KindVideo:     s.video,
 		queue.KindPosts:     s.posts,
 		queue.KindPlaylists: s.playlists,
+		queue.KindPresence:  s.presence,
 	}
 }
 

@@ -1970,3 +1970,49 @@ sum by (kind) (increase(yt_comment_checks_gone_total[24h]))
 
 A video that comes back is noticed when something reads it again: its own check then clears `removed_at` and starts its comment
 checks again.
+
+**The daily look at every held video** (`api.videoLooks`: `off`, the default, `compare` or `on`; it needs the API key). So that a
+channel's removal of many older videos shows within about a day and on one date (D-168):
+
+- The job `presence` (entity `videos`, P1) asks the official API once a day for every held video of the followed channels, 50 for
+  one unit: 25 calls every 2 minutes, so 200,000 videos take 4,000 units and under 6 hours. Then it waits until a day after it
+  began. Videos already gone are asked for too, and so a return is noticed. Left out: videos of mention channels that aren't
+  about Iraq, and those never read.
+- It uses `videos.batchGetStats` (since June 2026), which leaves private and deleted videos out of its answer. **Google counts it
+  apart,** with 10,000 units a day of its own: `api.videoLookUnitsPerDay` (9,500) can't touch those of §36.
+- **The API never decides.** With `on`, a video about which it differs gets its own check on the website at once, 2,000 a day at
+  most, those not asked yet first. That check decides by two looks an hour apart, as ever. An unlisted video still opens by its
+  link, so it isn't gone.
+- With `compare` nothing is brought forward. What differs is kept in the table `api_presence`, and what the videos' own checks
+  find in their time says who was right.
+- When the API was wrong about a video, it isn't asked about again for a week.
+
+**After a day of `compare`,** how the API's answers stand beside what yts holds:
+
+```
+sum by (held, api) (increase(yt_api_video_looks_total[24h]))
+```
+
+`held="gone"` with `api="there"`: back, or the API is wrong. `held="there"` with `api="gone"`: gone and not noticed yet, or the
+API is wrong. Who was right, as far as it is decided (young videos within a day, older ones later; with `on` within hours):
+
+```sql
+SELECT CASE WHEN api_has THEN 'held as gone, in the API' ELSE 'held as there, not in the API' END AS difference,
+       count(*) AS videos, count(*) FILTER (WHERE was_right) AS api_right, count(*) FILTER (WHERE NOT was_right) AS api_wrong,
+       count(*) FILTER (WHERE decided_at IS NULL) AS open
+FROM api_presence GROUP BY 1 ORDER BY 1;
+```
+
+Switch it `on` when the API is right about nearly all that is decided. The same over time, as a number:
+`yt_api_video_looks_decided_total{api,website}`.
+
+**The last pass:** how many videos, how many differed, and from when to when:
+
+```sql
+SELECT value FROM settings WHERE key = 'api_presence';
+```
+
+**When the units are used up, or Google refuses** (`APIVideoLooksUsedUp`, `APIVideoLooksRefused`;
+`yt_api_stats_units_used`, `_cap`, `_refused`), the pass waits where it is and the videos' own checks go on. The reason is in
+`SELECT day, used, cap, refused_until, refused_reason FROM api_stats_units ORDER BY day DESC LIMIT 3;`. **To stop,** set
+`api.videoLooks: off`: the job goes at its next run, and nothing is lost.

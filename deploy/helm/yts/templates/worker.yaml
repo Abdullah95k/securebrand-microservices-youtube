@@ -35,6 +35,14 @@
 {{- if and (eq $counts "compare") (lt (int .Values.api.unitsPerDay) 1) -}}
 {{- fail "api.commentCounts needs api.unitsPerDay above 0" -}}
 {{- end }}
+{{- $looks := toString .Values.api.videoLooks -}}
+{{- $looks = get (dict "true" "on" "false" "off") $looks | default $looks -}}
+{{- if not (has $looks (list "off" "compare" "on")) -}}
+{{- fail (printf "api.videoLooks must be off, compare or on, not %q" $looks) -}}
+{{- end }}
+{{- if lt (int .Values.api.videoLookUnitsPerDay) (ternary 0 1 (eq $looks "off")) -}}
+{{- fail "api.videoLookUnitsPerDay must be 0 or more, and above 0 with api.videoLooks" -}}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -80,6 +88,8 @@ spec:
             - -api-units-per-day={{ int .Values.api.unitsPerDay }}
             - -api-first-look={{ .Values.api.firstLook }}
             - -api-comment-counts={{ $counts }}
+            - -api-video-looks={{ $looks }}
+            - -api-video-look-units-per-day={{ int .Values.api.videoLookUnitsPerDay }}
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}

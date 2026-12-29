@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/apiunits"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fill"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
@@ -185,15 +186,25 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 	reg.Set("yt_api_quota_used_units", "Official API units used today (Pacific day).", nil, float64(used))
 	reg.Set("yt_api_quota_cap_units", "Today's official API ceiling.", nil, float64(cap))
 	// Google counts all other methods apart from the searches.
-	var refused int
-	err = pool.QueryRow(ctx, `SELECT COALESCE(sum(used), 0), COALESCE(max(cap), 0), count(*) FILTER (WHERE refused_until > $2)
-		FROM api_units WHERE day = $1::date`, ytapi.PacificDay(now), now).Scan(&used, &cap, &refused)
-	if err != nil {
-		return err
+	for _, a := range []struct {
+		of                          apiunits.Allowance
+		prefix, used, cap, whatElse string
+	}{
+		{apiunits.Shared, "yt_api_units", "Official API units used today (Pacific day) by all methods but the search and the most-popular chart.",
+			"Today's limit for yt_api_units_used (worker -api-units-per-day); 0: no call yet today.", "the website goes on alone"},
+		{apiunits.Stats, "yt_api_stats_units", "Units used today (Pacific day) of the official API's allowance for videos.batchGetStats: the daily look at every held video.",
+			"Today's limit for yt_api_stats_units_used (worker -api-video-look-units-per-day); 0: no call yet today.", "the videos' own checks go on"},
+	} {
+		var refused int
+		err = pool.QueryRow(ctx, `SELECT COALESCE(sum(used), 0), COALESCE(max(cap), 0), count(*) FILTER (WHERE refused_until > $2)
+			FROM `+a.of.Table()+` WHERE day = $1::date`, ytapi.PacificDay(now), now).Scan(&used, &cap, &refused)
+		if err != nil {
+			return err
+		}
+		reg.Set(a.prefix+"_used", a.used, nil, float64(used))
+		reg.Set(a.prefix+"_cap", a.cap, nil, float64(cap))
+		reg.Set(a.prefix+"_refused", "1 while no call is made because Google refused one; "+a.whatElse+".", nil, float64(refused))
 	}
-	reg.Set("yt_api_units_used", "Official API units used today (Pacific day) by all methods but the search and the most-popular chart.", nil, float64(used))
-	reg.Set("yt_api_units_cap", "Today's limit for yt_api_units_used (worker -api-units-per-day); 0: no call yet today.", nil, float64(cap))
-	reg.Set("yt_api_units_refused", "1 while no call is made because Google refused one; the website goes on alone.", nil, float64(refused))
 	// Capacity: the latest planner report.
 	var supply, demand float64
 	var stretch float32

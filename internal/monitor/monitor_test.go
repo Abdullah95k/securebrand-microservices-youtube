@@ -78,6 +78,9 @@ func TestDatabaseMetrics(t *testing.T) {
 		($1::date - 1, 9000, 9500, now() + interval '30 minutes')`, ytapi.PacificDay(time.Now())); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO api_stats_units (day, used, cap) VALUES ($1::date, 7, 9000)`, ytapi.PacificDay(time.Now())); err != nil {
+		t.Fatal(err)
+	}
 	reg := metrics.New()
 	if err := monitor.DB(ctx, pool, reg, now); err != nil {
 		t.Fatal(err)
@@ -129,6 +132,9 @@ func TestDatabaseMetrics(t *testing.T) {
 		"yt_api_units_used 120",
 		"yt_api_units_cap 9500",
 		"yt_api_units_refused 1",
+		"yt_api_stats_units_used 7",
+		"yt_api_stats_units_cap 9000",
+		"yt_api_stats_units_refused 0",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics miss %q", want)

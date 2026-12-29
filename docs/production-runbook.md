@@ -1986,6 +1986,9 @@ channel's removal of many older videos shows within about a day and on one date 
 - With `compare` nothing is brought forward. What differs is kept in the table `api_presence`, and what the videos' own checks
   find in their time says who was right.
 - When the API was wrong about a video, it isn't asked about again for a week.
+- **A channel whose own number of videos falls by 10 or more** from one check to the next doesn't wait for the daily pass: all its
+  held videos are looked at once, from the same units (the job `presence` with the channel's ID;
+  `yt_channel_videos_fell_total`). A shortened number ("1.2K videos") after an exact one says nothing and doesn't count.
 
 **After a day of `compare`,** how the API's answers stand beside what yts holds:
 

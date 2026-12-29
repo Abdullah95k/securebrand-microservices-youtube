@@ -39,7 +39,7 @@ func (b *builder) channel() ([]Message, error) {
 		a.Status = visible()
 		a.Scope = scope(c.Kind, c.Status)
 		a.Counts = &contentv1.AccountCounts{Followers: count(c.SubscribersMin, c.SubscribersText),
-			Posts: atLeast(c.VideosMin), Views: atLeast(c.ViewsMin)}
+			Posts: shown(c.VideosMin, c.VideosText), Views: atLeast(c.ViewsMin)}
 		a.Extras = extras(map[string]any{"yt.tier": c.Tier, "yt.family_safe": c.FamilySafe,
 			"yt.added_by": c.AddedBy, "yt.added_reason": c.AddedReason})
 	}
@@ -100,7 +100,7 @@ func (b *builder) channelSnapshot() ([]Message, error) {
 		c = *s.Observed // what this read showed
 	}
 	m := &contentv1.AccountSnapshot{Envelope: b.envelope("account_snapshot", id, b.row.EntityID, false),
-		Counts: &contentv1.AccountCounts{Followers: count(c.SubscribersMin, c.SubscribersText), Posts: atLeast(c.VideosMin),
+		Counts: &contentv1.AccountCounts{Followers: count(c.SubscribersMin, c.SubscribersText), Posts: shown(c.VideosMin, c.VideosText),
 			Views: atLeast(c.ViewsMin)},
 		Handle: deref(s.Handle), DisplayName: deref(s.Title), Status: visible()}
 	if s.RemovedAt != nil {

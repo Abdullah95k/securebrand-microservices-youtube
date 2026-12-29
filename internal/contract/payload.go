@@ -23,6 +23,7 @@ type channelRow struct {
 	SubscribersMin  *int64       `json:"subscribers_min"`
 	SubscribersText *string      `json:"subscribers_text"`
 	VideosMin       *int64       `json:"videos_min"`
+	VideosText      *string      `json:"videos_text"`
 	ViewsMin        *int64       `json:"views_min"`
 	Kind            string       `json:"kind"`
 	Tier            *string      `json:"tier"`
@@ -37,6 +38,7 @@ type channelCounts struct {
 	SubscribersMin  *int64  `json:"subscribers_min"`
 	SubscribersText *string `json:"subscribers_text"`
 	VideosMin       *int64  `json:"videos_min"`
+	VideosText      *string `json:"videos_text"`
 	ViewsMin        *int64  `json:"views_min"`
 }
 

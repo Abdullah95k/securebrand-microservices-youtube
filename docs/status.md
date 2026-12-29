@@ -24,17 +24,24 @@ The current state of the YouTube collector, for the owner and the master session
     held about them stays. The master counts "many at once" in ClickHouse for all platforms; yts gives it the right date.
     - **Today:** every held video of a followed channel is checked at any age, but videos over 30 days old once a week to once in
       three months. So a channel's removal of many older videos looks spread over weeks.
-    - **Step 1, merged (`d54b505`; the master's yes, 29 December; no migration, no schema or contract change):** a fault found on the way. A
-      video that was gone, or whose comments were switched off, had all its comments marked deleted after two full re-reads, at 7
-      and 30 days. Now its comments stay as they are, its comment checks end, and a comment check that meets a page without a
-      video brings the video's own check forward. New metric `yt_comment_checks_gone_total`. Runbook §37. Whether any comments
-      were already marked wrongly is being counted by the master; if so, a repair follows.
-    - **Step 2, built (the master's yes):** every held video looked at once a day over the official API's `videos.batchGetStats`
-      (50 videos a unit, 10,000 units a day of its own), a day in compare mode first. The website still decides. New values
-      `api.videoLooks` (off by default) and `api.videoLookUnitsPerDay` (9,500), new metrics `yt_api_video_looks_total`,
-      `yt_api_video_looks_decided_total` and `yt_api_stats_units_*`, two alerts, migration `0047` (additions only). No event
-      carries any of it. Runbook §37.
-    - **Step 3, waits for a count:** each channel's own number of videos, which also shows removals of videos yts never held.
+    - **Step 1, merged (`d54b505`; the master's yes, 29 December; no migration, no schema or contract change):** a fault found on
+      the way. A video that was gone, or whose comments were switched off, had all its comments marked deleted after two full
+      re-reads, at 7 and 30 days. Now its comments stay as they are, its comment checks end, and a comment check that meets a page
+      without a video brings the video's own check forward. New metric `yt_comment_checks_gone_total`. Runbook §37. No comment was
+      marked wrongly yet (the master's count, 29 December, 13:47); 108 were one re-read away from it, and migration `0048` sets
+      them back to no miss.
+    - **Step 2, merged (`6f4582d`; the master's yes):** every held video looked at once a day over the official API's
+      `videos.batchGetStats` (50 videos a unit, 10,000 units a day of its own), a day in compare mode first. The website still
+      decides. New values `api.videoLooks` (off by default) and `api.videoLookUnitsPerDay` (9,500), new metrics
+      `yt_api_video_looks_total`, `yt_api_video_looks_decided_total` and `yt_api_stats_units_*`, two alerts, migration `0047`
+      (additions only). No event carries any of it. Runbook §37.
+    - **Step 3 isn't needed (the master's count):** the website's own number of videos per channel is exact above 1,000 too, for 201
+      of 202 channels. It also shows removals of videos yts never held.
+    - **Instead, built (the master's wish and yes):** yts now keeps the text of that number (`videos_text`), so `counts.posts` of
+      `content.account` and `content.account_snapshot` says exact, or rounded for "1.2K videos", where it said "at least". Numbers
+      read before stay "at least". Compare only exact ones: 1,225 followed by "1.2K videos" is no removal. A fall of 10 or more
+      starts a look at all the channel's held videos over the API at once. `yt.channel.v1` and `yt.channel_snapshot.v1` gain
+      `videos_text`; new metric `yt_channel_videos_fell_total`; migration `0048`. Runbook §37.
     - **Open, the owner's own yes needed:** asking YouTube's player once for each video that is gone whether it was made private
       or removed.
   - **The first hours of `932a0a1` (the master's report, 29 December, 06:17):** the plan of 05:56 is right: 37,872 requests an hour

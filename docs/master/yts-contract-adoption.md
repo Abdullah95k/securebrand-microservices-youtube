@@ -68,7 +68,8 @@ source operation (`browse`, `next`, `player`…), the job ID, `raw_ref` (fix 8) 
 - **Times (D-013):** minutes and hours at the start of the minute or hour; days and longer at 00:00 Iraq time; `displayed` keeps the
   text ("3 days ago").
 - **Counts:** a count YouTube abbreviated ("1.2K") is `ROUNDED`, a plain number `EXACT`; a video's views are exact from its own check
-  and a lower bound from a listing; channel video and view totals are lower bounds.
+  and a lower bound from a listing; a channel's view total is a lower bound. Its number of videos is exact, or rounded when
+  YouTube shortened it ("1.2K videos"); a number read before 29 December 2026 is a lower bound.
 - **Partial events:** a removal (two misses) is the keys and `UNAVAILABLE` (logged out, YouTube's deleted, private and removed look
   alike); a comment missing from two complete re-reads of an open comment section is `DELETED`
   (since 29 December never because its video is gone or its comments are switched off, runbook §37). An item whose publish time isn't known yet (a Short seen in its

@@ -161,6 +161,10 @@ func (s *Service) channel(ctx context.Context, j queue.Job) (time.Time, error) {
 	if err != nil || !listed {
 		return time.Time{}, err // not listed any more: drop the job
 	}
+	var before string // its number of videos, as the last check read it
+	if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(videos_text, '') FROM channels WHERE id = $1`, j.EntityID).Scan(&before); err != nil {
+		return time.Time{}, err
+	}
 	var cost phase0.Cost
 	res, err := s.Fetch.Channel(ctx, j.EntityID, &cost)
 	if errors.Is(err, innertube.ErrNotFound) || err == nil && res.Channel.ID == "" && res.Channel.Title == "" {
@@ -190,10 +194,14 @@ func (s *Service) channel(ctx context.Context, j queue.Job) (time.Time, error) {
 	if res.Channel.ID == "" {
 		res.Channel.ID = j.EntityID
 	}
-	if _, err := s.Write.Channel(ctx, writer.ChannelFrom(res.Channel, res.About, res.HasAbout)); err != nil {
+	ch := writer.ChannelFrom(res.Channel, res.About, res.HasAbout)
+	if _, err := s.Write.Channel(ctx, ch); err != nil {
 		if errors.Is(err, writer.ErrSuppressed) {
 			return time.Time{}, registry.Unlist(ctx, s.Pool, j.EntityID, "erased")
 		}
+		return time.Time{}, err
+	}
+	if err := s.videosFell(ctx, j.EntityID, ytparse.ParseCount(before), ch.Videos); err != nil {
 		return time.Time{}, err
 	}
 	return s.now().Add(s.stretch(policy.ChannelSnapshot(ci.tier), ci.tier)), nil

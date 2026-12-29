@@ -176,3 +176,36 @@ func TestRefreshesMoveToP2(t *testing.T) {
 		}
 	}
 }
+
+// Migration 48: comments that a full re-read missed only because their
+// video was gone, or had its comments switched off, start again at no miss.
+// Real misses, and comments marked deleted, stay.
+func TestFalseMissesStartAgain(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	sql, err := db.MigrationSQL(48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`ALTER TABLE channels DROP COLUMN videos_text`, `ALTER TABLE channel_snapshots DROP COLUMN videos_text`,
+		`INSERT INTO videos (id, channel_id, kind, removed_at, comments_disabled) VALUES ('fakeM48gone', 'UCfakeMIG48', 'video', now(), false),
+			('fakeM48off', 'UCfakeMIG48', 'video', NULL, true), ('fakeM48there', 'UCfakeMIG48', 'video', NULL, false)`,
+		`INSERT INTO comments (id, parent_kind, parent_id, channel_id, text, text_hash, first_seen, last_seen, missed_sweeps, deleted_at)
+			SELECT v.id || x.n, 'video', v.id, 'UCfakeMIG48', 'x', 'x', now(), now(), x.missed, x.gone
+			FROM videos v, (VALUES (1, 0, NULL::timestamptz), (2, 1, NULL), (3, 2, now())) x(n, missed, gone)`,
+		sql,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(substr(id, 8) || ' ' || missed_sweeps || CASE WHEN deleted_at IS NULL THEN '' ELSE ' deleted' END, ', ' ORDER BY id)
+		FROM comments`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "gone1 0, gone2 0, gone3 2 deleted, off1 0, off2 0, off3 2 deleted, there1 0, there2 1, there3 2 deleted"; got != want {
+		t.Errorf("%s\nwant %s", got, want)
+	}
+}

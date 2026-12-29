@@ -59,7 +59,12 @@ func newPresenceRig(t *testing.T, mode collect.Presence, perDay int) *presenceRi
 // look runs the job once and returns how long until its next run.
 func (r *presenceRig) look(t *testing.T) time.Duration {
 	t.Helper()
-	next, err := r.svc.Handlers()[queue.KindPresence](context.Background(), queue.Job{Kind: queue.KindPresence, EntityID: collect.PresenceEntity})
+	return r.lookAt(t, collect.PresenceEntity)
+}
+
+func (r *presenceRig) lookAt(t *testing.T, entity string) time.Duration {
+	t.Helper()
+	next, err := r.svc.Handlers()[queue.KindPresence](context.Background(), queue.Job{Kind: queue.KindPresence, EntityID: entity})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +102,7 @@ func TestEveryHeldVideoIsLookedAtOnceADay(t *testing.T) {
 	if d := r.look(t); d != 10*time.Minute || len(r.asked) != 26 {
 		t.Fatalf("%d calls, the next run in %s; want 26 and 10 minutes", len(r.asked), d)
 	}
+	r.want(t, "the pass", `SELECT (value->>'looked') || ' ' || (value->>'absent') || ' ' || (value->>'back') FROM settings WHERE key = 'api_presence'`, "1261 0 0")
 	seen := map[string]int{}
 	for _, ids := range r.asked {
 		if len(ids) > 50 {
@@ -284,6 +290,7 @@ func TestPresenceBringsALimitedNumberForward(t *testing.T) {
 	const n = `SELECT count(*) || ' ' || count(*) FILTER (WHERE entity_id > 'fakePRd1000') FROM schedule WHERE kind = 'video' AND due_at <= now()`
 	r.look(t)
 	r.want(t, "a day's checks", n, "2000 1010")
+	r.want(t, "the pass counts over all its calls", `SELECT (value->>'looked') || ' ' || (value->>'absent') FROM settings WHERE key = 'api_presence'`, "1250 1250")
 	r.look(t)
 	r.want(t, "and no more", n, "2000 1010")
 	r.clock = r.clock.Add(25 * time.Hour)
@@ -329,6 +336,65 @@ func TestPresenceWithoutTheAPI(t *testing.T) {
 			t.Errorf("%s: the job must go", name)
 		}
 	}
+}
+
+// A channel whose own number of videos falls by 10 or more between two exact
+// readings gets a look at all its videos at once, and at no other channel's.
+// A shortened number says nothing.
+func TestAFallOfTheNumberOfVideosStartsALook(t *testing.T) {
+	r := newPresenceRig(t, collect.PresenceOn, 9500)
+	r.videos(t, "fakePRh", 120)
+	r.exec(t, `INSERT INTO channels (id, tier, kind, status) VALUES ('UCfakeOTHER000000000001', 'A', 'core', 'listed')`)
+	r.exec(t, `INSERT INTO videos (id, channel_id, kind, last_checked) VALUES ('fakePRi1', 'UCfakeOTHER000000000001', 'video', now() - interval '2 days')`)
+	r.gone["fakePRh0007"], r.gone["fakePRi1"] = true, true
+	const looks = `SELECT count(*)::text FROM schedule WHERE kind = 'presence' AND entity_id = channel_id AND channel_id = $1`
+	check := func(shown, wantLooks string) {
+		t.Helper()
+		r.ch.VideosTxt = shown
+		r.yt.ServeChannels([]fakeyt.FakeChannel{r.ch}, 2, 2)
+		if _, err := r.svc.Handlers()[queue.KindChannel](context.Background(), queue.Job{Kind: queue.KindChannel, EntityID: chID, ChannelID: chID}); err != nil {
+			t.Fatal(err)
+		}
+		if n := r.text(t, looks, chID); n != wantLooks {
+			t.Errorf("after %s: %s looks planned, want %s", shown, n, wantLooks)
+		}
+	}
+	check("1,325 videos", "0") // the first number with its text
+	r.want(t, "stored with its text", `SELECT (SELECT videos_min || ' ' || videos_text FROM channels WHERE videos_text IS NOT NULL) || '; ' ||
+		(SELECT videos_min || ' ' || videos_text FROM channel_snapshots)`, "1325 1,325 videos; 1325 1,325 videos")
+	check("1.3K videos", "0")
+	check("1,300 videos", "0")
+	check("1,291 videos", "0")
+	check("1,281 videos", "1")
+	r.wantMetric(t, `yt_channel_videos_fell_total 1`)
+	r.exec(t, `DELETE FROM schedule WHERE kind = 'presence'`)
+	check("1.2K videos", "0")
+	check("1,190 videos", "1") // at least 1,200 before
+
+	if d := r.lookAt(t, chID); d != 0 {
+		t.Errorf("the next run in %s; the look at one channel is done once", d)
+	}
+	if len(r.asked) != 3 {
+		t.Errorf("%d calls; want 3 for the channel's 120 videos", len(r.asked))
+	}
+	r.want(t, "what differs", `SELECT string_agg(video_id, ' ') FROM api_presence WHERE asked_at IS NOT NULL`, "fakePRh0007")
+	r.want(t, "its own check comes at once", dueNow, "fakePRh0007")
+	r.want(t, "the daily pass goes on by itself", `SELECT count(*)::text FROM settings WHERE key = 'api_presence'`, "0")
+
+	// Without units it starts again later; comparing, it brings nothing
+	// forward; switched off, a fall is only counted.
+	r.svc.PresenceUnits.PerDay = 4
+	if d := r.lookAt(t, chID); d != 10*time.Minute || len(r.asked) != 4 {
+		t.Errorf("%d calls, the next run in %s; want 4 and 10 minutes", len(r.asked), d)
+	}
+	r.svc.PresenceUnits.PerDay, r.svc.Presence = 9500, collect.PresenceCompare
+	r.gone["fakePRh0008"] = true
+	r.lookAt(t, chID)
+	r.want(t, "comparing", dueNow, "fakePRh0007")
+	r.exec(t, `DELETE FROM schedule WHERE kind = 'presence'`)
+	r.svc.Presence = collect.PresenceOff
+	check("900 videos", "0")
+	r.wantMetric(t, `yt_channel_videos_fell_total 3`)
 }
 
 func TestParsePresence(t *testing.T) {

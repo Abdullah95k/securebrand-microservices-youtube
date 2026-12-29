@@ -154,7 +154,7 @@ func (w *Writer) Channel(ctx context.Context, c Channel) ([]string, error) {
 		links = []byte("[]")
 	}
 	subs, subsText := count(c.Subscribers)
-	vids, _ := count(c.Videos)
+	vids, vidsText := count(c.Videos)
 	views, _ := count(c.Views)
 	var changed []string
 	ev := outbox.New(ctx, now)
@@ -206,14 +206,14 @@ func (w *Writer) Channel(ctx context.Context, c Channel) ([]string, error) {
 				links = CASE WHEN $11::jsonb = '[]'::jsonb THEN links ELSE $11::jsonb END,
 				subscribers_min = COALESCE($12, subscribers_min), subscribers_text = COALESCE($13, subscribers_text),
 				videos_min = COALESCE($14, videos_min), views_min = COALESCE($15, views_min),
-				last_checked = $16, missed_checks = 0
+				videos_text = CASE WHEN $14::bigint IS NULL THEN videos_text ELSE $17 END, last_checked = $16, missed_checks = 0
 			WHERE id = $1`,
 			c.ID, str(c.Handle), str(c.Title), str(c.Description), str(c.Keywords), str(c.Country), str(c.JoinedText),
-			str(c.AvatarURL), str(c.BannerURL), c.FamilySafe, links, subs, subsText, vids, views, now); err != nil {
+			str(c.AvatarURL), str(c.BannerURL), c.FamilySafe, links, subs, subsText, vids, views, now, vidsText); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO channel_snapshots (channel_id, taken_at, subscribers_min, subscribers_text, videos_min, views_min)
-			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, c.ID, now, subs, subsText, vids, views); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO channel_snapshots (channel_id, taken_at, subscribers_min, subscribers_text, videos_min, videos_text, views_min)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`, c.ID, now, subs, subsText, vids, vidsText, views); err != nil {
 			return err
 		}
 		// Accounts on the other collectors' platforms in its About links

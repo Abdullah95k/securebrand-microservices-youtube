@@ -190,6 +190,15 @@ api:
   # would have told what each check then finds. Every check still runs, and
   # none of the numbers become a reading. "off": no call.
   commentCounts: "off"
+  # Every held video looked at once a day over the API, 50 for one unit, to
+  # notice removals of older videos within a day (runbook §37). "compare":
+  # only kept beside what the videos' own checks find in their time; "on":
+  # where the API differs, the video's own check on the website comes at once
+  # and decides. "off": no call.
+  videoLooks: "off"
+  # Its most units a day: Google counts them apart from all others, with an
+  # allowance of 10,000 of their own.
+  videoLookUnitsPerDay: 9500
 
 # Maintenance: partitions, missing jobs, metrics, capacity, archive,
 # webhooks. One replica (no leader election yet, fix 15).

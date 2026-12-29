@@ -103,6 +103,18 @@ groups:
         annotations:
           runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#36-the-official-api-beside-the-website"
           summary: "Google refuses calls to the official API; the website goes on alone"
+      - alert: APIVideoLooksUsedUp
+        expr: yt_api_stats_units_cap > 0 and yt_api_stats_units_used >= yt_api_stats_units_cap
+        for: 10m
+        annotations:
+          runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#37-when-a-video-is-gone"
+          summary: "The units for the daily look at every held video are used up; it goes on after midnight Pacific time, so removals of older videos are noticed later"
+      - alert: APIVideoLooksRefused
+        expr: yt_api_stats_units_refused > 0
+        for: 10m
+        annotations:
+          runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#37-when-a-video-is-gone"
+          summary: "Google refuses the daily look at every held video; removals of older videos are noticed only by the videos' own checks"
   - name: privacy
     rules:
       - alert: ErasureRequestOverdue

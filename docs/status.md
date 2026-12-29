@@ -19,7 +19,28 @@ The current state of the YouTube collector, for the owner and the master session
     **Since 03:49 on 29 December it runs `932a0a1`** (the corrected plan and the lighter comment checks, both below), with
     `scheduler.targetUse` 0.9. **Since 06:12 that day new channels are followed** (`discovery.followPerDay` 150,
     `discovery.ownerShare` 0.5, `discovery.followMinScore` 0.7) and tier A has the lighter checks
-    (`worker.lightCommentChecks` `[A]`).
+    (`worker.lightCommentChecks` `[A]`). Since about 18:55 it runs `ae33354` (the brake on following, below), with
+    `discovery.followPerDay` 300 as the most a day. The master switches `api.commentCounts` and `api.videoLooks` off that evening
+    (D-171, below).
+  - **The official API only finds and reviews channels (the owner, 29 December, 20:35, in the master's chat; D-171):** "use the
+    official api for getting new channels and reviewing the channels only and the channels that are approved by the review stays in
+    the list and then the posts gets collected using our standard method not api, this way we avoid any possible issue with google".
+    It ends D-170 of 20 minutes before (keeping views, likes and comment counts from the API), of which nothing was merged or
+    switched on.
+    - **Off, and to stay off:** the comparison of comment counts (`api.commentCounts`) and the daily look at every held video
+      (`api.videoLooks`, D-168's step 2). Searches, the most-popular chart and the first look at channels go on.
+    - **Taken out (no migration, no schema or contract change):** what an API search or the chart showed of a channel already
+      followed was stored as a video and read on the website. Now such a hit does nothing. Website and hashtag searches bring in
+      uploads as before. Runbook §36.
+    - **Next, the review of new channels over the API:** about 1 unit a channel by calculation, so about 9,000 a day within the
+      9,500 units, where 4,800 are checked a day now. First compared with the website's check on channels that it has decided.
+      It frees about 600 website requests an hour, room for about 25 more channels.
+    - **Proposed to the master, for deleted older videos:** when a channel's own number of videos falls by 10 or more, its lists
+      are read on the website back to the oldest video yts holds (30 a request), and the own check of each one that is missing
+      comes at once. Until then older removals are noticed at the videos' own checks: up to a week in tiers A, B and M, up to
+      three months in C and D.
+    - **Room without the API, by calculation:** about 600 more channels as it is, 680 with the lighter comment checks for tier B
+      too, 700 with the review over the API, 800 with the lighter checks for tier C as well.
   - **Noticing when a channel removes many videos at once (D-168, the owner's wish through the master, 29 December):** everything
     held about them stays. The master counts "many at once" in ClickHouse for all platforms; yts gives it the right date.
     - **Today:** every held video of a followed channel is checked at any age, but videos over 30 days old once a week to once in
@@ -30,11 +51,11 @@ The current state of the YouTube collector, for the owner and the master session
       without a video brings the video's own check forward. New metric `yt_comment_checks_gone_total`. Runbook §37. No comment was
       marked wrongly yet (the master's count, 29 December, 13:47); 108 were one re-read away from it, and migration `0048` sets
       them back to no miss.
-    - **Step 2, merged (`6f4582d`; the master's yes):** every held video looked at once a day over the official API's
-      `videos.batchGetStats` (50 videos a unit, 10,000 units a day of its own), a day in compare mode first. The website still
-      decides. New values `api.videoLooks` (off by default) and `api.videoLookUnitsPerDay` (9,500), new metrics
-      `yt_api_video_looks_total`, `yt_api_video_looks_decided_total` and `yt_api_stats_units_*`, two alerts, migration `0047`
-      (additions only). No event carries any of it. Runbook §37.
+    - **Step 2, merged (`6f4582d`; the master's yes), switched off the same evening (D-171, above):** every held video looked at
+      once a day over the official API's `videos.batchGetStats` (50 videos a unit, 10,000 units a day of its own), a day in
+      compare mode first. The website still decides. New values `api.videoLooks` (off by default) and `api.videoLookUnitsPerDay`
+      (9,500), new metrics `yt_api_video_looks_total`, `yt_api_video_looks_decided_total` and `yt_api_stats_units_*`, two
+      alerts, migration `0047` (additions only). No event carries any of it. Runbook §37.
     - **Step 3 isn't needed (the master's count):** the website's own number of videos per channel is exact above 1,000 too, for 201
       of 202 channels. It also shows removals of videos yts never held.
     - **Instead, merged (`459099b`; the master's wish and yes):** yts now keeps the text of that number (`videos_text`), so `counts.posts` of
@@ -57,15 +78,12 @@ The current state of the YouTube collector, for the owner and the master session
     - **At that cost about 600 more channels fit, not 1,000.** The ranking starts with the biggest channels, so later ones should
       be quieter. Shorts have no date until they are read, so the real uploads a day are rather more.
     - **Why so many past videos:** the 45 days are about 60 in effect. YouTube writes "1 month ago" for everything from 30 to 59
-      days, and yts takes that as 30. `worker.backfillDays: 29` would end at 30 days, for new channels only. The owner's choice.
-    - **Following now pauses by itself when there is no room (built; the master's yes; no migration, no schema or contract change):**
-      while over 10,000 first readings of channels followed before wait, and after two hourly plans in a row that slow refreshes
-      down, besides the 100 late jobs as before. `discovery.followPerDay` is then the most a day. New metric
-      `yt_discovery_first_load_jobs`. Runbook §35. Until it is live 150 a day stays (the master).
-    - **Proposed, the owner's yes needed:** the official API for the videos' own readings (views, likes, comment counts), 50 videos
-      for one unit, with the website as the backup. By calculation about 11,300 requests an hour less in tiers A and B, 18.5
-      instead of 25 for a new channel, and room for about 1,400 of them. By D-142 no number from the API becomes a reading or goes
-      out in an event, and showing them to clients was never asked. The master asks the owner; nothing is built before.
+      days, and yts takes that as 30. It stays so (the owner, 29 December, asked whether 30 days instead: "Keep about 60").
+    - **Following now pauses by itself when there is no room (live since about 18:55 on 29 December, `ae33354`; no migration, no
+      schema or contract change):** while over 10,000 first readings of channels followed before wait, and after two hourly
+      plans in a row that slow refreshes down, besides the 100 late jobs as before. `discovery.followPerDay` is then the most a
+      day. New metric `yt_discovery_first_load_jobs`. Runbook §35. Two hours after it went live 27,180 first readings waited,
+      30,201 at the start; it pauses until they are under 10,000.
   - **The first hours of `932a0a1` (the master's report, 29 December, 06:17):** the plan of 05:56 is right: 37,872 requests an hour
     needed of the 48,000 that 40 IPs may make at 90%, nothing slowed down, 41 IPs recommended (50 before the correction). Nothing
     late; 26 of 107,000 requests blocked in two hours (0.24 per 1,000). The first channel was followed at 06:12.

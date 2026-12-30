@@ -2113,3 +2113,35 @@ SELECT value FROM settings WHERE key = 'api_presence';
 `yt_api_stats_units_used`, `_cap`, `_refused`), the pass waits where it is and the videos' own checks go on. The reason is in
 `SELECT day, used, cap, refused_until, refused_reason FROM api_stats_units ORDER BY day DESC LIMIT 3;`. **To stop,** set
 `api.videoLooks: off`: the job goes at its next run, and nothing is lost.
+
+## 38. What the first load of a new channel costs
+
+A new channel's past videos (about 60 days with `worker.backfillDays` 45) are each read once. By the counts of 29 December that is
+627 videos a channel and about 10 requests a video. Since 30 December two things are left out, by calculation about 1,200 of
+6,000 requests a channel. Nothing is lost, and there is no setting.
+
+- **The page isn't opened twice.** A video's first reading opens its watch page, and so did the first check of its comments. Now
+  the worker keeps that page in memory for the check, which comes next in line. After 10 minutes, a restart or a failed check,
+  the check opens the page itself, as before. This holds for new uploads too.
+- **A page without a comment count means no comments,** for a video over two days old of which yts holds none: the list isn't
+  opened, 1 request instead of 3. (Of 26,837 first checks of such videos in 24 hours, 28 December, not one found a comment.) The
+  same goes for the full re-read at 7 and 30 days. The video counts as read, with 0 comments, and its later checks go on.
+
+**Should YouTube change how the page shows the count,** every video would look as if it had no comments. So 1 in 20 of them, and
+the first after each start of the worker, is read in full all the same. One comment found there ends the second point for 24
+hours, with this warning in the worker's log: "a video whose page shows no comment count has comments". If it comes back day after
+day, tell the yts session: the page has changed.
+
+What the first checks of a tier cost, by day (a new channel is in tier C at most). `first`: the page showed a count;
+`first_none`: it didn't. `part="page"` is the page, near 0 when it was kept; `rest` is everything after it:
+
+```
+sum by (count, part) (increase(yt_comment_check_requests_total{tier="C",count=~"first|first_none"}[24h]))
+sum by (count) (increase(yt_comment_checks_total{tier="C",count=~"first|first_none"}[24h]))
+```
+
+These should stay at 0. Anything else is a comment on a video over two days old whose page showed no count:
+
+```
+sum by (tier, age) (increase(yt_comment_checks_total{count="first_none",new!="no",age!~"0-2d|no_date"}[24h]))
+```

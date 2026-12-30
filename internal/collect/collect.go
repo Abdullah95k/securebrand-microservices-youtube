@@ -61,6 +61,11 @@ type Service struct {
 	Presence      Presence
 	API           *ytapi.Client // nil: no key
 	PresenceUnits apiunits.Budget
+	// Comments gets the page of a video's own reading for the first check of
+	// its comments (comments.Engine; nil: that check opens it again).
+	Comments interface {
+		KeepPage(videoID string, page ytparse.WatchInfo, proxy string)
+	}
 
 	recentTabs tabCache // tab parameters for RecentUploads
 }
@@ -446,12 +451,19 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 		}
 	}
 	if !out.CommentsOff && policy.CommentScan(ci.tier, age) > 0 {
-		prio := queue.P1
+		prio, due := queue.P1, s.now()
 		if age > queue.NewFor {
 			prio = queue.P3 // backfilled videos: comments after the new ones
+			if !j.DueAt.IsZero() && j.DueAt.Before(due) {
+				due = j.DueAt // the video's own place: next in line, while its page is kept
+			}
 		}
-		if _, err := queue.Ensure(ctx, s.Pool, queue.KindComments, j.EntityID, old.channelID, prio, s.now()); err != nil {
+		added, err := queue.Ensure(ctx, s.Pool, queue.KindComments, j.EntityID, old.channelID, prio, due)
+		if err != nil {
 			return time.Time{}, err
+		}
+		if added && s.Comments != nil {
+			s.Comments.KeepPage(j.EntityID, res.Watch, res.Proxy)
 		}
 	}
 	if out.LiveStatus == "live" {

@@ -79,6 +79,9 @@ type Engine struct {
 	APICounts bool
 	API       *ytapi.Client // nil: no key
 	Units     apiunits.Budget
+
+	kept keptPages // for the first checks (KeepPage)
+	none noneTrust // whether a page without a count is believed (noComments)
 }
 
 // Videos takes a video's own numbers from the watch page that a check of its
@@ -277,6 +280,19 @@ func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *
 		res.displayed = displayed
 		return nil
 	}
+	if !stopEarly {
+		none, err := e.noComments(ctx, v, *res)
+		if err != nil {
+			return err
+		}
+		if none && e.none.believe(e.now()) {
+			res.complete = true
+			return nil
+		}
+		if none { // read all the same, to see that it is so
+			defer func() { e.none.found(e, res.newOnes) }()
+		}
+	}
 	first, err := e.Client.CallPrefer(ctx, innertube.Next, map[string]any{"continuation": sectionToken}, prefer)
 	if err != nil {
 		return err
@@ -357,6 +373,9 @@ func (e *Engine) open(ctx context.Context, v video) (token string, displayed ytp
 			return "", v.displayed, "", err
 		}
 		return ytparse.CommentSectionToken(r.Data), v.displayed, r.Proxy, nil
+	}
+	if p, ok := e.takePage(v.id); ok && !v.everRead {
+		return p.token, p.count, p.proxy, nil
 	}
 	w, err := e.Client.Call(ctx, innertube.Next, map[string]any{"videoId": v.id})
 	if errors.Is(err, innertube.ErrNotFound) {

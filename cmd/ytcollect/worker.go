@@ -224,6 +224,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	eng := &comments.Engine{Pool: pool, Client: fetch.Client, Sup: sup, Log: log, Cap: *commentCap, Stretch: stretch.Value, Fill: rec,
 		Media: store != nil, SkipByCount: *skipByCount, Light: light, Metrics: reg, Videos: svc}
+	svc.Comments = eng
 	log.Info("comment checks", "light_tiers", *lightChecks)
 	for k, h := range eng.Handlers() {
 		handlers[k] = h

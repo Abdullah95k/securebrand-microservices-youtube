@@ -1,6 +1,7 @@
 package collect_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -8,7 +9,10 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/collect"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fakeyt"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/registry"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/ytparse"
 )
 
 // The first load of a channel's older videos: each one's comments are read
@@ -81,5 +85,84 @@ func TestANewVideosFirstCommentCheckIsDueNow(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'comments' AND priority = 1 AND due_at > now() - interval '1 minute'`); n != 1 {
 		t.Error("the first comment check isn't due now at P1")
+	}
+}
+
+// keeper counts the pages kept for a comment check.
+type keeper struct{ n int }
+
+func (k *keeper) KeepPage(string, ytparse.WatchInfo, string) { k.n++ }
+
+// With AtOnce the first load reads a channel's older videos in spare time, in
+// the order of its lists. A Short's date isn't in the list: it is read at
+// once, and its comments wait when it turns out older.
+func TestTheFirstLoadLeavesOlderVideosForSpareTime(t *testing.T) {
+	ago := func(days int) (string, string) {
+		return fmt.Sprintf("%d days ago", days), time.Now().Add(-time.Duration(days)*24*time.Hour - time.Hour).UTC().Format(time.RFC3339)
+	}
+	ch := fakeyt.FakeChannel{ID: chID, Handle: "@fakecollect", Title: "c", Subscribers: "25K subscribers"}
+	for _, v := range []struct {
+		id    string
+		days  int
+		short bool
+	}{{"new", 3, false}, {"13d", 13, false}, {"14d", 14, false}, {"20d", 20, false}, {"30d", 30, false}, {"s3", 3, true}, {"s20", 20, true}} {
+		f := fakeyt.FakeVideo{ID: "fakeAO" + v.id, Title: "v", LengthSec: 60, Short: v.short, CommentsTxt: "0"}
+		f.Ago, f.PublishDate = ago(v.days)
+		ch.Videos = append(ch.Videos, f)
+	}
+	order := `SELECT string_agg(replace(entity_id, 'fakeAO', '') || ':P' || priority, ' ' ORDER BY priority, tier_rank, due_at) FROM schedule WHERE kind = `
+	for _, c := range []struct {
+		name, sql, videos, short string
+		tier                     policy.Tier
+		atOnce                   time.Duration
+		kept                     int
+	}{
+		{"tier C", "", "new:P3 13d:P3 s3:P3 s20:P3 14d:P4 20d:P4 30d:P4", "s20:P4", policy.C, 14 * 24 * time.Hour, 0},
+		{"switched off", "", "new:P3 13d:P3 14d:P3 20d:P3 30d:P3 s3:P3 s20:P3", "s20:P3", policy.C, 0, 1},
+		{"tier B", "", "new:P3 13d:P3 14d:P3 20d:P3 30d:P3 s3:P3 s20:P3", "s20:P3", policy.B, 14 * 24 * time.Hour, 1},
+		{"a client watches it", "hot", "new:P3 13d:P3 14d:P3 20d:P3 30d:P3 s3:P3 s20:P3", "s20:P3", policy.C, 14 * 24 * time.Hour, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			r := newRig(t, []fakeyt.FakeChannel{ch})
+			var pages keeper
+			r.svc.Window, r.svc.AtOnce, r.svc.Comments = 45*24*time.Hour, c.atOnce, &pages
+			if err := registry.List(ctx, r.pool, r.sup, chID, registry.Input{Input: chID, Tier: c.tier}); err != nil {
+				t.Fatal(err)
+			}
+			if c.sql == "hot" { // in tier A as a rule, and told apart here
+				if _, err := registry.Hot(ctx, r.pool, chID, 1); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.pool.Exec(ctx, `UPDATE channels SET tier = 'C'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := r.svc.Handlers()[queue.KindBackfill](ctx, queue.Job{Kind: queue.KindBackfill, EntityID: chID, ChannelID: chID}); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if err := r.pool.QueryRow(ctx, order+`'video'`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != c.videos {
+				t.Errorf("videos %q; want %q", got, c.videos)
+			}
+			if n := r.count(t, `SELECT count(*) FROM schedule WHERE kind = 'video' AND due_at > now()`); n != 0 {
+				t.Errorf("%d of them aren't due yet", n)
+			}
+			if _, err := r.svc.Handlers()[queue.KindVideo](ctx, queue.Job{Kind: queue.KindVideo, EntityID: "fakeAOs20", ChannelID: chID, Priority: queue.P3}); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.pool.QueryRow(ctx, order+`'comments'`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != c.short {
+				t.Errorf("the older Short's comments %q; want %q", got, c.short)
+			}
+			if pages.n != c.kept {
+				t.Errorf("%d pages kept for a comment check; want %d", pages.n, c.kept)
+			}
+		})
 	}
 }

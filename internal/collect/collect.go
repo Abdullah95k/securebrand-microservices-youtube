@@ -44,11 +44,15 @@ type Service struct {
 	Sup        *privacy.Suppressor
 	Log        *slog.Logger
 	Now        func() time.Time
-	WithPlayer bool            // read the player endpoint for tags and category
-	Window     time.Duration   // backfill depth (default 365 days)
-	MaxPages   int             // safety limit per tab (default 400)
-	Stretch    func() float64  // the capacity planner's stretch for C, D, M; nil = 1
-	Raw        *rawstore.Store // keeps the pages behind a parse failure; nil = off
+	WithPlayer bool          // read the player endpoint for tags and category
+	Window     time.Duration // backfill depth (default 365 days)
+	// AtOnce: of a new channel's past videos, those older than this are read
+	// in spare time (P4), the others at P3. 0: all at P3. Not for tiers A and
+	// B, nor for a channel that a client watches.
+	AtOnce   time.Duration
+	MaxPages int             // safety limit per tab (default 400)
+	Stretch  func() float64  // the capacity planner's stretch for C, D, M; nil = 1
+	Raw      *rawstore.Store // keeps the pages behind a parse failure; nil = off
 	// SuggestedDaily caps the new discovery candidates a day from suggested
 	// videos (the owner, 14 November); 0 = off, negative = no daily limit.
 	SuggestedDaily int
@@ -230,6 +234,13 @@ func listingKind(tab string, it ytparse.VideoItem) ytparse.Kind {
 	return ytparse.KindVideo
 }
 
+// inSpareTime says whether the first load leaves a video of that upload time
+// for spare time (AtOnce).
+func (s *Service) inSpareTime(ci channelInfo, published time.Time) bool {
+	return s.AtOnce > 0 && !ci.hot && ci.tier != policy.A && ci.tier != policy.B && !published.IsZero() &&
+		!published.After(s.now().Add(-s.AtOnce))
+}
+
 // backfill reads the last Window of uploads from the channel's tabs and
 // queues every video found. It runs once per channel; when a tab's dates
 // couldn't be read (phase0.TabResult.NoDate), what was found is queued and
@@ -282,8 +293,14 @@ func (s *Service) backfill(ctx context.Context, j queue.Job) (time.Time, error) 
 			if isNew {
 				added++
 			}
-			// Backfilled videos are read at P3; new uploads jump the queue elsewhere.
-			if _, err := queue.Ensure(ctx, s.Pool, queue.KindVideo, it.VideoID, j.EntityID, queue.P3, s.now()); err != nil {
+			// Backfilled videos are read at P3; new uploads jump the queue
+			// elsewhere. A Short's date isn't known yet: its comments then wait.
+			prio, due := queue.P3, s.now()
+			if it.Published.OK && s.inSpareTime(ci, it.Published.At) {
+				// In the list's order, before most other work in spare time.
+				prio, due = queue.P4, since.Add(time.Duration(found)*time.Millisecond)
+			}
+			if _, err := queue.Ensure(ctx, s.Pool, queue.KindVideo, it.VideoID, j.EntityID, prio, due); err != nil {
 				return time.Time{}, err
 			}
 		}
@@ -454,6 +471,9 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 		prio, due := queue.P1, s.now()
 		if age > queue.NewFor {
 			prio = queue.P3 // backfilled videos: comments after the new ones
+			if s.inSpareTime(ci, out.Published) {
+				prio = queue.P4
+			}
 			if !j.DueAt.IsZero() && j.DueAt.Before(due) {
 				due = j.DueAt // the video's own place: next in line, while its page is kept
 			}
@@ -462,7 +482,8 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 		if err != nil {
 			return time.Time{}, err
 		}
-		if added && s.Comments != nil {
+		// Not for a check that waits for spare time: the page would be too old.
+		if added && s.Comments != nil && (prio != queue.P4 || j.Priority == queue.P4) {
 			s.Comments.KeepPage(j.EntityID, res.Watch, res.Proxy)
 		}
 	}

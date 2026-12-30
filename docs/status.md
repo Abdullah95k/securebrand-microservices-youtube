@@ -97,13 +97,19 @@ The current state of the YouTube collector, for the owner and the master session
     - **Cheaper first loads (the owner, 30 December, in the master's chat):** "6000 is too much why is it so high? i think we can cut
       it down significantly". About 860 more channels of the owner's lists wait. Half of the 6,000 is a fixed cost of about 5 requests a
       video, also for one without comments; the other half is further comment pages and reply threads.
-      - **Step 1, built (nothing lost; no setting, no migration, no schema or contract change):** the first check of a video's
+      - **Step 1, built (nothing lost, no setting):** the first check of a video's
         comments uses the page that the video's own reading has just opened, and an older video whose page shows no comment count is
         done at that page. By calculation about 5,000 instead of 6,000. Runbook §38.
-      - **Step 2, waits for the owner's yes:** for videos over 7 days old of a new channel the newest 100 comments first, replies and
-        older comments later in spare time. By calculation about 2,500 at once and about 3,000 later.
+      - **Step 2, built, off until its value is set (the master's yes, 30 December, as a technical change):** `worker.firstComments: 100`.
+        For videos over 7 days old in tiers C, D and M first the newest 100 comments without replies; the rest later by a full
+        re-read, marked partial until then. By calculation about 2,500 at once and about 3,000 later. Channels of tiers A and B and
+        of clients stay as they are.
+      - **Step 3, built, off, the master decides later:** `worker.firstLoadDays: 14` reads a new channel's videos over 14 days old in
+        spare time: about 1,000 at once.
+      - No migration, schema or contract change in any of them.
       - **The lasting cost decides as well:** at 25 requests an hour each, 860 channels need about 21,500. With 24 jobs about 390
-        to 640 fit, with 30 about 950.
+        to 640 fit, with 30 about 950. The owner said yes to 30 jobs at once on 30 December, about 03:25, in the master's chat;
+        `worker.workers` 30 and `scheduler.targetUse` 0.7 go live that night (the master's report).
     - **Following now pauses by itself when there is no room (live since about 18:55 on 29 December, `ae33354`; no migration, no
       schema or contract change):** while over 10,000 first readings of channels followed before wait, and after two hourly
       plans in a row that slow refreshes down, besides the 100 late jobs as before. `discovery.followPerDay` is then the most a

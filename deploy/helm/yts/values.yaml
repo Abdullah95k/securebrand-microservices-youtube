@@ -112,6 +112,14 @@ worker:
   commentCap: 20000       # most comments the first read of a video takes
   drain: 20s              # on shutdown, running jobs get this long
   backfillDays: 365       # days of each channel's past uploads
+  # Cheaper first loads of new channels (the owner, 30 December; runbook §38),
+  # never for tiers A and B or clients' channels. firstComments: of a video
+  # over 7 days old, first only this many of the newest comments and no
+  # replies, for example 100; the rest comes later in spare time. 0: all.
+  firstComments: 0
+  # Past videos older than this many days are read in spare time. 0: all at
+  # once.
+  firstLoadDays: 0
   rawSample: "0.01"       # share of ordinary raw responses kept forever
   raw30d: true            # also write the rest under yts/30d/
   # Image kinds not downloaded for now (thumb, avatar, banner, author_avatar,

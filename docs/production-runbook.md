@@ -2117,8 +2117,17 @@ SELECT value FROM settings WHERE key = 'api_presence';
 ## 38. What the first load of a new channel costs
 
 A new channel's past videos (about 60 days with `worker.backfillDays` 45) are each read once. By the counts of 29 December that is
-627 videos a channel and about 10 requests a video. Since 30 December two things are left out, by calculation about 1,200 of
-6,000 requests a channel. Nothing is lost, and there is no setting.
+627 videos a channel and about 10 requests a video. Since 30 December it costs less, in three steps. The figures are calculated,
+for a channel in tier C:
+
+| | Requests at once | Later, in spare time |
+|---|---|---|
+| Before | about 6,000 | |
+| Without settings (below) | about 5,000 | |
+| And `worker.firstComments: 100` | about 2,500 | about 3,000 |
+| And `worker.firstLoadDays: 14` | about 1,000 | about 4,500 |
+
+**Without settings.** Nothing is lost:
 
 - **The page isn't opened twice.** A video's first reading opens its watch page, and so did the first check of its comments. Now
   the worker keeps that page in memory for the check, which comes next in line. After 10 minutes, a restart or a failed check,
@@ -2126,6 +2135,43 @@ A new channel's past videos (about 60 days with `worker.backfillDays` 45) are ea
 - **A page without a comment count means no comments,** for a video over two days old of which yts holds none: the list isn't
   opened, 1 request instead of 3. (Of 26,837 first checks of such videos in 24 hours, 28 December, not one found a comment.) The
   same goes for the full re-read at 7 and 30 days. The video counts as read, with 0 comments, and its later checks go on.
+
+**`worker.firstComments`** (0, the default: everything at once). The first check of a video over 7 days old takes this many of
+the newest comments (rounded up to whole pages of about 20) and no replies. Only in tiers C, D and M, and never for a channel that
+a client watches.
+
+- **The rest is queued before the check is recorded,** as a full re-read (job `sweep`): for a video under 30 days old the one that
+  it has at 30 days anyway (P2), for an older one in spare time (P4), oldest first. Until then `videos.comments_partial` is true,
+  the share that is held is in `comments_complete_pct`, and both go out with the video's coverage. The full re-read sets them right.
+- A video with fewer comments and no replies is complete at once.
+- **At least 60** (less is refused): a later check stops after two pages that yts knows. With more than about 60 new comments between
+  two checks, it goes on into the rest. Nothing is lost then either, but it isn't spare time.
+- **Spare time comes only when nothing else is due,** so while first loads or refreshes wait, the rest waits too. Set back to 0,
+  new first checks read everything, and what is queued stays queued.
+
+**`worker.firstLoadDays`** (0, the default: all at once). Of a new channel's past videos, those older than this many days are read in
+spare time (P4), numbers and comments, before the rest above. Same tiers. Until then yts holds of them what the channel's list
+shows. A Short's date isn't in the list: it is read at once, and only its comments wait.
+
+What waits in spare time (read-only, no channel names). `sweep` is the rest of the comments, `video` and `comments` are videos over
+`firstLoadDays`:
+
+```sql
+SET statement_timeout = '60s';
+SELECT kind, count(*) AS waiting, min(due_at)::date AS oldest, count(DISTINCT channel_id) AS channels
+FROM schedule WHERE priority = 4 AND kind IN ('sweep', 'video', 'comments') AND dead_at IS NULL GROUP BY 1 ORDER BY 1;
+```
+
+Is every video whose rest was left queued for it? This must be 0 (a video over the 20,000 of `worker.commentCap` is partial too, and
+not counted here):
+
+```sql
+SET statement_timeout = '60s';
+SELECT count(*) FROM videos v JOIN channels c ON c.id = v.channel_id AND c.status = 'listed'
+WHERE v.comments_partial AND v.removed_at IS NULL
+  AND (SELECT count(*) FROM comments m WHERE m.parent_id = v.id) < 20000
+  AND NOT EXISTS (SELECT 1 FROM schedule s WHERE s.kind = 'sweep' AND s.entity_id = v.id);
+```
 
 **Should YouTube change how the page shows the count,** every video would look as if it had no comments. So 1 in 20 of them, and
 the first after each start of the worker, is read in full all the same. One comment found there ends the second point for 24

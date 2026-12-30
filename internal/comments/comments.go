@@ -67,6 +67,10 @@ type Engine struct {
 	// SkipByCount: a hot channel's comment scan stops after its first page
 	// when YouTube's comment count is what it was at the last full scan.
 	SkipByCount bool
+	// FirstComments: the first read of an older video takes this many of the
+	// newest comments and no replies; the rest comes later in spare time
+	// (first.go). 0: everything at once.
+	FirstComments int
 	// Light: the tiers whose videos' comment checks may stop at the page
 	// that is read first, when its comment count says that nothing is new
 	// (light.go). Never on a hot channel.
@@ -148,6 +152,7 @@ type video struct {
 	hot           bool      // a client watches its channel (registry.Hot): never log that
 	skipAt        *int64    // stop when the page still shows this comment count
 	light         bool      // skipAt is for Engine.Light, not SkipByCount
+	newest        int       // read only this many of the newest comments, and no replies (Engine.FirstComments)
 	api           *apiCount // what the official API gave for this check
 }
 
@@ -233,6 +238,7 @@ type readResult struct {
 	seen      map[string]bool
 	capped    bool
 	complete  bool // read to the end (no early stop, not capped)
+	left      bool // the rest was left for later (video.newest)
 	pages     int
 	stored    int
 	newOnes   int
@@ -322,6 +328,9 @@ func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *
 	limit := e.cap()
 	for {
 		for _, p := range pages {
+			if v.newest > 0 && withoutReplies(p) {
+				res.left = true
+			}
 			n, fresh, replies, err := e.storePage(ctx, v, p, knownIDs, res.seen, prefer, !stopEarly)
 			if err != nil {
 				return err
@@ -344,9 +353,13 @@ func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *
 				return nil
 			}
 		}
+		if v.newest > 0 && token != "" && len(res.seen) >= v.newest {
+			res.left = true
+			return nil
+		}
 		pages = pages[:0]
 		if token == "" {
-			res.complete = true
+			res.complete = !res.left
 			return nil
 		}
 		r, err := e.Client.CallPrefer(ctx, innertube.Next, map[string]any{"continuation": token}, prefer)
@@ -696,6 +709,9 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 	first := !v.everRead
 	age := e.age(v)
 	var last *lastCount
+	if first && e.restLater(v) {
+		v.newest = e.FirstComments
+	}
 	if !first {
 		if last, err = e.lastCount(ctx, v.id); err != nil {
 			return time.Time{}, err
@@ -727,6 +743,12 @@ func (e *Engine) scan(ctx context.Context, j queue.Job) (time.Time, error) {
 			e.Metrics.Add("yt_comment_scans_skipped_total", "Comment scans that stopped after one page: YouTube's comment count had not changed", nil, 1)
 		}
 		return e.nextScan(ctx, j, v, age)
+	}
+	if res.left {
+		// Before the reading is recorded, so that the rest can't be forgotten.
+		if err := e.readRestLater(ctx, v); err != nil {
+			return time.Time{}, err
+		}
 	}
 	pct, err := e.finish(ctx, v, res, first)
 	if err != nil {

@@ -228,6 +228,14 @@ jobs:
             helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set "worker.lightCommentChecks=${v%:*}" |
               grep -q -- "-light-comment-checks=${v#*:}\$" || { echo "worker.lightCommentChecks=${v%:*} must mean ${v#*:}"; exit 1; }
           done
+          # The owner, 30 December: cheaper first loads. Off by default.
+          for f in production scheduler-paused; do
+            for v in first-comments first-load-days; do
+              grep -q -- "-$v=0\$" out/$f.yaml || { echo "$v must be 0 by default"; exit 1; }
+            done
+          done
+          helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set worker.firstComments=100 --set worker.firstLoadDays=14 > out/first.yaml
+          grep -q -- '-first-comments=100$' out/first.yaml && grep -q -- '-first-load-days=14$' out/first.yaml || { echo "the first-load values must reach the worker"; exit 1; }
           # The owner, 26 December: one overall ranking of accepted channels. Off by default; the values reach both programs.
           for f in production scheduler-paused; do
             for a in rank-candidates=false candidate-checks-per-day=0 follow-per-day=0 follow-min-score=0.5 follow-owner-share=0.5; do
@@ -278,6 +286,8 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set worker.commentPageNumbers=yes
           refuses --set image.repository=registry.invalid/yts --set 'worker.lightCommentChecks={A,X}'
           refuses --set image.repository=registry.invalid/yts --set worker.lightCommentChecks=true
+          refuses --set image.repository=registry.invalid/yts --set worker.firstComments=20
+          refuses --set image.repository=registry.invalid/yts --set worker.firstLoadDays=-1
           refuses --set image.repository=registry.invalid/yts --set discovery.checksPerDay=480
           refuses --set image.repository=registry.invalid/yts --set discovery.followPerDay=50
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.checksPerDay=20001

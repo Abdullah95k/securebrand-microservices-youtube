@@ -53,9 +53,7 @@ func (e *Engine) stopsAtPage(ctx context.Context, v video, res readResult, secti
 		return true, nil
 	}
 	// No count means no comments, unless yts holds some.
-	var held bool
-	err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE parent_kind = $1 AND parent_id = $2 AND deleted_at IS NULL)`,
-		v.kind, v.id).Scan(&held)
+	held, err := e.holds(ctx, v)
 	return !held, err
 }
 

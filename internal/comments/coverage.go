@@ -44,7 +44,7 @@ func (e *Engine) finish(ctx context.Context, v video, res readResult, full bool)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE videos SET comments_complete_pct = $2,
 			comments_partial = CASE WHEN $3 THEN true WHEN $4 THEN false ELSE comments_partial END WHERE id = $1`,
-			v.id, pct, res.capped, full && res.complete); err != nil {
+			v.id, pct, res.capped || res.left, full && res.complete); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO comment_reads (video_id, read_at, collected, reported) VALUES ($1, $2, $3, $4)

@@ -96,6 +96,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	commentCap := fs.Int("comment-cap", comments.DefaultCap, "most comments the first read of a video takes; capped videos are flagged partial")
 	metricsAddr := fs.String("metrics-addr", ":9101", "the ops port: /metrics, /healthz and /readyz (empty: off)")
 	drain := fs.Duration("drain", 20*time.Second, "on shutdown, how long running jobs may finish before they are interrupted and handed back (keep it below the pod's termination grace period)")
+	firstComments := fs.Int("first-comments", 0, "the first read of comments on a video over 7 days old takes this many of the newest and no replies; a full re-read brings the rest later, in spare time (not tiers A and B, nor clients' channels); 0: everything at once")
+	firstLoadDays := fs.Int("first-load-days", 0, "of a new channel's past videos, those older than this many days are read in spare time (not tiers A and B, nor clients' channels); 0: all at once")
 	backfillDays := fs.Int("backfill-days", 365, "how many days of each channel's past uploads the backfill reads (the pilot starts with 7)")
 	rawSample := fs.Float64("raw-sample", 0.01, "share of ordinary raw responses kept forever under yts/keep/ (failures always are)")
 	raw30d := fs.Bool("raw-30d", true, "also write every other raw response under yts/30d/ (the bucket may expire them after 30 days)")
@@ -129,6 +131,12 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	light, err := parseTiers(*lightChecks)
 	if err != nil {
 		return fmt.Errorf("-light-comment-checks: %w", err)
+	}
+	if *firstComments != 0 && *firstComments < 60 { // a later check stops after two pages that are known
+		return fmt.Errorf("-first-comments must be 0 or at least 60, not %d", *firstComments)
+	}
+	if *firstLoadDays < 0 {
+		return fmt.Errorf("-first-load-days must be 0 or more, not %d", *firstLoadDays)
 	}
 	if *avatarWorkers < 0 || *avatarWorkers > 0 && *avatarWorkers >= *workers {
 		return fmt.Errorf("-avatar-workers must be 0 or more and below -workers (%d), not %d", *workers, *avatarWorkers)
@@ -206,7 +214,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	svc := &collect.Service{Pool: pool, Fetch: fetch, Sup: sup, Log: log, WithPlayer: !*noPlayer, Write: wr, Stretch: stretch.Value,
 		Window: time.Duration(*backfillDays) * 24 * time.Hour, Raw: raw, SuggestedDaily: *suggestedDaily,
-		Pages: pages, Metrics: reg}
+		Pages: pages, Metrics: reg, AtOnce: time.Duration(*firstLoadDays) * 24 * time.Hour}
 	handlers := svc.Handlers()
 	rss := &detect.RSS{Pool: pool, Feeds: feeds.NewFetcher(fetch.Client), Write: wr, Log: log,
 		Recent: svc.RecentUploads,
@@ -223,7 +231,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		handlers[k] = h
 	}
 	eng := &comments.Engine{Pool: pool, Client: fetch.Client, Sup: sup, Log: log, Cap: *commentCap, Stretch: stretch.Value, Fill: rec,
-		Media: store != nil, SkipByCount: *skipByCount, Light: light, Metrics: reg, Videos: svc}
+		Media: store != nil, SkipByCount: *skipByCount, Light: light, Metrics: reg, Videos: svc, FirstComments: *firstComments}
+	svc.Comments = eng
 	log.Info("comment checks", "light_tiers", *lightChecks)
 	for k, h := range eng.Handlers() {
 		handlers[k] = h

@@ -53,6 +53,9 @@ type Service struct {
 	MaxPages int             // safety limit per tab (default 400)
 	Stretch  func() float64  // the capacity planner's stretch for C, D, M; nil = 1
 	Raw      *rawstore.Store // keeps the pages behind a parse failure; nil = off
+	// Refresh: tier A's videos read less often for their numbers, except a
+	// client's channels and streams about to start. Zero: as ever.
+	Refresh policy.Refresh
 	// SuggestedDaily caps the new discovery candidates a day from suggested
 	// videos (the owner, 14 November); 0 = off, negative = no daily limit.
 	SuggestedDaily int
@@ -492,11 +495,11 @@ func (s *Service) video(ctx context.Context, j queue.Job) (time.Time, error) {
 	}
 	// Read once: its later readings are refreshes (P2), not new-video reads
 	// (D-052). A stream about to start keeps its priority until it starts.
-	d := s.refreshIn(ci.tier, out.Published)
-	next := s.now().Add(d)
 	if out.LiveStatus == "upcoming" {
-		return next, nil
+		return s.now().Add(s.stretch(policy.VideoStats(ci.tier, age), ci.tier)), nil // whatever Refresh says: to see it start
 	}
+	d := s.refreshIn(ci.tier, ci.hot, out.Published)
+	next := s.now().Add(d)
 	if err := queue.Reprioritize(ctx, s.Pool, j, queue.P2); err != nil {
 		return time.Time{}, err
 	}

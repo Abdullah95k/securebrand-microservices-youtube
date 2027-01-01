@@ -191,6 +191,7 @@ jobs:
             --set networkPolicy.egress.fbDiscovery.enabled=true --set networkPolicy.egress.fbDiscovery.podLabels.app=fbs-api \
             --set scheduler.keywordList.secret=keyword-list \
             --set scheduler.removeFirstTexts=true --set worker.leaveOutFirstCommentCounts=true \
+            --set worker.refreshNew=1h --set worker.refreshMonth=24h \
             --set 'scheduler.pauseTasks={commenter graph,privacy audit}' > out/everything.yaml
           helm template yts deploy/helm/yts -n yts --set image.repository=registry.invalid/yts --set scheduler.replicas=0 > out/scheduler-paused.yaml
           # The relay: off in the production values (the pilot has no Kafka), there when switched on.
@@ -229,6 +230,11 @@ jobs:
             helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set "worker.lightCommentChecks=${v%:*}" |
               grep -q -- "-light-comment-checks=${v#*:}\$" || { echo "worker.lightCommentChecks=${v%:*} must mean ${v#*:}"; exit 1; }
           done
+          # How often tier A's videos are read for their numbers: less often only with the owner's word.
+          for f in production scheduler-paused; do
+            grep -q -- '-refresh-new=30m$' out/$f.yaml && grep -q -- '-refresh-month=6h$' out/$f.yaml || { echo "worker.refreshNew and refreshMonth must be 30m and 6h by default"; exit 1; }
+          done
+          grep -q -- '-refresh-new=1h$' out/everything.yaml && grep -q -- '-refresh-month=24h$' out/everything.yaml || { echo "worker.refreshNew and refreshMonth did not reach the worker"; exit 1; }
           # Database connections and raw uploads: as before by default.
           for f in production scheduler-paused; do
             grep -q -- '-raw-uploads=2$' out/$f.yaml || { echo "worker.rawUploads must be 2 by default"; exit 1; }
@@ -303,6 +309,9 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set worker.dbConnections=3
           refuses --set image.repository=registry.invalid/yts --set worker.rawUploads=0
           refuses --set image.repository=registry.invalid/yts --set worker.firstLoadDays=-1
+          refuses --set image.repository=registry.invalid/yts --set worker.refreshNew=2h
+          refuses --set image.repository=registry.invalid/yts --set worker.refreshNew=
+          refuses --set image.repository=registry.invalid/yts --set worker.refreshMonth=48h
           refuses --set image.repository=registry.invalid/yts --set discovery.checksPerDay=480
           refuses --set image.repository=registry.invalid/yts --set discovery.followPerDay=50
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.checksPerDay=20001

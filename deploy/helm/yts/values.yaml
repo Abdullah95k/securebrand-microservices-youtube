@@ -153,6 +153,13 @@ worker:
   # daily repeat go out as always. Off until the platform sets it (its
   # agreement of 1 January). Runbook §16.
   leaveOutFirstCommentCounts: false
+  # How often tier A's videos are read for their views, likes and comment
+  # count. refreshNew: under 2 days old, 30m or 1h. refreshMonth: 7 to 30 days
+  # old, 6h, 12h or 24h. Less often leaves numbers out, and a removed or
+  # renamed video is noticed later: the owner decides. Clients' channels and
+  # streams about to start stay as they are. Runbook §32.
+  refreshNew: 30m
+  refreshMonth: 6h
   # A video's views, likes and comment count from the page its comment check
   # opens anyway, instead of a request of their own (runbook §32):
   # "off"; "compare": only compared with the video's last reading and counted

@@ -156,3 +156,20 @@ func TestAnnouncement(t *testing.T) {
 		}
 	}
 }
+
+// How often tier A's videos are read for their numbers: never more often
+// than the plan says, and not much less often either.
+func TestRefreshIntervals(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{"": false, "-refresh-new=30m": false, "-refresh-new=1h": false, "-refresh-new=29m": true, "-refresh-new=3h": true,
+		"-refresh-month=6h": false, "-refresh-month=24h": false, "-refresh-month=5h": true, "-refresh-month=25h": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%s: started without a proxy list", args)
+		}
+		name, _, _ := strings.Cut(args, "=")
+		if got := name != "" && strings.Contains(err.Error(), name+" must be"); got != refused {
+			t.Errorf("%s: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}

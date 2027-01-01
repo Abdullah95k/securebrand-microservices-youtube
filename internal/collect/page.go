@@ -55,6 +55,7 @@ type storedVideo struct {
 	firstSeen     time.Time
 	channelKind   string
 	tier          policy.Tier
+	hot           bool       // a client watches the channel
 	refreshDue    *time.Time // when its waiting refresh is due; nil: none waits
 	noCount       bool       // no reading ever showed a comment count, and no comment of it is stored
 }
@@ -84,12 +85,18 @@ func (v storedVideo) written(page ytparse.WatchInfo) writer.Video {
 }
 
 // refreshIn is how long after a reading a video of that age is read again.
-func (s *Service) refreshIn(tier policy.Tier, published time.Time) time.Duration {
+// Refresh doesn't hold for the videos of a channel that a client watches
+// (hot).
+func (s *Service) refreshIn(tier policy.Tier, hot bool, published time.Time) time.Duration {
 	age := time.Duration(0)
 	if !published.IsZero() {
 		age = s.now().Sub(published)
 	}
-	return s.stretch(policy.VideoStats(tier, age), tier)
+	r := s.Refresh
+	if hot {
+		r = policy.Refresh{}
+	}
+	return s.stretch(r.VideoStats(tier, age), tier)
 }
 
 // Opened gets the watch page that a comment check has just opened
@@ -135,6 +142,7 @@ func (s *Service) loadStored(ctx context.Context, id string) (storedVideo, error
 	var tier string
 	err := s.Pool.QueryRow(ctx, `SELECT v.channel_id, v.kind, COALESCE(v.live_status, 'none'), COALESCE(v.comments_disabled, false),
 			v.published_at, v.published_precision_s, v.last_checked, v.category, v.first_seen, c.kind, c.tier, s.due_at,
+			EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = c.id),
 			v.comments_min IS NULL AND NOT EXISTS (SELECT 1 FROM comments m
 				WHERE m.parent_kind = 'video' AND m.parent_id = v.id AND m.deleted_at IS NULL)
 		FROM videos v JOIN channels c ON c.id = v.channel_id
@@ -142,7 +150,7 @@ func (s *Service) loadStored(ctx context.Context, id string) (storedVideo, error
 				AND (s.lease_until IS NULL OR s.lease_until < now())
 		WHERE v.id = $1`, id, queue.KindVideo, queue.P2).
 		Scan(&v.channelID, &v.kind, &v.live, &v.commentsOff, &v.published, &v.precision, &v.lastChecked, &v.category, &v.firstSeen,
-			&v.channelKind, &tier, &v.refreshDue, &v.noCount)
+			&v.channelKind, &tier, &v.refreshDue, &v.hot, &v.noCount)
 	v.tier = policy.Tier(tier)
 	return v, err
 }
@@ -212,7 +220,7 @@ func (s *Service) pageResult(v storedVideo, page ytparse.WatchInfo) string {
 	if v.published != nil {
 		published = *v.published
 	}
-	if s.now().Sub(*v.lastChecked) < s.refreshIn(v.tier, published)/10 {
+	if s.now().Sub(*v.lastChecked) < s.refreshIn(v.tier, v.hot, published)/10 {
 		return "just_read" // the same numbers again, a moment later
 	}
 	if noCount {
@@ -237,7 +245,7 @@ func (s *Service) takePage(ctx context.Context, v storedVideo, page ytparse.Watc
 	if v.channelKind == registry.Mention && !out.Relevant {
 		return true, nil // no longer about Iraq: its own refresh ends its checks
 	}
-	return true, queue.Postpone(ctx, s.Pool, queue.KindVideo, v.id, *v.refreshDue, s.now().Add(s.refreshIn(v.tier, out.Published)))
+	return true, queue.Postpone(ctx, s.Pool, queue.KindVideo, v.id, *v.refreshDue, s.now().Add(s.refreshIn(v.tier, v.hot, out.Published)))
 }
 
 // ScanDue gets the time of a video's next comment check (comments.Videos).

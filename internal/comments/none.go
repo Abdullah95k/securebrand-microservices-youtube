@@ -29,43 +29,46 @@ func (e *Engine) holds(ctx context.Context, v video) (held bool, err error) {
 	return held, err
 }
 
-// noneTrust guards against a page that shows its count in a new way: every
-// video would then look as if it had no comments. So one in noneProbe, and
-// the first after a start, is read all the same, and a comment found there
-// ends the shortcut for noneOff.
-type noneTrust struct {
+// trust guards a shortcut against a change on YouTube's side, such as a page
+// that shows its count in a new way: every video would then look as if it had
+// no comments. So one in trustProbe, and the first after a start, is read all
+// the same, and a comment found there ends the shortcut for trustOff.
+type trust struct {
 	mu  sync.Mutex
 	n   int
 	off time.Time // not believed before
 }
 
 const (
-	noneProbe = 20
-	noneOff   = 24 * time.Hour
+	trustProbe = 20
+	trustOff   = 24 * time.Hour
 )
 
-// believe says whether the next page without a count stands for a video
-// without comments.
-func (t *noneTrust) believe(now time.Time) bool {
+// believe says whether the shortcut is taken this time.
+func (t *trust) believe(now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if now.Before(t.off) {
 		return false
 	}
 	t.n++
-	return t.n%noneProbe != 1
+	return t.n%trustProbe != 1
 }
 
-// found takes how many comments a video had that was read all the same.
-func (t *noneTrust) found(e *Engine, n int) {
-	if n == 0 {
-		return
-	}
+// doubt ends the shortcut for trustOff from now, and says whether it was
+// still believed.
+func (t *trust) doubt(now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	now := e.now()
-	if !now.Before(t.off) && e.Log != nil {
-		e.Log.Warn("a video whose page shows no comment count has comments: older videos without a count are read in full again", "for", noneOff.String())
+	believed := !now.Before(t.off)
+	t.off, t.n = now.Add(trustOff), 0
+	return believed
+}
+
+// foundAfterAll takes how many comments a video had that was read although
+// its page showed no count.
+func (e *Engine) foundAfterAll(n int) {
+	if n > 0 && e.none.doubt(e.now()) && e.Log != nil {
+		e.Log.Warn("a video whose page shows no comment count has comments: older videos without a count are read in full again", "for", trustOff.String())
 	}
-	t.off, t.n = now.Add(noneOff), 0
 }

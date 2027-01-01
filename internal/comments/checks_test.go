@@ -86,7 +86,8 @@ func (c *checks) reset() map[string]string {
 	moved := map[string]string{}
 	for _, l := range strings.Split(b.String(), "\n") {
 		i := strings.LastIndex(l, " ")
-		if strings.HasPrefix(l, "#") || i < 0 || !strings.HasPrefix(l, c.of) {
+		if strings.HasPrefix(l, "#") || i < 0 || !strings.HasPrefix(l, c.of) ||
+			c.of == "yt_comment_" && (strings.HasPrefix(l, "yt_comment_first_page_") || strings.HasPrefix(l, "yt_comment_newest_link_")) { // firstpage_test.go
 			continue
 		}
 		var now, was float64
@@ -194,15 +195,15 @@ func TestCommentChecksWithoutAnExactCount(t *testing.T) {
 		c.check(append(append(reqs(count, rest), line(count, found)), more...)...)
 	}
 
-	c.show(nil, "") // no comments, so no count
-	run("first_none", "no", 2)
+	c.show(nil, "")            // no comments, so no count
+	run("first_none", "no", 2) // 1 from here on where the first answer holds every comment (firstHolds)
 	c.wantRow("0 -")
-	run("none", "no", 2)
+	run("none", "no", 1)
 	c.show(cs, "") // the first comment, before any count
 	run("none", "comments", 2, `yt_comment_check_new_total{age="7-30d",count="none",kind="comment",tier="B"} 1`)
 	c.wantRow("0 comments")
 	c.show(cs, "1")
-	run("changed", "no", 2, `yt_comment_count_late_total{age="7-30d",new="comments",next="changed",tier="B"} 1`)
+	run("changed", "no", 1, `yt_comment_count_late_total{age="7-30d",new="comments",next="changed",tier="B"} 1`)
 	c.wantRow("1 -")
 	c.show(cs, "") // the count is gone, the comment isn't
 	run("gone", "no", 2)
@@ -211,7 +212,7 @@ func TestCommentChecksWithoutAnExactCount(t *testing.T) {
 	run("rounded", "no", 2)
 	c.wantRow("none")
 	c.show(cs, "1")
-	run("unknown", "no", 2)
+	run("unknown", "no", 1)
 	c.wantRow("1 -")
 
 	// Once its only comment is deleted, a video without a count has none.
@@ -219,7 +220,7 @@ func TestCommentChecksWithoutAnExactCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.show(nil, "")
-	run("none", "no", 2)
+	run("none", "no", 1)
 
 	// Comments switched off: the check ends at the page by itself.
 	c.ch.Videos[0].CommentsOff = true
@@ -256,27 +257,27 @@ func TestCommentCountTurnsRoundedAfterALateReply(t *testing.T) {
 // new age label starts at 2 days, and a video without a date has its own.
 func TestTheOlderCheckCounterIsUnchanged(t *testing.T) {
 	c := newChecks(t, "A", time.Hour)
-	reqs := func(age, count string) []string {
+	reqs := func(age, count string, rest int) []string {
 		return []string{fmt.Sprintf(`yt_comment_check_requests_total{age=%q,count=%q,part="page",tier="A"} 1`, age, count),
-			fmt.Sprintf(`yt_comment_check_requests_total{age=%q,count=%q,part="rest",tier="A"} 2`, age, count)}
+			fmt.Sprintf(`yt_comment_check_requests_total{age=%q,count=%q,part="rest",tier="A"} %d`, age, count, rest)}
 	}
 	one := `yt_comment_check_new_total{age="0-2d",count="changed",kind="comment",tier="A"} 1`
 	c.show(nil, "")
-	c.check(append(reqs("0-2d", "first_none"), `yt_comment_checks_total{age="0-2d",count="first_none",new="no",tier="A"} 1`)...)
+	c.check(append(reqs("0-2d", "first_none", 2), `yt_comment_checks_total{age="0-2d",count="first_none",new="no",tier="A"} 1`)...)
 	cs := fakeComments(1)
 	c.show(cs, "1")
-	c.check(append(reqs("0-2d", "changed"), one, `yt_comment_checks_total{age="0-2d",count="changed",new="comments",tier="A"} 1`)...)
-	c.check(append(reqs("0-2d", "same"), `yt_comment_checks_total{age="0-2d",count="same",new="no",tier="A"} 1`,
+	c.check(append(reqs("0-2d", "changed", 1), one, `yt_comment_checks_total{age="0-2d",count="changed",new="comments",tier="A"} 1`)...)
+	c.check(append(reqs("0-2d", "same", 1), `yt_comment_checks_total{age="0-2d",count="same",new="no",tier="A"} 1`,
 		`yt_comment_count_checks_total{count="same",new="no"} 1`)...)
 	if _, err := c.pool.Exec(context.Background(), `UPDATE videos SET published_at = NULL, published_precision_s = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	c.check(append(reqs("no_date", "same"), `yt_comment_checks_total{age="no_date",count="same",new="no",tier="A"} 1`,
+	c.check(append(reqs("no_date", "same", 1), `yt_comment_checks_total{age="no_date",count="same",new="no",tier="A"} 1`,
 		`yt_comment_count_checks_total{count="same",new="no"} 1`)...)
 	if _, err := c.pool.Exec(context.Background(), `UPDATE videos SET published_at = now() - interval '4 days', published_precision_s = 0`); err != nil {
 		t.Fatal(err)
 	}
-	c.check(append(reqs("2-7d", "same"), `yt_comment_checks_total{age="2-7d",count="same",new="no",tier="A"} 1`)...)
+	c.check(append(reqs("2-7d", "same", 1), `yt_comment_checks_total{age="2-7d",count="same",new="no",tier="A"} 1`)...)
 }
 
 // eraser erases the video as soon as its page is read.

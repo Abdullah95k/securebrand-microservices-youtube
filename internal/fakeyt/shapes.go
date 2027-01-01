@@ -72,6 +72,9 @@ type FakeVideo struct {
 	LikesTxt    string           // the like button's text ("1.2K") in place of the exact number; "none": no number
 	CommentsOff bool             // the watch page has no comment section and no count
 	Partial     bool             // the watch page came without the video's owner and description
+	NewestLink  bool             // the watch page's comment panel carries the sort menu
+
+	order string // the comments' order, for the tokens of CommentsPage: NEWEST when empty
 }
 
 // FakeSuggestion is a video in a watch page's side list.
@@ -323,8 +326,12 @@ func Watch(c FakeChannel, v FakeVideo) M {
 	panels := A{}
 	if !v.CommentsOff {
 		contents = append(contents, M{"itemSectionRenderer": M{"sectionIdentifier": "comment-item-section", "contents": A{Token("COMMENTS_" + v.ID)}}})
+		title := M{"contextualInfo": M{"runs": A{M{"text": v.CommentsTxt}}}}
+		if v.NewestLink {
+			title["menu"] = sortMenu(v.ID)
+		}
 		panels = append(panels, M{"engagementPanelSectionListRenderer": M{"panelIdentifier": "engagement-panel-comments-section",
-			"header": M{"engagementPanelTitleHeaderRenderer": M{"contextualInfo": M{"runs": A{M{"text": v.CommentsTxt}}}}}}})
+			"header": M{"engagementPanelTitleHeaderRenderer": title}}})
 	}
 	return M{
 		"currentVideoEndpoint": M{"watchEndpoint": M{"videoId": v.ID}},
@@ -372,20 +379,44 @@ func Player(c FakeChannel, v FakeVideo) M {
 	}
 }
 
-// CommentsHeader answers the first comments token: header with the sort
-// menu, plus the first page in "top" order (which callers re-sort).
-func CommentsHeader(v FakeVideo) M {
-	return M{"onResponseReceivedEndpoints": A{M{"reloadContinuationItemsCommand": M{"continuationItems": A{M{"commentsHeaderRenderer": M{
+// CommentsHeader answers the first comments token, as YouTube does: the
+// header with the sort menu, and the first page in YouTube's own order, here
+// the oldest first (so never by chance newest first).
+func CommentsHeader(v FakeVideo, pageSize int) M {
+	body := CommentsPage(oldestFirst(v), 0, pageSize)
+	first := body["onResponseReceivedEndpoints"].(A)[0].(M)["appendContinuationItemsAction"].(M)
+	header := M{"continuationItems": A{M{"commentsHeaderRenderer": M{
 		"countText": M{"runs": A{M{"text": v.CommentsTxt}, M{"text": " Comments"}}},
-		"sortMenu": M{"sortFilterSubMenuRenderer": M{"subMenuItems": A{
-			M{"title": "Top comments", "serviceEndpoint": M{"continuationCommand": M{"token": "TOP_" + v.ID}}},
-			M{"title": "Newest first", "serviceEndpoint": M{"continuationCommand": M{"token": "NEWEST_" + v.ID + "_0"}}},
-		}}},
-	}}}}}}}
+		"sortMenu":  sortMenu(v.ID),
+	}}}}
+	return M{
+		"onResponseReceivedEndpoints": A{M{"reloadContinuationItemsCommand": header}, M{"reloadContinuationItemsCommand": first}},
+		"frameworkUpdates":            body["frameworkUpdates"],
+	}
+}
+
+func sortMenu(id string) M {
+	return M{"sortFilterSubMenuRenderer": M{"subMenuItems": A{
+		M{"title": "Top comments", "serviceEndpoint": M{"continuationCommand": M{"token": "TOP_" + id + "_0"}}},
+		M{"title": "Newest first", "serviceEndpoint": M{"continuationCommand": M{"token": "NEWEST_" + id + "_0"}}},
+	}}}
+}
+
+// oldestFirst is v with its comments the other way round and the pages that
+// follow under tokens of their own.
+func oldestFirst(v FakeVideo) FakeVideo {
+	v.Comments = slices.Clone(v.Comments)
+	slices.Reverse(v.Comments)
+	v.order = "TOP"
+	return v
 }
 
 // CommentsPage returns page n (newest first) of top-level comments.
 func CommentsPage(v FakeVideo, page, pageSize int) M {
+	order := v.order
+	if order == "" {
+		order = "NEWEST"
+	}
 	start, end := page*pageSize, (page+1)*pageSize
 	if end > len(v.Comments) {
 		end = len(v.Comments)
@@ -402,7 +433,7 @@ func CommentsPage(v FakeVideo, page, pageSize int) M {
 		mutations = append(mutations, commentMutations(cm, 0, len(cm.Replies))...)
 	}
 	if end < len(v.Comments) {
-		items = append(items, Token(fmt.Sprintf("NEWEST_%s_%d", v.ID, page+1)))
+		items = append(items, Token(fmt.Sprintf("%s_%s_%d", order, v.ID, page+1)))
 	}
 	return M{
 		"onResponseReceivedEndpoints": A{M{"appendContinuationItemsAction": M{"continuationItems": items}}},
@@ -555,14 +586,17 @@ func (s *Server) ServeChannels(chans []FakeChannel, tabPageSize, commentPageSize
 		if tok, _ := body["continuation"].(string); tok != "" {
 			parts := strings.Split(tok, "_")
 			switch parts[0] {
-			case "COMMENTS", "TOP":
+			case "COMMENTS":
 				if cv, ok := videos[parts[1]]; ok {
-					return 200, CommentsHeader(cv.v)
+					return 200, CommentsHeader(cv.v, commentPageSize)
 				}
-			case "NEWEST":
+			case "NEWEST", "TOP":
 				if cv, ok := videos[parts[1]]; ok && len(parts) == 3 {
 					var page int
 					fmt.Sscan(parts[2], &page)
+					if parts[0] == "TOP" {
+						cv.v = oldestFirst(cv.v)
+					}
 					return 200, CommentsPage(cv.v, page, commentPageSize)
 				}
 			case "REPLIES":

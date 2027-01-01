@@ -25,6 +25,7 @@ type WatchInfo struct {
 	DateText      string // "Oct 3, 2026" / "Streamed live on …"; kept as text (ParseDate reads it)
 	Chapters      []Chapter
 	CommentsToken string // opens the comment section
+	NewestToken   string // opens it newest first, where the page's comment panel has the sort menu
 	CommentCount  Count
 	LiveViewers   Count // "1,234 watching now" while live
 	// Suggested are the side list's videos that name their channel (the
@@ -75,11 +76,15 @@ func ParseWatch(data any) WatchInfo {
 	if h := jsonx.First(data, "commentsEntryPointHeaderRenderer"); h != nil {
 		w.CommentCount = ParseCount(jsonx.TextAt(h, "commentCount"))
 	}
-	if !w.CommentCount.OK {
-		for _, ep := range jsonx.FindMaps(data, "engagementPanelSectionListRenderer") {
-			if jsonx.String(ep, "panelIdentifier") == "engagement-panel-comments-section" {
-				w.CommentCount = ParseCount(jsonx.TextAt(jsonx.First(ep, "engagementPanelTitleHeaderRenderer"), "contextualInfo"))
-			}
+	for _, ep := range jsonx.FindMaps(data, "engagementPanelSectionListRenderer") {
+		if jsonx.String(ep, "panelIdentifier") != "engagement-panel-comments-section" {
+			continue
+		}
+		if !w.CommentCount.OK {
+			w.CommentCount = ParseCount(jsonx.TextAt(jsonx.First(ep, "engagementPanelTitleHeaderRenderer"), "contextualInfo"))
+		}
+		if w.NewestToken == "" {
+			w.NewestToken = newestFirstToken(ep)
 		}
 	}
 	return w

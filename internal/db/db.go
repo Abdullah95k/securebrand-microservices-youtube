@@ -57,12 +57,22 @@ func Size(s string) (int32, error) {
 	return int32(n), nil
 }
 
+// The platform's server ends a session that is idle for 120 seconds
+// (idle_session_timeout), and the next statement on it fails (57P05, seen on
+// 1 January). So a connection idle for idleTime is closed, at the latest
+// when the pool looks next (idleCheck), and one that is over idleTime and
+// still there is checked before use. The others aren't: each check is a
+// query (REQ-024).
+const (
+	idleTime  = 60 * time.Second
+	idleCheck = 30 * time.Second
+)
+
 // Config is the pool configuration for url, fit for PgBouncer in
 // transaction mode (REQ-023): statements are described and cached on the
 // client, never prepared on a server session (one transaction may run on
 // a different server session than the last); no startup parameters; at
-// most PoolSize connections; an idle connection is checked before use only
-// after 5 minutes (each check is a query, REQ-024).
+// most PoolSize connections; an idle connection is closed after idleTime.
 func Config(url string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -72,8 +82,9 @@ func Config(url string) (*pgxpool.Config, error) {
 	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
 	cfg.MaxConns = PoolSize
 	cfg.MinConns = 0
-	cfg.MaxConnIdleTime = 5 * time.Minute
-	cfg.ShouldPing = func(_ context.Context, p pgxpool.ShouldPingParams) bool { return p.IdleDuration > 5*time.Minute }
+	cfg.MaxConnIdleTime = idleTime
+	cfg.HealthCheckPeriod = idleCheck
+	cfg.ShouldPing = func(_ context.Context, p pgxpool.ShouldPingParams) bool { return p.IdleDuration > idleTime }
 	return cfg, nil
 }
 

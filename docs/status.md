@@ -26,8 +26,17 @@ The current state of the YouTube collector, for the owner and the master session
     notice of removed videos and the review over the API (off).
   - **Since about 14:00 on 1 January it runs `cd05de5`** (PR 166, with the owner's word of that day: "yes release the changes"): the
     repair of the scheduler, the plan that counts the jobs, and the settings for the raw uploads, all below. 30 jobs at once,
-    `scheduler.targetUse` 0.9, `worker.rawUploads` 4, lighter comment checks in tiers A, B and C. The first two plans, 14:11 and
-    15:12: room for 68,824 and 68,949 requests an hour, 63,266 and 63,817 asked for. So everything fits again, and no tier is stretched.
+    `scheduler.targetUse` 0.9, `worker.rawUploads` 4, lighter comment checks in tiers A, B and C. The master's figures of 17:00:
+    - **Everything fits again, and no tier is stretched:** the plans of 14:11, 15:12 and 16:15 had room for 68,824, 68,949 and 69,090
+      requests an hour, with 63,266, 63,817 and 64,171 asked for. If it grows on like that, following pauses by itself during the night.
+    - **No raw answer was dropped** in the first 3 hours (about 9,400 in the 24 hours before). The scheduler uses little memory and hasn't
+      restarted since 15:17. The first daily run of `keyword suggestions` with the new code is still to come.
+    - **Blocks:** 0.29 per 1,000 requests over 3 hours (the limit for 30 jobs is 0.5 over a day), with 85,550 requests in the last hour.
+    - **First loads cost less:** the channels of tier C followed on 29 December took 7,517 requests each in two days, those of 30 December
+      3,336 (the release came at 21:37 that day), those of 31 December 1,730 so far. Calculated: 2,500. Their two days end on 2 January.
+    - **One warning of the relay (57P05), harmless:** the server had ended a database connection that sat idle, just before yts used it. The
+      step ran again a minute later. Fixed (built): yts closes idle connections after 60 to 90 seconds (5 to 6 minutes
+      before); the server ends them after 120 (the master's set-up script).
   - **YouTube's database gets smaller (1 January).** It is the biggest on the server at about 45 GB; about 23 of these can go without
     losing anything collected.
     - **Delivered messages are kept 6 hours instead of 48 (the owner, D-209: "Yes, keep 6 hours"),** about 20 GB. The master lowers it

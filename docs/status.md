@@ -30,11 +30,15 @@ The current state of the YouTube collector, for the owner and the master session
     paused (`scheduler.pauseTasks`). Fixed (built): it keeps counts only. Measured with 400,000 synthetic videos: the same result
     with 310 to 520 MB instead of 1,072. Runbook §7.
   - **The plan counts the jobs at once, not only the IPs (1 January, built; the master's yes of 29 December; no migration, no schema
-    or contract change):** it takes the smaller of the two limits, by the requests that a busy job-hour really made in the last
-    day. So `scheduler.targetUse` may go back to 0.9: it is about the IPs alone. On 1 January at 08:21 the 30 jobs made about
-    86,400 requests an hour (the master's log), of the 93,300 that 70 IPs can make, with 1 blocked. So more jobs would bring
-    little. New metrics `yt_capacity_limit_per_hour` and `yt_capacity_recommended_jobs`; the supply is now the smaller
-    limit. Runbook §7. With it, two settings that change nothing until they are set:
+    or contract change):** it takes the smaller of the two limits, by the requests that a busy hour of each kind of job really
+    made in the last day. **The jobs are the limit now, not the 70 IPs (the master's figures, 1 January, 09:12):** in 24 hours they
+    made 72,685 requests an hour, 78% of the 93,333 that the IPs can make, and 29.7 of the 30 jobs were busy all the time (spare
+    time filled too). In the best hours it was about 86,000. So 36 jobs would bring about 14,000 an hour more, by calculation;
+    more IPs alone would bring nothing. 36 needs the owner's own yes, and comes up once the scheduler is stable. The schedule asks
+    for more than the plan allows since 05:02 on 1 January (67,725 against 65,333 at 09:05), so refreshes of tiers C and D
+    stretch a little and following pauses by itself. New metrics `yt_capacity_limit_per_hour` and
+    `yt_capacity_recommended_jobs`; the supply is now the smaller limit. Runbook §7. With it, two settings that change nothing
+    until they are set:
     - `worker.dbConnections` (4, up to 8), with metrics that say whether jobs wait for a database connection. Runbook §18.
     - `worker.rawUploads` (2, up to 16): raw answers uploaded at once. About 30,000 were dropped in 24 hours before 30 December,
       because the storage was slow (the master's count). Runbook §4.

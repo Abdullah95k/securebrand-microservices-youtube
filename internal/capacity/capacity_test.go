@@ -537,6 +537,20 @@ func TestPlanCountsTheJobsToo(t *testing.T) {
 	near(t, "the setting is for the IPs", plan(capacity.Options{TargetUse: 0.9}).SupplyPerHour, 360, 0.01)
 	announce("w1", 20, 1)
 	limits("20 jobs", plan(capacity.Options{}), 1800, ips, need)
+	// Each kind counts at its own pace: the comments asked for take 2 hours
+	// for 100 requests, so the same jobs make less of them. A kind that ran
+	// for under an hour counts at the pace of all together, 2,105 in 22.5.
+	announce("w1", 4, 1)
+	used("comments", 100, 2)
+	used("rss", 5, 0.5)
+	r = plan(capacity.Options{})
+	slow := r.DemandByKind["comments"]
+	pace := r.DemandPerHour / (slow/50 + r.DemandByKind["search"]/100 + (r.DemandPerHour-slow-r.DemandByKind["search"])/(2105/22.5))
+	near(t, "requests of a job-hour, by kind", r.PerJobHour, pace, 0.001)
+	limits("slow comments", r, 4*pace*0.9, 4*pace*0.9, int(math.Ceil(r.DemandPerHour/pace/0.9))+1)
+	if pace > 60 {
+		t.Errorf("%.1f requests a job-hour; want it near the comments' 50", pace)
+	}
 	// A second worker that doesn't say how many jobs it runs: IPs only.
 	announce("w2", 0, 0)
 	ips *= 2

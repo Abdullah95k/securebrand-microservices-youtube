@@ -372,11 +372,11 @@ do with what the schedule asks for. What it can do is the smaller of two limits:
   counted at 70% busy, which leaves 30% for retries, rests and the lowest-priority work (backfill, commenter enrichment, images).
   `scheduler.targetUse` sets that share ("How much of the IPs the plan may fill", below).
 - **What the jobs at once can do** (`worker.workers`, without those kept for pictures): a job reads one page after another, so more
-  IPs alone make no more requests. The plan takes the requests that an hour of a busy job made in the last day (the log's
-  `per_job_hour`) and counts 90% of the jobs' time. With less than 10 busy job-hours in the last day, or a worker of an older
-  release, it counts the IPs alone. `yt_capacity_limit_per_hour{by="ips"}` and `{by="jobs"}` show both limits,
-  `yt_capacity_recommended_jobs` the jobs at once that would make a stretch unnecessary. That number is advice only: more than 30
-  is the owner's word.
+  IPs alone make no more requests. The plan takes the requests that a busy hour of each kind of job made in the last day, for what
+  the schedule asks for (together the log's `per_job_hour`), and counts 90% of the jobs' time. With less than 10 busy job-hours
+  in the last day, or a worker of an older release, it counts the IPs alone. `yt_capacity_limit_per_hour{by="ips"}` and
+  `{by="jobs"}` show both limits, `yt_capacity_recommended_jobs` the jobs at once that would make a stretch unnecessary. That
+  number is advice only: more than 30 is the owner's word.
 - **What the schedule asks for,** from what each kind of job really cost in the last day. A job that comes back within the day
   counts as often as it runs, by its own last interval (since 22 December; before, each counted once a day, so the plan and
   its IP advice were too low). A job that hasn't run yet counts once, so on a new database the first hours' plans are low. It

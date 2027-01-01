@@ -40,7 +40,8 @@ func TestDatabaseMetrics(t *testing.T) {
 	if err := rec.Flush(ctx, pool, now); err != nil {
 		t.Fatal(err)
 	}
-	_ = capacity.Announce(ctx, pool, "w1", capacity.Worker{Proxies: 2, IntervalS: 4, At: now})
+	_ = capacity.Announce(ctx, pool, "w1", capacity.Worker{Proxies: 2, IntervalS: 4, Jobs: 3, PictureJobs: 1, At: now})
+	_, _ = pool.Exec(ctx, `INSERT INTO usage_hourly (hour, kind, jobs, requests, run_ms) VALUES (date_trunc('hour', $1::timestamptz, 'UTC'), 'rss', 1, 2000, 36000000)`, now)
 	if _, err := capacity.Plan(ctx, pool, now); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,10 @@ func TestDatabaseMetrics(t *testing.T) {
 		"yt_erasure_oldest_pending_seconds 3456",
 		`yt_erasure_outcomes{outcome="done"} 1`,
 		"yt_comments_complete_pct 80",
-		"yt_capacity_supply_per_hour 1072.34", // 2 IPs at 4 s + 0.7 s, 70% busy
+		`yt_capacity_limit_per_hour{by="ips"} 1072.34`, // 2 IPs at 4 s + 0.7 s, 70% busy
+		`yt_capacity_limit_per_hour{by="jobs"} 540`,    // 3 jobs at 200 a busy hour, 90% busy
+		"yt_capacity_supply_per_hour 540",
+		"yt_capacity_recommended_jobs ",
 		"yt_capacity_target_use 0.7",
 		"yt_capacity_pages_per_hour 0",
 		"yt_capacity_spare_debt_hours 0",
@@ -300,5 +304,60 @@ func TestQuarantineSurvivesRestartAndRelease(t *testing.T) {
 	save(pp)
 	if n, _ := monitor.RestoreQuarantine(ctx, pool, newPool()); n != 1 {
 		t.Errorf("restored %d; a was quarantined again after its release", n)
+	}
+}
+
+// Whether the worker waits for a database connection of its own.
+func TestDatabaseConnections(t *testing.T) {
+	ctx := context.Background()
+	cfg := dbtest.Empty(t)
+	cfg.MaxConns = 1
+	pool, err := db.OpenConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	show := func() string {
+		reg := metrics.New()
+		monitor.Database(reg, pool.Stat())
+		var b strings.Builder
+		_, _ = reg.WriteTo(&b)
+		return b.String()
+	}
+	waits := regexp.MustCompile(`(?m)^yt_db_waits_total (\S+)$`)
+	before := waits.FindStringSubmatch(show())
+	held, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := show()
+	for _, want := range []string{`yt_db_connections{state="in_use"} 1`, `yt_db_connections{state="idle"} 0`, "yt_db_connections_max 1"} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("metrics miss %q:\n%s", want, out)
+		}
+	}
+	done := make(chan error)
+	go func() { _, err := pool.Exec(ctx, `SELECT 1`); done <- err }()
+	time.Sleep(200 * time.Millisecond)
+	held.Release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	out = show()
+	after := waits.FindStringSubmatch(out)
+	if before == nil || after == nil {
+		t.Fatalf("no yt_db_waits_total:\n%s", out)
+	}
+	b, _ := strconv.ParseFloat(before[1], 64)
+	a, _ := strconv.ParseFloat(after[1], 64)
+	if a != b+1 {
+		t.Errorf("waits %v, then %v; want one more", b, a)
+	}
+	m := regexp.MustCompile(`(?m)^yt_db_wait_seconds_total (\S+)$`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no yt_db_wait_seconds_total:\n%s", out)
+	}
+	if v, _ := strconv.ParseFloat(m[1], 64); v < 0.1 {
+		t.Errorf("waited %v s; want about 0.2", v)
 	}
 }

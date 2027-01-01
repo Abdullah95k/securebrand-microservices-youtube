@@ -123,6 +123,21 @@ func TestAvatarWorkersBelowWorkers(t *testing.T) {
 	}
 }
 
+// With 0 uploads at once no raw answer would be stored; the worker doesn't
+// start.
+func TestRawUploads(t *testing.T) {
+	t.Setenv(EnvProxiesFile, t.TempDir()+"/none")
+	for args, refused := range map[string]bool{"": false, "-raw-uploads=1": false, "-raw-uploads=16": false, "-raw-uploads=0": true, "-raw-uploads=17": true} {
+		err := workerCmd(context.Background(), nil, slog.New(slog.DiscardHandler), strings.Fields(args))
+		if err == nil {
+			t.Fatalf("%q: started without a proxy list", args)
+		}
+		if got := strings.Contains(err.Error(), "-raw-uploads"); got != refused {
+			t.Errorf("%q: %v; refused %v, want %v", args, err, got, refused)
+		}
+	}
+}
+
 // The planner leaves refreshes out only when pages really stand for them:
 // not while they are off or only compared.
 func TestAnnouncement(t *testing.T) {
@@ -132,11 +147,11 @@ func TestAnnouncement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w := announcement(40, 2*time.Second, 45, pages, now)
+		w := announcement(40, 24, 1, 2*time.Second, 45, pages, now)
 		if w.PageNumbers != want {
 			t.Errorf("%s: announced %v, want %v", mode, w.PageNumbers, want)
 		}
-		if w.Proxies != 40 || w.IntervalS != 2 || w.BackfillDays != 45 || !w.At.Equal(now) {
+		if w.Proxies != 40 || w.IntervalS != 2 || w.BackfillDays != 45 || w.Jobs != 23 || w.PictureJobs != 1 || !w.At.Equal(now) {
 			t.Errorf("announced %+v", w)
 		}
 	}

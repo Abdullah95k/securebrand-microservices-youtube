@@ -1,14 +1,18 @@
 // Package capacity is the capacity planner (plan §6.6, §8.2): every hour it
-// compares what the proxy pool can do (supply) with what the schedule asks
+// compares what the collector can do (supply) with what the schedule asks
 // for (demand). When demand is higher, the refresh intervals of tiers C, D
 // and M are stretched (A and B never are, nor is new-upload detection), and
 // it reports the freshness debt per tier and how many IPs would close the
 // gap.
 //
-// Supply is what the IPs make at Options.TargetUse of their limit (the
-// plan's 70% by default), counting each answer's time on top of the gap
-// (usage.PerIPHour). The IPs it recommends are always counted at the plan's
-// 70% (usage.TargetUse), so that the setting never changes the advice.
+// Supply is the smaller of two: what the IPs make at Options.TargetUse of
+// their limit (the plan's 70% by default), counting each answer's time on
+// top of the gap (usage.PerIPHour), and what the jobs that run at once make
+// at JobUse of theirs, by the requests that a busy hour of each kind of job
+// made in the last day. A job reads one page after another, so more IPs
+// alone make no more requests. The IPs it recommends are always counted at
+// the plan's 70% (usage.TargetUse), so that the setting never changes the
+// advice.
 //
 // While comment checks' pages stand for videos' own readings
 // (worker.commentPageNumbers: on), a video's refresh runs only between two
@@ -58,6 +62,18 @@ var minRepeat = policy.LiveViewers(policy.A)
 // measured cost replaces the estimate in Cost.
 const minSample = 20
 
+// JobUse is the share of the jobs' time that the plan may fill. The rest is
+// for hours with more new uploads than others; refreshes wait then.
+const JobUse = 0.9
+
+// minJobHours is the busy job-hours of the last day from which what a job
+// makes is known. With less, the plan counts the IPs alone.
+const minJobHours = 10.0
+
+// minKindHours is the same for one kind of job. One with less counts at the
+// pace of all kinds together.
+const minKindHours = 1.0
+
 // Cost is the estimated YouTube requests per run of each job kind, used
 // until a kind has minSample finished jobs in the last day.
 var Cost = map[string]float64{
@@ -85,6 +101,10 @@ type Worker struct {
 	Proxies      int     `json:"proxies"`
 	IntervalS    float64 `json:"interval_s"`
 	BackfillDays int     `json:"backfill_days,omitempty"` // for "ytcollect report"
+	// Jobs is how many jobs run at once, those kept for commenters' pictures
+	// (PictureJobs) not among them; 0: a worker of before 1 January.
+	Jobs        int `json:"jobs,omitempty"`
+	PictureJobs int `json:"picture_jobs,omitempty"`
 	// PageNumbers: a comment check's page stands for the video's own reading,
 	// whose refresh then comes an interval later (collect.PagesOn).
 	PageNumbers bool      `json:"page_numbers,omitempty"`
@@ -124,8 +144,13 @@ type Options struct {
 // Report is one planner run.
 type Report struct {
 	At            time.Time `json:"at"`
-	SupplyPerHour float64   `json:"supply_per_hour"` // at TargetUse
+	SupplyPerHour float64   `json:"supply_per_hour"` // the smaller of the next two that are known
+	IPsPerHour    float64   `json:"ips_per_hour"`    // at TargetUse
+	JobsPerHour   float64   `json:"jobs_per_hour"`   // at JobUse; 0: not known yet
 	TargetUse     float64   `json:"target_use"`
+	// PerJobHour is the requests that an hour of a busy job makes on what the
+	// schedule asks for: each kind of job at its pace of the last day.
+	PerJobHour float64 `json:"per_job_hour,omitempty"`
 	// DemandPerHour is the work the schedule asks for without any stretch:
 	// FixedPerHour, which the stretch can't slow, plus StretchablePerHour.
 	DemandPerHour      float64 `json:"demand_per_hour"`
@@ -143,8 +168,11 @@ type Report struct {
 	DebtHours      map[string]float64 `json:"debt_hours"`       // overdue job-hours per tier, P4 work left out
 	SpareDebtHours float64            `json:"spare_debt_hours"` // overdue job-hours of P4 work (images, enrichment)
 	RecommendedIPs int                `json:"recommended_ips"`  // to do it all without a stretch, at usage.TargetUse
-	Workers        int                `json:"workers"`
-	Measured       map[string]float64 `json:"measured_cost,omitempty"` // requests per job, last day
+	// RecommendedJobs is the jobs at once (worker.workers, those for
+	// pictures included) for the same, at JobUse; 0: not known yet.
+	RecommendedJobs int                `json:"recommended_jobs,omitempty"`
+	Workers         int                `json:"workers"`
+	Measured        map[string]float64 `json:"measured_cost,omitempty"` // requests per job, last day
 }
 
 // PerIPHour is what one IP makes in an hour at a gap of intervalS seconds,
@@ -175,6 +203,8 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 		return r, err
 	}
 	var interval float64
+	var jobs, pictureJobs int
+	jobsKnown := true // every live worker says how many
 	pages := false
 	for rows.Next() {
 		var raw []byte
@@ -187,7 +217,10 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 			continue
 		}
 		r.Workers++
-		r.SupplyPerHour += float64(w.Proxies) * perIPHour(w.IntervalS, r.TargetUse)
+		r.IPsPerHour += float64(w.Proxies) * perIPHour(w.IntervalS, r.TargetUse)
+		jobs += w.Jobs
+		pictureJobs += w.PictureJobs
+		jobsKnown = jobsKnown && w.Jobs > 0
 		pages = pages || w.PageNumbers
 		interval = math.Max(interval, w.IntervalS)
 	}
@@ -197,18 +230,27 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 	for k, v := range Cost {
 		cost[k] = v
 	}
-	rows, err = q.Query(ctx, `SELECT kind, sum(requests)::float8, sum(jobs - failures)::bigint FROM usage_hourly
+	var made, hours float64      // requests and busy job-hours, pictures left out: jobs of their own make most of them
+	pace := map[string]float64{} // the same by kind: requests of a busy job-hour
+	rows, err = q.Query(ctx, `SELECT kind, sum(requests)::float8, sum(jobs - failures)::bigint, sum(run_ms)::float8 / 3600000 FROM usage_hourly
 		WHERE hour >= $1::timestamptz - interval '24 hours' GROUP BY kind`, now)
 	if err != nil {
 		return r, err
 	}
 	for rows.Next() {
 		var kind string
-		var requests float64
+		var requests, busy float64
 		var done int64
-		if err := rows.Scan(&kind, &requests, &done); err != nil {
+		if err := rows.Scan(&kind, &requests, &done, &busy); err != nil {
 			rows.Close()
 			return r, err
+		}
+		if kind != queue.KindMedia {
+			made += requests
+			hours += busy
+			if busy >= minKindHours && requests > 0 {
+				pace[kind] = requests / busy
+			}
 		}
 		if done >= minSample {
 			cost[kind] = requests / float64(done)
@@ -289,6 +331,28 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 		r.DemandByKind[queue.KindCandidate] = perHour
 	}
 	r.DemandPerHour = r.FixedPerHour + r.StretchablePerHour
+	// What the jobs can make of this demand. Work in spare time has another
+	// mix of kinds, slower or faster, so the pace of all the last day's
+	// requests together would be wrong for it.
+	r.SupplyPerHour = r.IPsPerHour
+	if hours >= minJobHours && made > 0 {
+		r.PerJobHour = made / hours
+		var need float64 // busy job-hours an hour
+		for kind, perHour := range r.DemandByKind {
+			p, ok := pace[kind]
+			if !ok {
+				p = made / hours
+			}
+			need += perHour / p
+		}
+		if need > 0 {
+			r.PerJobHour = r.DemandPerHour / need
+		}
+		if jobsKnown && jobs > 0 {
+			r.JobsPerHour = float64(jobs) * r.PerJobHour * JobUse
+			r.SupplyPerHour = math.Min(r.IPsPerHour, r.JobsPerHour)
+		}
+	}
 	// Freshness debt: how far behind the overdue jobs are, per tier. P4 work
 	// runs in spare time, so its backlog is reported apart; "-" is work of
 	// no listed channel (discovery, and videos of unlisted channels).
@@ -316,6 +380,9 @@ func PlanWith(ctx context.Context, q db.Querier, now time.Time, o Options) (Repo
 	r.Stretch = stretchFor(r.SupplyPerHour, r.FixedPerHour, r.StretchablePerHour, current, r.MinStretch)
 	if interval > 0 {
 		r.RecommendedIPs = int(math.Ceil(r.DemandPerHour / PerIPHour(interval)))
+	}
+	if r.JobsPerHour > 0 {
+		r.RecommendedJobs = int(math.Ceil(r.DemandPerHour/(r.PerJobHour*JobUse))) + pictureJobs
 	}
 	detail, _ := json.Marshal(r)
 	debt, _ := json.Marshal(r.DebtHours)
@@ -402,6 +469,6 @@ func (s *Stretcher) Value() float64 {
 }
 
 func (r Report) String() string {
-	return fmt.Sprintf("supply %.0f/h, demand %.0f/h (fixed %.0f, stretchable %.0f; spare-time work %.0f), stretch %.2f, recommended IPs %d, debt %v",
-		r.SupplyPerHour, r.DemandPerHour, r.FixedPerHour, r.StretchablePerHour, r.SpareTimePerHour, r.Stretch, r.RecommendedIPs, r.DebtHours)
+	return fmt.Sprintf("supply %.0f/h (IPs %.0f, jobs %.0f), demand %.0f/h (fixed %.0f, stretchable %.0f; spare-time work %.0f), stretch %.2f, recommended IPs %d, jobs %d, debt %v",
+		r.SupplyPerHour, r.IPsPerHour, r.JobsPerHour, r.DemandPerHour, r.FixedPerHour, r.StretchablePerHour, r.SpareTimePerHour, r.Stretch, r.RecommendedIPs, r.RecommendedJobs, r.DebtHours)
 }

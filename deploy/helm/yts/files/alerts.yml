@@ -72,7 +72,7 @@ groups:
         for: 1h
         annotations:
           runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#7-watching-it"
-          summary: "Overdue work has grown for 24 hours; capacity recommends {{ with query \"yt_capacity_recommended_ips\" }}{{ . | first | value }}{{ end }} IPs"
+          summary: "Overdue work has grown for 24 hours; capacity recommends {{ with query \"yt_capacity_recommended_ips\" }}{{ . | first | value }}{{ end }} IPs{{ with query \"yt_capacity_recommended_jobs\" }} and {{ . | first | value }} jobs at once{{ end }}"
       - alert: CommentCompletenessLow
         expr: yt_comments_complete_pct < 90
         for: 6h

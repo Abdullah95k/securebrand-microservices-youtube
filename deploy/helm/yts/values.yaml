@@ -105,6 +105,10 @@ worker:
   # Most jobs at once for one channel, each on a video, post or page of its
   # own; part of `workers`, not on top.
   channelJobs: 1
+  # Database connections the worker may open, 4 to 8. All services share the
+  # 50 of PgBouncer: more only when yt_db_waits_total shows that jobs wait
+  # for one (runbook §18).
+  dbConnections: 4
   # Most images (thumbnails, avatars, commenters' and posts' pictures) a
   # minute, over all proxy IPs together. 0: only each IP's own gap.
   imagesPerMinute: 60
@@ -122,6 +126,9 @@ worker:
   firstLoadDays: 0
   rawSample: "0.01"       # share of ordinary raw responses kept forever
   raw30d: true            # also write the rest under yts/30d/
+  # Raw responses uploaded at once, 1 to 16. More when yt_raw_objects_total
+  # counts dropped ones and the bucket can take more (runbook §4).
+  rawUploads: 2
   # Image kinds not downloaded for now (thumb, avatar, banner, author_avatar,
   # post_image):
   # their jobs stay queued and make no request until the kind is released.
@@ -264,7 +271,8 @@ scheduler:
   # The share of the IPs' limit (0.5 to 1) that the capacity planner may fill
   # before it refreshes tiers C, D and M less often. What it leaves is for
   # retries, rests and spare-time work. It changes no request's pace, and the
-  # IPs the planner recommends are always counted at 0.7. Runbook §7.
+  # IPs the planner recommends are always counted at 0.7. The plan counts the
+  # worker's jobs at once beside the IPs, and takes the smaller. Runbook §7.
   targetUse: 0.7
   # Facebook discovery (the owner, D-065): every 10 minutes the scheduler
   # sends the Facebook links found on listed channels' About panels and

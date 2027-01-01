@@ -16,6 +16,7 @@ package rawscrub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -170,15 +171,20 @@ func (s *Scrubber) Run(ctx context.Context) (Result, error) {
 func (s *Scrubber) readNew(ctx context.Context, budget int, start time.Time) (Result, error) {
 	var res Result
 	var st state
-	if _, err := db.GetSetting(ctx, s.Pool, settingKey, &st); err != nil {
+	var stored json.RawMessage // nil: nothing stored yet
+	if ok, err := db.GetSetting(ctx, s.Pool, settingKey, &stored); err != nil {
 		return res, err
+	} else if ok {
+		if err := json.Unmarshal(stored, &st); err != nil {
+			return res, err
+		}
 	}
 	open := s.now().UTC().AddDate(0, 0, -1).Format("2006/01/02")
 	cursor, after, closed := st.Cursor, st.Cursor, true
 	allRead := st.AllRead
 	save := func(err error) (Result, error) {
 		if now := (state{Cursor: cursor, AllRead: allRead}); now != st {
-			if serr := db.SetSetting(ctx, s.Pool, settingKey, now); serr != nil && err == nil {
+			if serr := s.store(ctx, stored, now); serr != nil && err == nil {
 				err = serr
 			}
 		}
@@ -219,6 +225,20 @@ func (s *Scrubber) readNew(ctx context.Context, budget int, start time.Time) (Re
 			return save(nil)
 		}
 	}
+}
+
+// store saves where the reading stands, unless it was changed since this run
+// began: someone had the reading start again (runbook §8, older files
+// copied in), and the old place would undo that.
+func (s *Scrubber) store(ctx context.Context, was json.RawMessage, now state) error {
+	raw, err := json.Marshal(now)
+	if err != nil {
+		return err
+	}
+	_, err = s.Pool.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value = $3::jsonb`,
+		settingKey, raw, []byte(was))
+	return err
 }
 
 // day is the UTC day in a key ("yts/keep/2026/12/20/…").

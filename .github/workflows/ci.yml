@@ -228,6 +228,11 @@ jobs:
             helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set "worker.lightCommentChecks=${v%:*}" |
               grep -q -- "-light-comment-checks=${v#*:}\$" || { echo "worker.lightCommentChecks=${v%:*} must mean ${v#*:}"; exit 1; }
           done
+          # Database connections and raw uploads: as before by default.
+          for f in production scheduler-paused; do
+            grep -q -- '-raw-uploads=2$' out/$f.yaml || { echo "worker.rawUploads must be 2 by default"; exit 1; }
+            test "$(grep -A1 'name: YT_DB_CONNECTIONS$' out/$f.yaml | grep -c 'value: "4"$')" = 1 || { echo "worker.dbConnections must be 4 by default, for the worker only"; exit 1; }
+          done
           # The owner, 30 December: cheaper first loads. Off by default.
           for f in production scheduler-paused; do
             for v in first-comments first-load-days; do
@@ -287,6 +292,9 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set 'worker.lightCommentChecks={A,X}'
           refuses --set image.repository=registry.invalid/yts --set worker.lightCommentChecks=true
           refuses --set image.repository=registry.invalid/yts --set worker.firstComments=20
+          refuses --set image.repository=registry.invalid/yts --set worker.dbConnections=9
+          refuses --set image.repository=registry.invalid/yts --set worker.dbConnections=3
+          refuses --set image.repository=registry.invalid/yts --set worker.rawUploads=0
           refuses --set image.repository=registry.invalid/yts --set worker.firstLoadDays=-1
           refuses --set image.repository=registry.invalid/yts --set discovery.checksPerDay=480
           refuses --set image.repository=registry.invalid/yts --set discovery.followPerDay=50

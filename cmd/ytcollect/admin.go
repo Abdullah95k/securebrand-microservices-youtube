@@ -448,10 +448,11 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 		{Name: "capacity", Every: time.Hour, Run: func() error {
 			r, err := capacity.PlanWith(ctx, pool, time.Now(), capacity.Options{MinStretch: *minStretch, TargetUse: *targetUse, ChecksPerDay: *checksPerDay})
 			if err == nil {
-				log.Info("capacity plan", "supply_per_hour", int(r.SupplyPerHour), "target_use", r.TargetUse, "demand_per_hour", int(r.DemandPerHour),
+				log.Info("capacity plan", "supply_per_hour", int(r.SupplyPerHour), "ips_per_hour", int(r.IPsPerHour), "jobs_per_hour", int(r.JobsPerHour),
+					"per_job_hour", int(r.PerJobHour), "target_use", r.TargetUse, "demand_per_hour", int(r.DemandPerHour),
 					"fixed_per_hour", int(r.FixedPerHour), "stretchable_per_hour", int(r.StretchablePerHour),
 					"pages_per_hour", int(r.PagesPerHour), "spare_time_per_hour", int(r.SpareTimePerHour), "spare_debt_hours", r.SpareDebtHours, "top_kinds", r.TopKinds(6),
-					"stretch", r.Stretch, "min_stretch", *minStretch, "recommended_ips", r.RecommendedIPs, "debt_hours", r.DebtHours)
+					"stretch", r.Stretch, "min_stretch", *minStretch, "recommended_ips", r.RecommendedIPs, "recommended_jobs", r.RecommendedJobs, "debt_hours", r.DebtHours)
 			}
 			return err
 		}},

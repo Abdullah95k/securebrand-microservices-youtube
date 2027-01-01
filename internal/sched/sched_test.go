@@ -1,9 +1,12 @@
 package sched_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,5 +159,24 @@ func TestPause(t *testing.T) {
 
 	if err := r.Pause([]string{"comenter graph"}); err == nil {
 		t.Error("an unknown task name is refused")
+	}
+}
+
+// A task that runs out of memory takes the scheduler down with it: the log
+// names each longer task before it runs, not the ones of every few minutes.
+func TestLongerTasksAreNamedFirst(t *testing.T) {
+	var log bytes.Buffer
+	r := &sched.Runner{Q: dbtest.New(t), Log: slog.New(slog.NewTextHandler(&log, nil)), Tasks: []*sched.Task{
+		{Name: "metrics", Every: time.Minute, Run: func() error { return nil }},
+		{Name: "archive", Every: 24 * time.Hour, Run: func() error {
+			if !strings.Contains(log.String(), "task=archive") {
+				t.Error("the task runs before the log names it")
+			}
+			return nil
+		}},
+	}}
+	r.Tick(context.Background())
+	if out := log.String(); !strings.Contains(out, "task=archive") || strings.Contains(out, "metrics") {
+		t.Errorf("log %q; want the daily task named, the metrics not", out)
 	}
 }

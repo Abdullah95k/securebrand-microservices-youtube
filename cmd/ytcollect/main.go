@@ -45,6 +45,9 @@ const (
 	// Object storage for media and the archive (media.Config). No file:
 	// both are off.
 	EnvStorageFile = "YT_STORAGE_FILE"
+	// How many database connections the process may open, 4 (the default)
+	// to 8 (the chart's worker.dbConnections).
+	EnvDBConnections = "YT_DB_CONNECTIONS"
 )
 
 const mainUsage = `ytcollect: SecureBrand YouTube collector
@@ -187,12 +190,20 @@ func mustDB(ctx context.Context, log *slog.Logger, role db.Role, wait time.Durat
 		log.Error("database settings", "err", err)
 		os.Exit(2)
 	}
+	cfg, err := db.Config(url)
+	if err == nil {
+		cfg.MaxConns, err = db.Size(os.Getenv(EnvDBConnections))
+	}
+	if err != nil {
+		log.Error("database settings", "err", err)
+		os.Exit(2)
+	}
 	var pool *pgxpool.Pool
 	err = db.WaitWhileFull(ctx, wait, log, "connecting", func(ctx context.Context) error {
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		var err error
-		pool, err = db.Open(cctx, url)
+		pool, err = db.OpenConfig(cctx, cfg.Copy())
 		return err
 	})
 	if err != nil {

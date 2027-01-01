@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **30 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **1 January 2027** (Iraq time).
 
 ## Where it stands
 
@@ -21,7 +21,33 @@ The current state of the YouTube collector, for the owner and the master session
     `discovery.ownerShare` 0.5, `discovery.followMinScore` 0.7) and tier A has the lighter checks
     (`worker.lightCommentChecks` `[A]`). Since about 18:55 it runs `ae33354` (the brake on following, below), with
     `discovery.followPerDay` 300 as the most a day. The master switches `api.commentCounts` and `api.videoLooks` off that evening
-    (D-171, below).
+    (D-171, below). Since about 04:20 on 30 December 30 jobs at once with `scheduler.targetUse` 0.7. **On 30 December, 21:37,
+    the master reported `569e8c1` as what runs:** the cheaper first loads (step 1; steps 2 and 3 by their values, below), the
+    notice of removed videos and the review over the API (off).
+  - **The scheduler ran out of memory from about 01:15 on 1 January and restarted about every 5 minutes (75 times until 08:22, the
+    master's log).** The daily task `keyword suggestions` held the words of all videos of a week in memory, and every new channel
+    brings about 627. Collecting went on: each start still ran the short and hourly tasks. Until the fix is live the task can be
+    paused (`scheduler.pauseTasks`). Fixed (built): it keeps counts only. Measured with 400,000 synthetic videos: the same result
+    with 310 to 520 MB instead of 1,072. Runbook §7.
+  - **The plan counts the jobs at once, not only the IPs (1 January, built; the master's yes of 29 December; no migration, no schema
+    or contract change):** it takes the smaller of the two limits, by the requests that a busy hour of each kind of job really
+    made in the last day. **The jobs are the limit now, not the 70 IPs (the master's figures, 1 January, 09:12):** in 24 hours they
+    made 72,685 requests an hour, 78% of the 93,333 that the IPs can make, and 29.7 of the 30 jobs were busy all the time (spare
+    time filled too). In the best hours it was about 86,000. So 36 jobs would bring about 14,000 an hour more, by calculation;
+    more IPs alone would bring nothing. 36 needs the owner's own yes, and comes up once the scheduler is stable. The schedule asks
+    for more than the plan allows since 05:02 on 1 January (67,725 against 65,333 at 09:05), so refreshes of tiers C and D
+    stretch a little and following pauses by itself. New metrics `yt_capacity_limit_per_hour` and
+    `yt_capacity_recommended_jobs`; the supply is now the smaller limit. Runbook §7. With it, two settings that change nothing
+    until they are set:
+    - `worker.dbConnections` (4, up to 8), with metrics that say whether jobs wait for a database connection. Runbook §18.
+    - `worker.rawUploads` (2, up to 16): raw answers uploaded at once. About 30,000 were dropped in 24 hours before 30 December,
+      because the storage was slow (the master's count). Runbook §4.
+  - **Raw answers go to Hetzner's storage since the night of 30 December (the owner's D-199; the master's report).** Erasures stay
+    on `record` until the older files are copied over and the collector has read those it has no record of. The steps are in
+    runbook §8; with this release a scrub run under way can't undo its fresh start.
+  - **GitHub's own checks are off (the owner's D-192: no paid minutes).** The last ran on 30 December. Until they are back, all
+    five run in yts's session before a change is offered: the tests on PostgreSQL 18 and through PgBouncer, the chart, the events,
+    the secret scan, and the image with its scan.
   - **The official API only finds and reviews channels (the owner, 29 December, 20:35, in the master's chat; D-171):** "use the
     official api for getting new channels and reviewing the channels only and the channels that are approved by the review stays in
     the list and then the posts gets collected using our standard method not api, this way we avoid any possible issue with google".
@@ -51,9 +77,10 @@ The current state of the YouTube collector, for the owner and the master session
     follows is by calculation, from the measured 46,300 requests an hour of 20 jobs and 51,250 of 24:
     - **The new IPs alone bring about a tenth more.** 24 jobs already make 96% of what 40 IPs can do. 70 IPs can make 93,333 an
       hour at 2 s each; 24 jobs fill about 60% of that, 30 about 75%, 36 about 90%. More than 24 is the owner's word (D-141).
-    - **Proposed steps,** a day each: the new list with 24 jobs, then 30, then 36, with `scheduler.targetUse` 0.55, 0.7 and 0.85. The
-      hourly plan counts IPs and not jobs, so at 0.9 it would plan for more than the jobs can do. Back a step at more than 1
-      blocked request in 1,000 in an hour, late jobs, a slowed pool or waiting database connections.
+    - **Proposed steps,** a day each: the new list with 24 jobs, then 30, then 36, with `scheduler.targetUse` 0.55, 0.7 and 0.85.
+      The hourly plan counts IPs and not jobs, so at 0.9 it would plan for more than the jobs can do (corrected on 1 January,
+      above). Back a step at more than 1 blocked request in 1,000 in an hour, late jobs, a slowed pool or waiting database
+      connections.
     - **Room for channels:** about 390, 950 and 1,500 more at 25 requests an hour each; the cost is counted again on 1 January.
     - **Asked of the master:** how busy the 4 database connections are, and the worker's CPU and memory at 24 jobs.
   - **Noticing when a channel removes many videos at once (D-168, the owner's wish through the master, 29 December):** everything
@@ -156,6 +183,13 @@ The current state of the YouTube collector, for the owner and the master session
         made 101,000 checks that found the count unchanged or no comments. Up to 88,900 of them would stop, about 7,700 requests
         an hour or 15% of all; tier B up to 17,000 of 23,900, about 1,400 an hour.
       - **What would come later:** 100 of tier A's 101,000 such checks and 38 of tier B's 23,900 found something new.
+      - **After three days: it works for tier A (the master's counts of the 24 hours to 1 January, 09:10).** 212,266 checks stopped
+        at the page, about 440,000 requests less by the 2.1 a check of December. New comments didn't fall: 35,165 and 8,899
+        replies, 24,491 and 6,841 before (the tier's channels are more now too). Of the 15,782 full checks under an unchanged
+        count, 16 found something new (0.1%; the limit was 3%). 95 blocked of 1,743,609 requests, nothing late.
+      - **Next, tier C instead of tier B:** B has 20 channels with 2 uploads a day left and 6 such checks a day. C has 636 channels
+        and 31,091, of which 103 found something (0.3%). Only its videos' first two days can stop, 3 checks of 4; after that
+        they are a day or a week apart and full anyway. That is at most about 38,000 requests a day (2%), by calculation.
     - **View counts (the master's last count, 29 December):** clearly lower than the one before in 0.75% of the pairs 15 to 45
       minutes apart and 0.09% of those further apart. As before; this is no longer counted.
   - **The first night of `41b97df` (the master's counts, 28 December, 08:12):** in 8 hours 407,618 requests (about 51,000 an hour),

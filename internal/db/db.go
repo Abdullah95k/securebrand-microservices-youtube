@@ -41,6 +41,22 @@ var Partitioned = []struct{ Table, Column string }{
 // connections shared by every service.
 const PoolSize = 4
 
+// MaxPoolSize is the most that Size allows.
+const MaxPoolSize = 8
+
+// Size reads how many connections a process may open, PoolSize to
+// MaxPoolSize ("": PoolSize).
+func Size(s string) (int32, error) {
+	if s = strings.TrimSpace(s); s == "" {
+		return PoolSize, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < PoolSize || n > MaxPoolSize {
+		return 0, fmt.Errorf("db: the number of connections must be %d to %d, not %q", PoolSize, MaxPoolSize, s)
+	}
+	return int32(n), nil
+}
+
 // Config is the pool configuration for url, fit for PgBouncer in
 // transaction mode (REQ-023): statements are described and cached on the
 // client, never prepared on a server session (one transaction may run on

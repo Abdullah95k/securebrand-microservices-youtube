@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **30 December 2026** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **1 January 2027** (Iraq time).
 
 ## Where it stands
 
@@ -21,7 +21,29 @@ The current state of the YouTube collector, for the owner and the master session
     `discovery.ownerShare` 0.5, `discovery.followMinScore` 0.7) and tier A has the lighter checks
     (`worker.lightCommentChecks` `[A]`). Since about 18:55 it runs `ae33354` (the brake on following, below), with
     `discovery.followPerDay` 300 as the most a day. The master switches `api.commentCounts` and `api.videoLooks` off that evening
-    (D-171, below).
+    (D-171, below). Since about 04:20 on 30 December 30 jobs at once with `scheduler.targetUse` 0.7. **On 30 December, 21:37,
+    the master reported `569e8c1` as what runs:** the cheaper first loads (step 1; steps 2 and 3 by their values, below), the
+    notice of removed videos and the review over the API (off).
+  - **The scheduler ran out of memory from about 01:15 on 1 January and restarted about every 5 minutes (75 times until 08:22, the
+    master's log).** The daily task `keyword suggestions` held the words of all videos of a week in memory, and every new channel
+    brings about 627. Collecting went on: each start still ran the short and hourly tasks. Until the fix is live the task can be
+    paused (`scheduler.pauseTasks`). Fixed (built): it keeps counts only. Measured with 400,000 synthetic videos: the same result
+    with 310 to 520 MB instead of 1,072. Runbook §7.
+  - **The plan counts the jobs at once, not only the IPs (1 January, built; the master's yes of 29 December; no migration, no schema
+    or contract change):** it takes the smaller of the two limits, by the requests that a busy job-hour really made in the last
+    day. So `scheduler.targetUse` may go back to 0.9: it is about the IPs alone. On 1 January at 08:21 the 30 jobs made about
+    86,400 requests an hour (the master's log), of the 93,300 that 70 IPs can make, with 1 blocked. So more jobs would bring
+    little. New metrics `yt_capacity_limit_per_hour` and `yt_capacity_recommended_jobs`; the supply is now the smaller
+    limit. Runbook §7. With it, two settings that change nothing until they are set:
+    - `worker.dbConnections` (4, up to 8), with metrics that say whether jobs wait for a database connection. Runbook §18.
+    - `worker.rawUploads` (2, up to 16): raw answers uploaded at once. About 30,000 were dropped in 24 hours before 30 December,
+      because the storage was slow (the master's count). Runbook §4.
+  - **Raw answers go to Hetzner's storage since the night of 30 December (the owner's D-199; the master's report).** Erasures stay
+    on `record` until the older files are copied over and the collector has read those it has no record of. The steps are in
+    runbook §8; with this release a scrub run under way can't undo its fresh start.
+  - **GitHub's own checks are off (the owner's D-192: no paid minutes).** The last ran on 30 December. Until they are back, all
+    five run in yts's session before a change is offered: the tests on PostgreSQL 18 and through PgBouncer, the chart, the events,
+    the secret scan, and the image with its scan.
   - **The official API only finds and reviews channels (the owner, 29 December, 20:35, in the master's chat; D-171):** "use the
     official api for getting new channels and reviewing the channels only and the channels that are approved by the review stays in
     the list and then the posts gets collected using our standard method not api, this way we avoid any possible issue with google".
@@ -51,9 +73,10 @@ The current state of the YouTube collector, for the owner and the master session
     follows is by calculation, from the measured 46,300 requests an hour of 20 jobs and 51,250 of 24:
     - **The new IPs alone bring about a tenth more.** 24 jobs already make 96% of what 40 IPs can do. 70 IPs can make 93,333 an
       hour at 2 s each; 24 jobs fill about 60% of that, 30 about 75%, 36 about 90%. More than 24 is the owner's word (D-141).
-    - **Proposed steps,** a day each: the new list with 24 jobs, then 30, then 36, with `scheduler.targetUse` 0.55, 0.7 and 0.85. The
-      hourly plan counts IPs and not jobs, so at 0.9 it would plan for more than the jobs can do. Back a step at more than 1
-      blocked request in 1,000 in an hour, late jobs, a slowed pool or waiting database connections.
+    - **Proposed steps,** a day each: the new list with 24 jobs, then 30, then 36, with `scheduler.targetUse` 0.55, 0.7 and 0.85.
+      The hourly plan counts IPs and not jobs, so at 0.9 it would plan for more than the jobs can do (corrected on 1 January,
+      above). Back a step at more than 1 blocked request in 1,000 in an hour, late jobs, a slowed pool or waiting database
+      connections.
     - **Room for channels:** about 390, 950 and 1,500 more at 25 requests an hour each; the cost is counted again on 1 January.
     - **Asked of the master:** how busy the 4 database connections are, and the worker's CPU and memory at 24 jobs.
   - **Noticing when a channel removes many videos at once (D-168, the owner's wish through the master, 29 December):** everything

@@ -146,6 +146,10 @@ func (r *Runner) Tick(ctx context.Context) {
 			return
 		}
 		started := r.now()
+		if t.Every >= Keep {
+			// A task that takes the process down with it leaves no other trace.
+			r.log().Info("scheduler task starts", "task", t.Name)
+		}
 		err := t.Run()
 		if ctx.Err() != nil {
 			return

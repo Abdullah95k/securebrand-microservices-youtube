@@ -191,6 +191,9 @@ it reads, gzipped, with the parser version. Images are left out: they are media.
 - Each answer's reference (`raw_ref`, such as `s3://BUCKET/yts/keep/2026/11/06/browse/….json.gz`) goes into `parse_failures`, and
   later into each event's provenance.
 - The traffic is about the same as the proxy traffic (`yt_raw_bytes_total` counts it).
+- When the bucket is slower than the worker, answers are dropped rather than holding up collection:
+  `yt_raw_objects_total{result="dropped"}` counts them. `worker.rawUploads` (2 by default, 1 to 16; `-raw-uploads`) is how many are
+  uploaded at once. Raise it when dropped ones keep coming and the bucket itself is not the slow part.
 
 1. Create a private bucket for raw responses, separate from the media bucket, and give it the 30-day rule above. Its key needs to
    write, read, list and delete objects under `yts/`: erasures rewrite the files naming an erased account (section 8).
@@ -362,12 +365,18 @@ What to look at (plan §8.13):
   player's date: near 0, the backfill can't tell where a channel's Shorts leave the window while the player is blocked.
 - `yt_erasure_oldest_pending_seconds` and `yt_suppression_violations`: must stay low and 0.
 
-**Refreshing less often when the IPs are full.** Every hour the scheduler's capacity planner compares what the IPs can do with what
-the schedule asks for:
+**Refreshing less often when the collector is full.** Every hour the scheduler's capacity planner compares what the collector can
+do with what the schedule asks for. What it can do is the smaller of two limits:
 
 - **What the IPs can do:** each IP makes a request every gap plus about 0.7 s for the answer: about 1,333 an hour at 2 s. That is
   counted at 70% busy, which leaves 30% for retries, rests and the lowest-priority work (backfill, commenter enrichment, images).
-  `scheduler.targetUse` sets that share, 90% in production ("How much of the IPs the plan may fill", below).
+  `scheduler.targetUse` sets that share ("How much of the IPs the plan may fill", below).
+- **What the jobs at once can do** (`worker.workers`, without those kept for pictures): a job reads one page after another, so more
+  IPs alone make no more requests. The plan takes the requests that an hour of a busy job made in the last day (the log's
+  `per_job_hour`) and counts 90% of the jobs' time. With less than 10 busy job-hours in the last day, or a worker of an older
+  release, it counts the IPs alone. `yt_capacity_limit_per_hour{by="ips"}` and `{by="jobs"}` show both limits,
+  `yt_capacity_recommended_jobs` the jobs at once that would make a stretch unnecessary. That number is advice only: more than 30
+  is the owner's word.
 - **What the schedule asks for,** from what each kind of job really cost in the last day. A job that comes back within the day
   counts as often as it runs, by its own last interval (since 22 December; before, each counted once a day, so the plan and
   its IP advice were too low). A job that hasn't run yet counts once, so on a new database the first hours' plans are low. It
@@ -385,6 +394,18 @@ the schedule asks for:
   checks, and videos of channels not on the list.
 
 A worker that shuts down marks itself stopped, so the pod that replaces it isn't counted twice.
+
+**When the scheduler keeps restarting.** Look at why it was stopped. `OOMKilled` means out of memory: the last
+`scheduler task starts` line in its log before the stop names the task (since the release of 1 January). Pause that task by its
+name until it is fixed; everything else goes on:
+
+```yaml
+scheduler:
+  pauseTasks: ["keyword suggestions"]
+```
+
+On 1 January it was this task: it held the words of a week's videos in memory, several hundred thousand while new channels are
+loaded. Now it keeps counts only, so the pause can end with that release.
 
 **The scheduler's tasks after a restart.** The scheduler runs its tasks one after another. Each task that runs an hour or more
 apart (the capacity plan, the archive, the privacy audit, the commenter graph, the tiers and the rest) keeps its last run in
@@ -652,6 +673,29 @@ under `yts/keep/` once and records, by keyed hash, the accounts it names (tables
 erasure finds the files already read through those tables and rewrites them in its first pass; files not read yet are rewritten by
 the task when it reads them. The first runs after an upgrade read the files kept so far, 1,000 every 10 minutes. The log line
 `raw files scrubbed` gives counts only (read, rewritten, deleted, unreadable).
+
+**After a move to another bucket (the owner's D-199: the raw answers go to Hetzner's storage).** The task reads the files in the
+order of their names, which start with the date, and remembers the last one. Older files copied in afterwards lie behind that
+point and would never be read, so an erasure would miss them. Before `relay.erasure.mode` goes to `apply`:
+
+1. Copy everything under `yts/keep/` to the new bucket under the same names, and compare the two counts.
+2. Let the task start again from the first file (only with the release of 1 January or a later one: before, a run under way at that
+   moment undid it). It reads the files it has no record of, 1,000 every 10 minutes:
+
+```sql
+UPDATE settings SET value = '{"cursor": ""}', updated_at = now() WHERE key = 'raw_scrub';
+```
+
+3. Wait until this shows a time. It is empty until every file has been read:
+
+```sql
+SELECT value->>'all_read' AS all_read FROM settings WHERE key = 'raw_scrub';
+```
+
+4. The files left in the old bucket are out of an erasure's reach. Until the owner has decided that they may be deleted, and they
+   are, erasures stay on `record`.
+
+A rule that deletes old files in the new bucket may cover only `yts/30d/`, never `yts/keep/`.
 
 The relay's mode (chart value `relay.erasure.mode`) decides what a request does:
 
@@ -1087,9 +1131,9 @@ next round deletes them.
 On the platform, PostgreSQL is reached only through PgBouncer in transaction mode, with 50 connections shared by every service
 (REQ-023, REQ-024). yts is built for that:
 
-- **Connections:** each process opens at most 4. It sends no startup parameters and prepares no statements on the server, and no
-  setting outlives a transaction. One-at-a-time work uses a lease row (the relay) or a lock that ends with its transaction (the
-  migrations, new partitions), never a session lock.
+- **Connections:** each process opens at most 4 (the worker 4 to 8, `worker.dbConnections`, below). It sends no startup parameters
+  and prepares no statements on the server, and no setting outlives a transaction. One-at-a-time work uses a lease row (the relay)
+  or a lock that ends with its transaction (the migrations, new partitions), never a session lock.
 - **When the database is full** (no free connection: PostgreSQL's "too many connections", or PgBouncer's `query_wait_timeout`,
   "server login has been failing" or "no more connections allowed"), yts waits and tries again, logging each wait ("the database
   has no free connection; waiting"): the migrations for up to 45 minutes (`migrate.waitForSlot` in the chart; give `helm upgrade` a
@@ -1099,6 +1143,21 @@ On the platform, PostgreSQL is reached only through PgBouncer in transaction mod
   doesn't touch it. The worker, the relay and the webhooks look for work less often while they find none, from every second up
   to every 30 seconds, and at once again when work turns up. An idle process touches PostgreSQL about once every few seconds at
   most, so PgBouncer can give its server connection back.
+
+**Does the worker need more than 4?** Its metrics say whether jobs wait for one of its own connections. Look at a full hour:
+
+- how many jobs wait, on average: `rate(yt_db_wait_seconds_total[1h])` (0.5 means that half a job always waits; of 30 jobs, that
+  is under 2%);
+- how often none was free: `rate(yt_db_waits_total[1h]) / rate(yt_db_uses_total[1h])`;
+- now: `yt_db_connections{state="in_use"}` of `yt_db_connections_max`.
+
+Raise it only when more than 1 job waits on average over an hour, one step at a time (5, then 6, up to 8), and only when PgBouncer
+has room among its 50: each step is one more for all services together. The worker restarts.
+
+```yaml
+worker:
+  dbConnections: 5
+```
 
 If the database is full for longer than the wait, the migrate Job fails and the deploy stops; run it again once there is room.
 

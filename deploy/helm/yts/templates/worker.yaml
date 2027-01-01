@@ -21,6 +21,12 @@
 {{- if not (has $pages (list "off" "compare" "on")) -}}
 {{- fail (printf "worker.commentPageNumbers must be off, compare or on, not %q" $pages) -}}
 {{- end }}
+{{- if or (lt (int .Values.worker.dbConnections) 4) (gt (int .Values.worker.dbConnections) 8) -}}
+{{- fail "worker.dbConnections must be 4 to 8: all services share 50 connections" -}}
+{{- end -}}
+{{- if or (lt (int .Values.worker.rawUploads) 1) (gt (int .Values.worker.rawUploads) 16) -}}
+{{- fail "worker.rawUploads must be 1 to 16" -}}
+{{- end -}}
 {{- $first := int .Values.worker.firstComments -}}
 {{- if and (ne $first 0) (lt $first 60) -}}
 {{- fail (printf "worker.firstComments must be 0 or at least 60, not %d" $first) -}}
@@ -118,6 +124,7 @@ spec:
             - -first-comments={{ int .Values.worker.firstComments }}
             - -first-load-days={{ int .Values.worker.firstLoadDays }}
             - -raw-sample={{ .Values.worker.rawSample }}
+            - -raw-uploads={{ int .Values.worker.rawUploads }}
             - -raw-30d={{ .Values.worker.raw30d }}
             {{- with .Values.worker.mediaHold }}
             - -media-hold={{ join "," . }}
@@ -130,6 +137,8 @@ spec:
             {{- include "yts.env" . | nindent 12 }}
             - name: YT_PROXIES_FILE
               value: /etc/yts-proxies/{{ .Values.secrets.proxies.key }}
+            - name: YT_DB_CONNECTIONS
+              value: {{ int .Values.worker.dbConnections | quote }}
             - name: GOMEMLIMIT
               value: {{ .Values.worker.goMemLimit | quote }}
           ports:

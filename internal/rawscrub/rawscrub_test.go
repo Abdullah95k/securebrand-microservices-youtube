@@ -265,3 +265,61 @@ func TestAccount(t *testing.T) {
 		t.Errorf("%d files indexed; want 1", n)
 	}
 }
+
+// listing calls hook before every listing of the bucket.
+type listing struct {
+	rawscrub.Store
+	hook func()
+}
+
+func (l listing) List(ctx context.Context, prefix, after string, limit int) ([]string, error) {
+	l.hook()
+	return l.Store.List(ctx, prefix, after, limit)
+}
+
+// Older files copied in from another bucket lie behind the place the
+// reading has reached. The runbook (§8) has it start again: it reads what it
+// hasn't read, and a run under way at that moment doesn't undo it.
+func TestReadingStartsAgain(t *testing.T) {
+	f := setup(t)
+	const copied = "yts/keep/2026/12/10/next/090000-hhhh.json.gz"
+	state := func() (cursor string, allRead bool) {
+		t.Helper()
+		var st struct{ Cursor string }
+		if _, err := db.GetSetting(f.ctx, f.s.Pool, "raw_scrub", &st); err != nil {
+			t.Fatal(err)
+		}
+		at, err := rawscrub.AllRead(f.ctx, f.s.Pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Cursor, !at.IsZero()
+	}
+	restart := func() {
+		t.Helper()
+		if _, err := f.s.Pool.Exec(f.ctx, `UPDATE settings SET value = '{"cursor": ""}', updated_at = now() WHERE key = 'raw_scrub'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.put(video, videoPage)
+	f.run(100, rawscrub.Result{Read: 1})
+	f.put(copied, commentPage)
+	f.run(100, rawscrub.Result{}) // behind the cursor: never seen
+
+	// Started again while a run that finds a newer file is under way.
+	f.put(other, otherPage)
+	f.put(junk, otherPage)
+	f.s.Store = listing{Store: f.store, hook: restart}
+	f.run(100, rawscrub.Result{Read: 2})
+	f.s.Store = f.store
+	if cursor, all := state(); cursor != "" || all {
+		t.Fatalf("after the run under way: cursor %q, all read %v; want the fresh start kept", cursor, all)
+	}
+	f.run(100, rawscrub.Result{Read: 1}) // the copied one; the others are on record
+	if cursor, all := state(); cursor != junk || !all {
+		t.Errorf("cursor %q, all read %v; want %s, and every file read", cursor, all, junk)
+	}
+	if n := f.count(`SELECT count(*) FROM raw_files WHERE key = '` + copied + `'`); n != 1 {
+		t.Error("the copied file isn't on record")
+	}
+}

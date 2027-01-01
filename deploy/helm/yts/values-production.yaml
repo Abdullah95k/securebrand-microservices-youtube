@@ -48,9 +48,9 @@ worker:
   # Phase 0 (E1): every page type clean down to 1 s per IP except the
   # player, which is asked sparingly; 2 s leaves a margin.
   interval: 2s
-  # 30 jobs at once for the 44 IPs (D-060, 13 November): one job reads one
-  # page after another, so 10 jobs would make at most about 30,000-36,000
-  # requests an hour, below what 44 IPs give (about 41,000 at 70% busy).
+  # 30 jobs at once (D-060, 13 November). One job reads one page after
+  # another, about 2,100 to 2,900 requests an hour (measured on 28 December
+  # and 1 January). An IP makes at most about 1,333.
   workers: 30
   # Commenters' pictures run beside the video work, not after it (the
   # owner, 25 December), at 60 images a minute over all IPs (the owner, the

@@ -211,7 +211,9 @@ The memory limits proposed for the shared server are in `yts-gaps.md`, Plans.
   - **Proxies and blocks:** `yt_pool_speed`, `yt_pool_blocked_requests_total`, `yt_proxy_blocks_total`, `yt_proxies_quarantined`,
     `yt_proxies_cooling`;
   - **Parser drift:** `yt_fill_rate` against `yt_fill_rate_baseline`, `yt_parse_failures_24h`, `yt_canary_channels_ok`;
-  - **Capacity:** `yt_capacity_supply_per_hour`, `yt_capacity_demand_per_hour`, `yt_freshness_debt_hours`;
+  - **Capacity:** `yt_capacity_supply_per_hour`, `yt_capacity_limit_per_hour`, `yt_capacity_demand_per_hour`,
+    `yt_freshness_debt_hours`;
+  - **The worker's database connections:** `yt_db_connections`, `yt_db_waits_total`, `yt_db_wait_seconds_total`;
   - **API quota:** `yt_api_quota_used_units`.
 - **Logs:** structured (Go `slog`), with IDs, counts and reasons. Never proxy URLs, keys, comment text or author names. `ytprobe`
   writes hashed channel and video IDs in its detection records.

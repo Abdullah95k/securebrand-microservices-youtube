@@ -53,13 +53,6 @@ type Term struct {
 	Score      float64 `json:"score"`
 }
 
-// item is one video or post's text, for mining.
-type item struct {
-	relevant bool
-	recent   bool // within 24 hours
-	tokens   map[string]string
-}
-
 var stop = map[string]bool{}
 
 func init() {
@@ -96,7 +89,10 @@ func tokens(text string, tags []string) map[string]string {
 	return out
 }
 
-// Mine scores candidate terms from the last 7 days of videos and posts.
+// Mine scores candidate terms from the last 7 days of videos and posts. It
+// counts item by item and keeps only the counts: a week can hold several
+// hundred thousand videos when new channels are loaded (1 January: their
+// words, all held at once, took the scheduler over its memory limit).
 func Mine(ctx context.Context, pool *pgxpool.Pool, now time.Time) ([]Term, error) {
 	rows, err := pool.Query(ctx, `SELECT relevant, first_seen >= $2::timestamptz, COALESCE(title, ''), COALESCE(tags, '{}')
 		FROM videos WHERE first_seen >= $1
@@ -106,39 +102,30 @@ func Mine(ctx context.Context, pool *pgxpool.Pool, now time.Time) ([]Term, error
 	if err != nil {
 		return nil, err
 	}
-	var items []item
-	for rows.Next() {
-		var it item
-		var text string
-		var tags []string
-		if err := rows.Scan(&it.relevant, &it.recent, &text, &tags); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		it.tokens = tokens(text, tags)
-		items = append(items, it)
-	}
-	rows.Close()
-	known, err := knownTerms(ctx, pool)
-	if err != nil {
-		return nil, err
-	}
+	defer rows.Close()
 	type acc struct {
 		spelling              string
-		rel, all, last24, old int
+		rel, all, last24, old int32
 	}
 	by := map[string]*acc{}
-	for _, it := range items {
-		for n, raw := range it.tokens {
+	for rows.Next() {
+		var relevant, recent bool // recent: within 24 hours
+		var text string
+		var tags []string
+		if err := rows.Scan(&relevant, &recent, &text, &tags); err != nil {
+			return nil, err
+		}
+		for n, raw := range tokens(text, tags) {
 			a := by[n]
 			if a == nil {
-				a = &acc{spelling: raw}
-				by[n] = a
+				// Copies: a piece of the title would keep all of it in memory.
+				a = &acc{spelling: strings.Clone(raw)}
+				by[strings.Clone(n)] = a
 			}
 			a.all++
-			if it.relevant {
+			if relevant {
 				a.rel++
-				if it.recent {
+				if recent {
 					a.last24++
 				} else {
 					a.old++
@@ -146,12 +133,19 @@ func Mine(ctx context.Context, pool *pgxpool.Pool, now time.Time) ([]Term, error
 			}
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	known, err := knownTerms(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
 	var out []Term
 	for n, a := range by {
 		if known[strings.TrimPrefix(n, "#")] || a.rel < MinSupport && a.last24 < TrendMin {
 			continue
 		}
-		t := Term{Term: a.spelling, Normalized: n, Relevant: a.rel, All: a.all, Last24: a.last24}
+		t := Term{Term: a.spelling, Normalized: n, Relevant: int(a.rel), All: int(a.all), Last24: int(a.last24)}
 		t.Precision = float64(a.rel) / float64(a.all)
 		if t.Precision < MinPrecision {
 			continue

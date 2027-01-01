@@ -484,3 +484,61 @@ func TestPlanTargetUse(t *testing.T) {
 	}
 	near(t, "over the limit", r.Stretch, capacity.MaxStretch, 0.001)
 }
+
+// More IPs alone make no more requests: the plan also counts what the jobs
+// that run at once make, by the last day, and takes the smaller.
+func TestPlanCountsTheJobsToo(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	ips := 2 * 3600 / 4.7 * 0.7 // 1,072
+	announce := func(name string, jobs, pictures int) {
+		t.Helper()
+		if err := capacity.Announce(ctx, f.pool, name, capacity.Worker{Proxies: 2, IntervalS: 4, Jobs: jobs, PictureJobs: pictures, At: f.at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// used adds busy hours of the last day: requests made and hours run.
+	used := func(kind string, requests, hours float64) {
+		t.Helper()
+		f.exec(fmt.Sprintf(`INSERT INTO usage_hourly (hour, kind, jobs, failures, requests, bytes, blocks, run_ms)
+			VALUES (date_trunc('hour', now() - interval '2 hours', 'UTC'), '%s', 1, 0, %f, 0, 0, %f)`, kind, requests, hours*3.6e6))
+	}
+	limits := func(what string, r capacity.Report, jobs, supply float64, recommended int) {
+		t.Helper()
+		near(t, what+": by IPs", r.IPsPerHour, ips, 0.01)
+		near(t, what+": by jobs", r.JobsPerHour, jobs, 0.01)
+		near(t, what+": supply", r.SupplyPerHour, supply, 0.01)
+		if r.RecommendedJobs != recommended {
+			t.Errorf("%s: %d jobs recommended; want %d", what, r.RecommendedJobs, recommended)
+		}
+	}
+	plan := func(o capacity.Options) capacity.Report {
+		f.setStretch(1) // each plan on its own
+		return f.plan(o)
+	}
+	limits("nothing measured", f.first, 0, ips, 0)
+	announce("w1", 4, 1)
+	used("search", 900, 9) // pictures don't count, so this is under 10 hours
+	used("media", 50000, 10)
+	limits("under 10 hours measured", plan(capacity.Options{}), 0, ips, 0)
+	used("video", 1100, 11) // 2,000 requests in 20 job-hours: 100 an hour
+	r := plan(capacity.Options{})
+	near(t, "requests of a job-hour", r.PerJobHour, 100, 0.01)
+	// 4 jobs make 400, at 90% of their time 360. The 1,200 asked for need
+	// 13.4 jobs, and the one for pictures.
+	need := int(math.Ceil(r.DemandPerHour/90)) + 1
+	limits("4 jobs", r, 360, 360, need)
+	if need != 15 || r.Stretch != 1.5 {
+		t.Errorf("%d jobs needed, stretch %v; want 15, and refreshes slowed", need, r.Stretch)
+	}
+	if r.RecommendedIPs != f.first.RecommendedIPs {
+		t.Errorf("recommended IPs %d; want %d as before", r.RecommendedIPs, f.first.RecommendedIPs)
+	}
+	near(t, "the setting is for the IPs", plan(capacity.Options{TargetUse: 0.9}).SupplyPerHour, 360, 0.01)
+	announce("w1", 20, 1)
+	limits("20 jobs", plan(capacity.Options{}), 1800, ips, need)
+	// A second worker that doesn't say how many jobs it runs: IPs only.
+	announce("w2", 0, 0)
+	ips *= 2
+	limits("one doesn't say", plan(capacity.Options{}), 0, ips, 0)
+}

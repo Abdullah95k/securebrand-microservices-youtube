@@ -3,6 +3,7 @@ package suggest_test
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -135,5 +136,49 @@ func TestSuggestionsAndPrecision(t *testing.T) {
 	}
 	if !found {
 		t.Error("baghdad precision missing")
+	}
+}
+
+// A week can hold several hundred thousand videos: the mining keeps counts,
+// never the videos' words (1 January: the scheduler ran out of memory).
+func TestMiningKeepsOnlyCounts(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO videos (id, channel_id, kind, title, tags, relevant, first_seen)
+		SELECT 'fakeMEM' || i, $1, 'video', 'several fakeword' || i % 50 || ' words that every title here repeats',
+			ARRAY(SELECT 'faketag number ' || w FROM generate_series(1, 20) w), true, now() - interval '2 days'
+		FROM generate_series(1, 20000) i`, core); err != nil {
+		t.Fatal(err)
+	}
+	live := func() uint64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before, most := live(), uint64(0)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			most = max(most, live())
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	terms, err := suggest.Mine(ctx, pool, time.Now())
+	close(stop)
+	<-stopped
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(terms) < 70 || terms[0].Relevant != 20000 {
+		t.Fatalf("%d terms, the first %+v; want the 50 words and 20 tags, and more", len(terms), terms[0])
+	}
+	if grown := (int64(most) - int64(before)) >> 20; grown > 12 {
+		t.Errorf("mining 20,000 videos held %d MB; want the counts alone", grown)
 	}
 }

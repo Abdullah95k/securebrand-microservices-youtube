@@ -155,3 +155,13 @@ func TestWaitWhileFull(t *testing.T) {
 		t.Errorf("full for good: err %v after %d calls and %v; must give up after the wait", err, calls, time.Since(start))
 	}
 }
+
+// The worker may have up to 8 connections; nothing else is accepted.
+func TestSize(t *testing.T) {
+	for in, want := range map[string]int32{"": 4, " ": 4, "4": 4, "6": 6, "8\n": 8, "3": 0, "9": 0, "0": 0, "-4": 0, "many": 0, "4.5": 0} {
+		got, err := db.Size(in)
+		if got != want || (err == nil) != (want > 0) {
+			t.Errorf("%q: %d, %v; want %d", in, got, err, want)
+		}
+	}
+}

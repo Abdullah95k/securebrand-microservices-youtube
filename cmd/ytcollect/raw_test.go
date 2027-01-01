@@ -18,7 +18,7 @@ func TestOpenRawStore(t *testing.T) {
 	k, _ := privacy.NewKeyer([]byte("test-secret-0123456789abcdef-0123456789"))
 	sup := privacy.NewSuppressor(k)
 	t.Setenv(EnvRawStorageFile, filepath.Join(dir, "missing.json"))
-	if s, _, err := openRawStore(quietLog, 0.01, false, nil, sup); err != nil || s != nil {
+	if s, _, err := openRawStore(quietLog, 0.01, 2, false, nil, sup); err != nil || s != nil {
 		t.Fatalf("no settings file: store %v, err %v; want off", s, err)
 	}
 	objects := filepath.Join(dir, "objects")
@@ -27,7 +27,7 @@ func TestOpenRawStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(EnvRawStorageFile, settings)
-	s, objects2, err := openRawStore(quietLog, 1, false, nil, sup)
+	s, objects2, err := openRawStore(quietLog, 1, 2, false, nil, sup)
 	if err != nil || s == nil {
 		t.Fatalf("store %v, err %v", s, err)
 	}
@@ -46,7 +46,7 @@ func TestOpenRawStore(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`{"type": "s3", "endpoint": "http://example.com", "region": "x", "bucket": "b"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := openRawStore(quietLog, 0.01, false, nil, sup); err == nil {
+	if _, _, err := openRawStore(quietLog, 0.01, 2, false, nil, sup); err == nil {
 		t.Error("bad settings must stop the worker")
 	}
 }

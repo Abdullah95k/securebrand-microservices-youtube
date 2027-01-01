@@ -100,6 +100,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	firstLoadDays := fs.Int("first-load-days", 0, "of a new channel's past videos, those older than this many days are read in spare time (not tiers A and B, nor clients' channels); 0: all at once")
 	backfillDays := fs.Int("backfill-days", 365, "how many days of each channel's past uploads the backfill reads (the pilot starts with 7)")
 	rawSample := fs.Float64("raw-sample", 0.01, "share of ordinary raw responses kept forever under yts/keep/ (failures always are)")
+	rawUploads := fs.Int("raw-uploads", 2, "how many raw responses are uploaded at once (1 to 16); more when yt_raw_objects_total counts dropped ones and the bucket has room")
 	raw30d := fs.Bool("raw-30d", true, "also write every other raw response under yts/30d/ (the bucket may expire them after 30 days)")
 	rankCandidates := fs.Bool("rank-candidates", false, "a candidate check lists nothing: the channels it accepts wait in one ranking, and the scheduler follows the best (scheduler -follow-per-day)")
 	apiUnits := fs.Int("api-units-per-day", apiunits.DefaultPerDay, "most units a day of the official API for everything but searches, which Google counts apart (Google's allowance: 10,000)")
@@ -156,6 +157,9 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	if *apiReview != "off" && *apiReview != "compare" {
 		return fmt.Errorf("-api-channel-review must be off or compare, not %q", *apiReview)
 	}
+	if *rawUploads < 1 || *rawUploads > 16 {
+		return fmt.Errorf("-raw-uploads must be between 1 and 16, not %d", *rawUploads)
+	}
 	if *apiCounts != "off" && *apiCounts != "compare" {
 		return fmt.Errorf("-api-comment-counts must be off or compare, not %q", *apiCounts)
 	}
@@ -190,7 +194,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		return fmt.Errorf("-raw-sample must be between 0 and 1, not %v", *rawSample)
 	}
 	reg := metrics.New()
-	raw, rawObjects, err := openRawStore(log, *rawSample, !*raw30d, monitor.Raw(reg), sup)
+	raw, rawObjects, err := openRawStore(log, *rawSample, *rawUploads, !*raw30d, monitor.Raw(reg), sup)
 	if err != nil {
 		return err
 	}
@@ -327,7 +331,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	host, _ := os.Hostname()
 	owner := fmt.Sprintf("%s/%d", host, os.Getpid())
 	announce := func() capacity.Worker {
-		return announcement(len(proxies), *interval, *backfillDays, pages, time.Now())
+		return announcement(len(proxies), *workers, *avatarWorkers, *interval, *backfillDays, pages, time.Now())
 	}
 
 	// At shutdown the planner stops counting this worker at once, so the
@@ -400,6 +404,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 				} else if len(released) > 0 {
 					log.Info("proxy IPs released from quarantine", "ips", released)
 				}
+				monitor.Database(reg, pool.Stat())
 				st := pp.Stats()
 				if st.ImageStops > imageStops {
 					imageStops = st.ImageStops
@@ -438,7 +443,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 // openRawStore opens the raw bucket from YT_RAW_STORAGE_FILE; nil (off)
 // when there is no settings file. It returns the bucket too. Responses
 // naming an account erased under D-098 are stored rewritten (sup).
-func openRawStore(log *slog.Logger, sample float64, skipExpiring bool, onResult func(class, result string, n int),
+func openRawStore(log *slog.Logger, sample float64, uploads int, skipExpiring bool, onResult func(class, result string, n int),
 	sup *privacy.Suppressor) (*rawstore.Store, media.Store, error) {
 	path := pathFromEnv(EnvRawStorageFile, DefaultRawStorageFile)
 	objects, err := media.Load(path)
@@ -456,8 +461,8 @@ func openRawStore(log *slog.Logger, sample float64, skipExpiring bool, onResult 
 	case media.FileStore:
 		base += o.Prefix
 	}
-	log.Info("raw responses kept", "bucket", base, "sample", sample, "expiring_rest", !skipExpiring)
-	return rawstore.New(objects, rawstore.Options{Sample: sample, SkipExpiring: skipExpiring, RefBase: base,
+	log.Info("raw responses kept", "bucket", base, "sample", sample, "uploads", uploads, "expiring_rest", !skipExpiring)
+	return rawstore.New(objects, rawstore.Options{Sample: sample, Workers: uploads, SkipExpiring: skipExpiring, RefBase: base,
 		ParserVersion: ytparse.Version, Log: log, OnResult: onResult,
 		Erased: func(id string) string { return rawscrub.Replacement(sup, id) }, Erasing: sup.Erasing}), objects, nil
 }
@@ -552,8 +557,9 @@ func serveOps(ctx context.Context, addr string, reg *metrics.Registry, health *o
 }
 
 // announcement is what the worker tells the capacity planner about itself.
-func announcement(proxies int, interval time.Duration, backfillDays int, pages collect.PageNumbers, now time.Time) capacity.Worker {
+func announcement(proxies, workers, avatarWorkers int, interval time.Duration, backfillDays int, pages collect.PageNumbers, now time.Time) capacity.Worker {
 	return capacity.Worker{Proxies: proxies, IntervalS: interval.Seconds(), BackfillDays: backfillDays,
+		Jobs: workers - avatarWorkers, PictureJobs: avatarWorkers,
 		PageNumbers: pages == collect.PagesOn, At: now}
 }
 

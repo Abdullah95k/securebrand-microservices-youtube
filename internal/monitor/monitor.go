@@ -226,16 +226,31 @@ func DB(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry, now time
 			SpareDebt   float64 `json:"spare_debt_hours"`
 			TargetUse   float64 `json:"target_use"`
 			Pages       float64 `json:"pages_per_hour"`
+			IPs         float64 `json:"ips_per_hour"`
+			Jobs        float64 `json:"jobs_per_hour"`
+			MoreJobs    int     `json:"recommended_jobs"`
 		}
 		if json.Unmarshal(detail, &parts) == nil {
 			reg.Set("yt_capacity_fixed_per_hour", "Requests per hour of work the stretch can't slow.", nil, parts.Fixed)
 			reg.Set("yt_capacity_stretchable_per_hour", "Requests per hour of refreshes the stretch can slow, without any stretch.", nil, parts.Stretchable)
 			reg.Set("yt_capacity_spare_time_per_hour", "Requests per hour of lowest-priority work (images, enrichment), done in spare time.", nil, parts.SpareTime)
 			reg.Set("yt_capacity_spare_debt_hours", "Overdue job-hours of lowest-priority work (images, enrichment).", nil, parts.SpareDebt)
-			reg.Set("yt_capacity_target_use", "The share of the proxies' limit that yt_capacity_supply_per_hour counts (scheduler -target-use).", nil, parts.TargetUse)
+			reg.Set("yt_capacity_target_use", "The share of the proxies' limit that the plan may fill (scheduler -target-use).", nil, parts.TargetUse)
+			reg.Reset("yt_capacity_limit_per_hour")
+			reg.Reset("yt_capacity_recommended_jobs")
+			limit := func(by string, v float64) {
+				if v > 0 {
+					reg.Set("yt_capacity_limit_per_hour", "Requests per hour that the proxies (at yt_capacity_target_use of their limit) and the jobs running at once (at 90% of their time) can do; the smaller one is the supply.", map[string]string{"by": by}, v)
+				}
+			}
+			limit("ips", parts.IPs)
+			limit("jobs", parts.Jobs)
+			if parts.MoreJobs > 0 {
+				reg.Set("yt_capacity_recommended_jobs", "Jobs at once (worker -workers) that would close the gap, each at most 90% busy.", nil, float64(parts.MoreJobs))
+			}
 			reg.Set("yt_capacity_pages_per_hour", "Requests per hour that comment checks' pages save the videos' own refreshes; not in the demand.", nil, parts.Pages)
 		}
-		reg.Set("yt_capacity_supply_per_hour", "Requests per hour the proxies can do, at yt_capacity_target_use of their limit.", nil, supply)
+		reg.Set("yt_capacity_supply_per_hour", "Requests per hour the collector can do: the smaller of yt_capacity_limit_per_hour.", nil, supply)
 		reg.Set("yt_capacity_demand_per_hour", "Requests per hour the schedule asks for, without any stretch.", nil, demand)
 		reg.Set("yt_capacity_stretch", "Interval stretch for tiers C, D and M (1 = none).", nil, float64(stretch))
 		if ips != nil {
@@ -294,6 +309,18 @@ func setFromQuery(ctx context.Context, pool *pgxpool.Pool, reg *metrics.Registry
 		reg.Set(g.name, g.help, nil, 0)
 	}
 	return rows.Err()
+}
+
+// Database exports how the process uses its database connections: whether
+// it waits for one of its own (worker.dbConnections).
+func Database(reg *metrics.Registry, st *pgxpool.Stat) {
+	for state, n := range map[string]int32{"in_use": st.AcquiredConns(), "idle": st.IdleConns()} {
+		reg.Set("yt_db_connections", "The worker's database connections, by state.", map[string]string{"state": state}, float64(n))
+	}
+	reg.Set("yt_db_connections_max", "The most database connections the worker may open.", nil, float64(st.MaxConns()))
+	reg.Set("yt_db_uses_total", "Times a database connection was taken.", nil, float64(st.AcquireCount()))
+	reg.Set("yt_db_waits_total", "Times none was free and the work waited for one.", nil, float64(st.EmptyAcquireCount()))
+	reg.Set("yt_db_wait_seconds_total", "Seconds of work spent waiting for a free one.", nil, st.EmptyAcquireWaitTime().Seconds())
 }
 
 // Pool exports a worker's proxy pool and saves proxy health (opaque IDs

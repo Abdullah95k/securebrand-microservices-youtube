@@ -11,8 +11,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 )
 
 // TestSignMatchesAWSExample checks the signer against the "GET object"
@@ -184,5 +187,45 @@ func TestList(t *testing.T) {
 	got, err = s.List(ctx, "yts/keep/", "yts/keep/2026/12/20/browse/b.json.gz", 1)
 	if err != nil || strings.Join(got, ",") != "yts/keep/2026/12/20/next/a.json.gz" {
 		t.Errorf("S3 list %v %v", got, err)
+	}
+}
+
+// While the storage is off, jobs wait without getting closer to their
+// failure limit. What the storage has against one object still counts.
+func TestAStorageThatIsOffIsNotTheJobsFault(t *testing.T) {
+	var code atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if code.Load() == 0 { // the connection is cut without an answer
+			c, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = c.Close()
+			return
+		}
+		w.WriteHeader(int(code.Load()))
+	}))
+	s := &S3Store{Endpoint: srv.URL, Bucket: "b", Region: "r", AccessKey: "a", SecretKey: "s", HTTP: srv.Client()}
+	ctx := context.Background()
+	calls := map[string]func() error{
+		"PUT":    func() error { return s.Put(ctx, "k", "image/jpeg", []byte("x")) },
+		"GET":    func() error { _, err := s.Get(ctx, "k"); return err },
+		"DELETE": func() error { return s.Delete(ctx, "k") },
+		"LIST":   func() error { _, err := s.List(ctx, "", "", 10); return err },
+	}
+	for c, want := range map[int64]bool{0: true, 400: false, 403: true, 411: false, 429: true, 500: true, 502: true, 503: true} {
+		code.Store(c)
+		for m, call := range calls {
+			if err := call(); err == nil || worker.Systemic(err) != want {
+				t.Errorf("%s, HTTP %d (0: cut): %v; want it to be the storage's fault: %v", m, c, err, want)
+			}
+		}
+	}
+	srv.Close()
+	for m, call := range calls {
+		if err := call(); err == nil || !worker.Systemic(err) {
+			t.Errorf("%s, nobody listens: %v", m, err)
+		}
 	}
 }

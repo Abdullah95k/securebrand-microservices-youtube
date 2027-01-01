@@ -11,9 +11,14 @@ import (
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/proxypool"
 )
 
+// ErrUnavailable marks the failure of something that jobs need beside YouTube
+// and the database, such as the object storage while it is off. It says
+// nothing about the job's own item.
+var ErrUnavailable = errors.New("unavailable")
+
 // Systemic reports whether err says nothing about the item itself: a block,
 // a pool with no free or working IP, temporary platform errors, a timeout,
-// or a database that can't be reached. Such failures still delay the job
+// an object storage that is off, or a database that can't be reached. Such failures still delay the job
 // (backoff), but never count towards its failure limit, so an outage can't
 // kill every job (REQ-010 fix 3).
 func Systemic(err error) bool {
@@ -24,6 +29,7 @@ func Systemic(err error) bool {
 		proxypool.ErrParked, proxypool.ErrNoProxy, proxypool.ErrProxyFailures, proxypool.ErrTransient, proxypool.ErrImagesStopped,
 		innertube.ErrBlocked, innertube.ErrConsent,
 		context.DeadlineExceeded, context.Canceled,
+		ErrUnavailable,
 	} {
 		if errors.Is(err, e) {
 			return true

@@ -142,6 +142,10 @@ chmod 600 /etc/securebrand-youtube/youtube_api_key
 Thumbnails, avatars, banners and the archive (history older than 12 months) need storage. Without a settings file, both are off
 and everything else works.
 
+**While the object storage is off or refuses everything** (no answer, a cut connection, HTTP 5xx, 429 or 403), pictures wait and are
+tried again after 2, 4, 8 minutes and so on, up to 6 hours. Since January 2027 none of these failures counts towards a job's limit
+(5 for pictures), so none is given up. Videos, comments and everything else go on. Nothing needs doing once it is back.
+
 **Option A: object storage** (recommended: Hetzner Object Storage or DigitalOcean Spaces). Create a private bucket and an access key
 pair in the provider's console. Then:
 
@@ -1673,8 +1677,29 @@ WHERE v.kind = 'video' AND v.hour >= now() - interval '42 hours' ORDER BY v.hour
 `refreshes` is what `on` saves. Compare the same hours of two days, as the refreshes of a day's videos come in waves. Pages that a
 first reading of comments or a full re-read opens count as `taken` too, but mostly replace no refresh that was due.
 
-The capacity plan's `video` line doesn't fall by itself: it counts each video's refresh by its interval, whether a comment check
-replaces it or not, so it asks for more exits than needed until yts's session adapts it to the share measured here.
+The capacity plan counts a video's refreshes as they really come: none where a comment check's page stands for them.
+
+**Reading tier A's videos less often (`worker.refreshNew`, `worker.refreshMonth`; the owner decides).** Comment checks run every hour
+on a tier A video under 2 days old, and once a day on one of 7 to 30 days, and their page is a reading too. So about half of the
+readings of the new ones, and 3 of 4 of the older ones, are requests of their own:
+
+| Value | Videos of tier A | Today | May be | Saves a day, calculated (1 January) |
+|---|---|---|---|---|
+| `worker.refreshNew` | under 2 days old | `30m` | `1h` | 168,000 requests |
+| `worker.refreshMonth` | 7 to 30 days old | `6h` | `12h` or `24h` | 181,000 or 271,600 requests |
+
+That is of 1.96 million requests a day. **What it costs:** numbers between two readings are not there any more. Had the values in
+between been guessed from the readings left, views would have been off by 0.02% for half of them and 0.44% for 1 in 20 with
+`refreshMonth: 24h`, and by 0.13% and 7.3% (67 views) with `refreshNew: 1h` (counted on the day before). A removed video or a changed
+title is noticed that much later: up to a day instead of 6 hours at 7 to 30 days, and up to an hour instead of half an hour when
+new. The same holds for a category or an exact date that is read again because it was missing.
+
+**It never holds for** the channels that clients watch (§31), a stream about to start, or any other tier or age. The defaults are
+today's readings.
+
+**To switch:** set the value and deploy. Each video takes the new interval at its next reading, so the saving is complete after one old
+interval, and going back takes one new interval. It shows in the `refreshes` of the query above. With `worker.commentPageNumbers` off
+or in `compare` it saves the same share of the videos' own readings, but each reading left is a request of its own.
 
 ## 33. Videos that are about Iraq only by their tags
 
@@ -1825,6 +1850,25 @@ worker's last start.
 `unknown` for the first month. The counters start again at 0 when the worker restarts, and name no channel or video. The counts
 themselves are in `comment_counts`, one row per video (0 when the page showed none), which no event carries.
 `yt_comment_count_checks_total` (§31) goes on as before.
+
+**Short lists are asked for once.** YouTube's first answer to a comment list brings its header and a first page in YouTube's own
+order. yts then asked for the same list again, newest first. Where the first answer already holds every comment, it doesn't any more:
+there is no further page, and its comments with their replies are as many as YouTube shows (or none, and no number is shown). About
+88% of the videos have 20 comments or fewer. It holds for checks, first readings, full re-reads and community posts. Nothing is left
+out: the same comments are stored, in one request less.
+
+One such list in 20, and the first after a start, is asked for twice all the same. Should newest first then show a comment that is
+over 10 minutes old and wasn't in the first answer, every list is read twice again for a day, with a warning in the log.
+
+```
+sum by (type, result) (increase(yt_comment_first_page_total[24h]))
+```
+
+`all`: asked for once. `checked`: asked for twice, nothing was missing. `missed`: something was; should be 0, tell yts's session if it
+isn't. `more`: there are further pages. `count`: YouTube shows another number than the first answer holds. `type` is `video` or `post`.
+
+`yt_comment_newest_link_total` only counts, for a later saving: whether the video's own page already carries the link to the newest
+comments (`on_page="yes"`), which would make the list's first answer unnecessary on longer lists too.
 
 ## 35. One ranking of the channels discovery finds
 

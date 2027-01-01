@@ -23,6 +23,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/worker"
 )
 
 // ErrNotFound: no such object.
@@ -211,9 +213,19 @@ func (s *S3Store) do(ctx context.Context, method, key, contentType string, body 
 		if errors.As(err, &ue) {
 			err = ue.Err // the URL holds no secret, but keep errors short
 		}
-		return nil, fmt.Errorf("media: S3 %s: %w", method, err)
+		return nil, fmt.Errorf("media: S3 %s: %w: %w", method, worker.ErrUnavailable, err)
 	}
 	return resp, nil
+}
+
+// httpError is a refusal by the storage. With a server error, "slow down" or
+// "forbidden" it refuses every object alike, so that a job must not pay for
+// it (worker.Systemic).
+func httpError(method string, code int) error {
+	if code >= 500 || code == http.StatusTooManyRequests || code == http.StatusForbidden {
+		return fmt.Errorf("media: S3 %s: %w: HTTP %d", method, worker.ErrUnavailable, code)
+	}
+	return fmt.Errorf("media: S3 %s: HTTP %d", method, code)
 }
 
 // Put uploads an object.
@@ -225,7 +237,7 @@ func (s *S3Store) Put(ctx context.Context, key, contentType string, data []byte)
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("media: S3 PUT: HTTP %d", resp.StatusCode)
+		return httpError("PUT", resp.StatusCode)
 	}
 	return nil
 }
@@ -241,7 +253,7 @@ func (s *S3Store) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, ErrNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("media: S3 GET: HTTP %d", resp.StatusCode)
+		return nil, httpError("GET", resp.StatusCode)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<30))
 }
@@ -254,7 +266,7 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("media: S3 DELETE: HTTP %d", resp.StatusCode)
+		return httpError("DELETE", resp.StatusCode)
 	}
 	return nil
 }
@@ -296,12 +308,12 @@ func (s *S3Store) List(ctx context.Context, prefix, after string, max int) ([]st
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, fmt.Errorf("media: S3 LIST: %w", err)
+		return nil, fmt.Errorf("media: S3 LIST: %w: %w", worker.ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("media: S3 LIST: HTTP %d", resp.StatusCode)
+		return nil, httpError("LIST", resp.StatusCode)
 	}
 	var out struct {
 		Contents []struct {

@@ -85,12 +85,6 @@ groups:
         annotations:
           runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#12-push-notifications-later-d23"
           summary: "Push subscriptions are failing to renew; feeds and tab checks still find uploads"
-      - alert: APIQuotaExhausted
-        expr: yt_api_quota_cap_units > 0 and yt_api_quota_used_units >= 0.95 * yt_api_quota_cap_units
-        for: 30m
-        annotations:
-          runbook_url: "https://github.com/Abdullah95k/securebrand-microservices-youtube/blob/main/docs/production-runbook.md#7-watching-it"
-          summary: "The official API quota is almost used up for today (resets at midnight Pacific time)"
       - alert: APIUnitsUsedUp
         expr: yt_api_units_cap > 0 and yt_api_units_used >= yt_api_units_cap
         for: 10m

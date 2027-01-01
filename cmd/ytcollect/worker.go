@@ -113,6 +113,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	skipByCount := fs.Bool("comment-count-skip", false, "stop the comment scan of a client's channel's video after one page when YouTube's comment count has not changed (switch on once yt_comment_count_checks_total shows the count keeps up)")
 	lightChecks := fs.String("light-comment-checks", "", "tiers, comma-separated, whose videos' comment checks stop after one page when YouTube's comment count is that of the last full check; a full one still comes at least once a day, once a week for videos over 7 days old, and clients' channels are always checked in full (empty: every check is full)")
 	leaveOutFirst := fs.Bool("leave-out-first-comment-counts", false, "don't send a new comment's first likes and replies again as content.metrics when its content.comment carries them; changes and the daily repeat go out as always")
+	refreshNew := fs.Duration("refresh-new", 30*time.Minute, "how often a video of tier A under 2 days old is read for its views, likes and comment count, 30m to 2h (clients' channels and streams about to start: always 30m)")
+	refreshMonth := fs.Duration("refresh-month", 6*time.Hour, "the same for a video of tier A 7 to 30 days old, 6h to 24h (clients' channels: always 6h)")
 	pageNumbers := fs.String("comment-page-numbers", string(collect.PagesOff), "a video's views, likes and comment count from the page its comment check opens: off, compare (only compared with the video's last reading and counted) or on (stored; the video's own refresh then comes an interval later)")
 	mediaHold := fs.String("media-hold", "", "image kinds not downloaded for now, comma-separated (thumb, avatar, banner, author_avatar, post_image): their jobs stay queued")
 	if err := fs.Parse(args); err != nil {
@@ -139,6 +141,12 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	if *firstLoadDays < 0 {
 		return fmt.Errorf("-first-load-days must be 0 or more, not %d", *firstLoadDays)
+	}
+	if *refreshNew < 30*time.Minute || *refreshNew > 2*time.Hour {
+		return fmt.Errorf("-refresh-new must be 30m to 2h, not %s", *refreshNew)
+	}
+	if *refreshMonth < 6*time.Hour || *refreshMonth > 24*time.Hour {
+		return fmt.Errorf("-refresh-month must be 6h to 24h, not %s", *refreshMonth)
 	}
 	if *avatarWorkers < 0 || *avatarWorkers > 0 && *avatarWorkers >= *workers {
 		return fmt.Errorf("-avatar-workers must be 0 or more and below -workers (%d), not %d", *workers, *avatarWorkers)
@@ -219,7 +227,8 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	}
 	svc := &collect.Service{Pool: pool, Fetch: fetch, Sup: sup, Log: log, WithPlayer: !*noPlayer, Write: wr, Stretch: stretch.Value,
 		Window: time.Duration(*backfillDays) * 24 * time.Hour, Raw: raw, SuggestedDaily: *suggestedDaily,
-		Pages: pages, Metrics: reg, AtOnce: time.Duration(*firstLoadDays) * 24 * time.Hour}
+		Pages: pages, Metrics: reg, AtOnce: time.Duration(*firstLoadDays) * 24 * time.Hour,
+		Refresh: policy.Refresh{New: *refreshNew, Month: *refreshMonth}}
 	handlers := svc.Handlers()
 	rss := &detect.RSS{Pool: pool, Feeds: feeds.NewFetcher(fetch.Client), Write: wr, Log: log,
 		Recent: svc.RecentUploads,

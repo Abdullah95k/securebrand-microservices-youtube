@@ -89,8 +89,9 @@ type Engine struct {
 	API       *ytapi.Client // nil: no key
 	Units     apiunits.Budget
 
-	kept keptPages // for the first checks (KeepPage)
-	none noneTrust // whether a page without a count is believed (noComments)
+	kept  keptPages // for the first checks (KeepPage)
+	none  trust     // whether a page without a count is believed (noComments)
+	first trust     // whether a section's first answer is (firstHolds)
 }
 
 // Videos takes a video's own numbers from the watch page that a check of its
@@ -302,7 +303,7 @@ func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *
 			return nil
 		}
 		if none { // read all the same, to see that it is so
-			defer func() { e.none.found(e, res.newOnes) }()
+			defer func() { e.foundAfterAll(res.newOnes) }()
 		}
 	}
 	first, err := e.Client.CallPrefer(ctx, innertube.Next, map[string]any{"continuation": sectionToken}, prefer)
@@ -326,8 +327,20 @@ func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *
 	}
 	token := head.NewestFirstToken
 	pages := []ytparse.CommentsPage{}
+	checkFirst := false // newest first is read only to see that it holds no more
+	if token != "" {
+		holds := firstHolds(head, displayed)
+		if holds == firstAll && !e.first.believe(e.now()) {
+			checkFirst = true
+		} else {
+			e.countFirst(v, holds)
+		}
+		if holds == firstAll && !checkFirst {
+			token = ""
+		}
+	}
 	if token == "" {
-		pages = append(pages, head) // no sort menu: the default order
+		pages = append(pages, head) // everything, or no sort menu: YouTube's own order
 		token = head.NextToken
 	}
 	allKnownPages := 0
@@ -375,6 +388,10 @@ func (e *Engine) readSection(ctx context.Context, v video, stopEarly bool, res *
 		prefer = r.Proxy
 		res.pages++
 		p := ytparse.ParseComments(r.Data, e.now())
+		if checkFirst {
+			e.checkFirst(v, head, p)
+			checkFirst = false
+		}
 		pages = append(pages, p)
 		token = p.NextToken
 	}
@@ -404,6 +421,7 @@ func (e *Engine) open(ctx context.Context, v video) (token string, displayed ytp
 		return "", displayed, "", err
 	}
 	watch := ytparse.ParseWatch(w.Data)
+	e.countNewestLink(watch)
 	if e.Videos != nil {
 		e.Videos.Opened(ctx, v.id, watch)
 	}
@@ -412,6 +430,21 @@ func (e *Engine) open(ctx context.Context, v video) (token string, displayed ytp
 	}
 	e.compareAPI(v.api, watch)
 	return watch.CommentsToken, watch.CommentCount, w.Proxy, nil
+}
+
+// countNewestLink counts whether the page would already lead to the newest
+// comments, without the section's first answer. Nothing uses it yet.
+func (e *Engine) countNewestLink(w ytparse.WatchInfo) {
+	if e.Metrics == nil || w.CommentsToken == "" {
+		return
+	}
+	on := "no"
+	if w.NewestToken != "" {
+		on = "yes"
+	}
+	e.Metrics.Add("yt_comment_newest_link_total",
+		"Watch pages with a comment section that comment checks opened, by whether the page itself carries the link to the newest comments",
+		map[string]string{"on_page": on}, 1)
 }
 
 // allTopKnown: every top-level comment on the page was known before this

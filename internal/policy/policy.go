@@ -117,6 +117,28 @@ func VideoStats(t Tier, age time.Duration) time.Duration {
 	}
 }
 
+// Refresh is how often tier A's videos are read again for their numbers at
+// the two ages where that costs most (1 January: 168,000 and 272,000 requests
+// a day beside the comment checks' own pages). Zero, or less than VideoStats
+// says: as VideoStats says.
+type Refresh struct {
+	New   time.Duration // under 2 days old
+	Month time.Duration // 7 to 30 days old
+}
+
+// VideoStats is the package's VideoStats with r's two intervals.
+func (r Refresh) VideoStats(t Tier, age time.Duration) time.Duration {
+	d := VideoStats(t, age)
+	switch {
+	case t != A:
+	case age < 2*day:
+		return max(d, r.New)
+	case age >= week && age < month:
+		return max(d, r.Month)
+	}
+	return d
+}
+
 // CommentScan: the newest-first scan for new comments, by the video's age.
 // Zero means stop: the plan scans for late comments up to a year after the
 // upload.

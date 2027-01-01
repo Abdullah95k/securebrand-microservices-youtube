@@ -37,10 +37,33 @@ The current state of the YouTube collector, for the owner and the master session
     - **One warning of the relay (57P05), harmless:** the server had ended a database connection that sat idle, just before yts used it. The
       step ran again a minute later. Fixed (built): yts closes idle connections after 60 to 90 seconds (5 to 6 minutes
       before); the server ends them after 120 (the master's set-up script).
+  - **Next release, 2 January in the morning: `ec18789`** ([pull request 167](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/167),
+    merged), together with 36 jobs at once if the night was calm (the owner's yes through the master, 1 January). Back to 30 at
+    more than 0.5 blocked requests in 1,000 over a day, more than 1 in an hour, or an IP set aside.
+  - **More channels with the 70 IPs we have (the owner, 1 January: "try to find a way to optimize what we have in the best way
+    possible as we still need many more pages in the future").** In the 24 hours to that evening yts sent 1,964,662 requests: 736,113
+    for comment checks and 685,988 for videos' own readings. By calculation 36 jobs have room for 1,270 more channels of tier C. What
+    saves requests, built with this document, for the release after that:
+    - **Comment lists that fit on one page are asked for once, not twice.** About 38,000 requests a day, more while new channels load.
+      Nothing is lost: the same comments are stored. It checks itself on 1 list in 20. No setting, no migration, no contract
+      change. New metrics `yt_comment_first_page_total` and `yt_comment_newest_link_total`. Runbook §34.
+    - **Two settings for how often tier A's videos are read for their views, likes and comment count, off until the owner decides**
+      (the master asks on 2 January): `worker.refreshMonth`, videos of 7 to 30 days once a day instead of every 6 hours, saves
+      271,600 a day; `worker.refreshNew`, videos under 2 days once an hour instead of every half hour, 168,000. Numbers in between
+      are then missing, and a removed or renamed video is noticed later. Clients' channels and streams about to start stay as they
+      are. No migration, no contract change. Runbook §32.
+    - **Room by calculation:** 1,680 channels with the first point and the review over the API, 2,230 with the videos of 7 to 30 days
+      too, 2,570 with the new videos as well. 3,131 channels wait at a score of 0.7 or more.
+  - **A storage that is off can't cost pictures (built with this document).** Found on 1 January, before the master's planned work on
+    Garage: a picture is given up after 5 failures, and a cut connection or HTTP 5xx from the storage counted. Now these, 429
+    and 403 don't count any more; a refused connection and no answer never did. Runbook §4.
+  - **The alert `APIQuotaExhausted` is taken out (built with this document):** it was raised on every day on which all 95 API searches were used,
+    which is the plan. `yt_api_quota_used_units` stays, and so do the alerts for the other units and for refusals.
   - **YouTube's database gets smaller (1 January).** It is the biggest on the server at about 45 GB; about 23 of these can go without
     losing anything collected.
-    - **Delivered messages are kept 6 hours instead of 48 (the owner, D-209: "Yes, keep 6 hours"),** about 20 GB. The master lowers it
-      in steps that evening and then gives the room back to the disk. The chart's own value is 6 hours now too. Runbook §16.
+    - **Delivered messages are kept 6 hours instead of 48 (the owner, D-209: "Yes, keep 6 hours"),** about 20 GB. Done
+      that evening: `event_outbox` went from 18 GB to 1.9 GB, the room is back on the disk (the master's report, 20:22). The
+      chart's own value is 6 hours now too. Runbook §16.
     - **A comment's first text is stored once (built; no migration, no contract change):** it was in `comments` and in
       `comment_versions`. Now `comment_versions` gets a comment's texts, the first included, only once the comment changes. **For
       readers of `comment_versions`:** a comment without rows there never changed. That saves about 0.6 GB a day at today's 2 million new
@@ -72,7 +95,8 @@ The current state of the YouTube collector, for the owner and the master session
   - **Raw answers go to Hetzner's storage since the night of 30 December (the owner's D-199; the master's report).** Erasures stay
     on `record` until the older files are copied over and the collector has read those it has no record of. The steps are in
     runbook §8; with this release a scrub run under way can't undo its fresh start.
-  - **GitHub's own checks are off (the owner's D-192: no paid minutes).** The last ran on 30 December. Until they are back, all
+  - **GitHub's own checks are off (the owner's D-192: no paid minutes).** The last ran on 30 December; since then GitHub
+    starts none ("your account is locked due to a billing issue"). Until they are back, all
     five run in yts's session before a change is offered: the tests on PostgreSQL 18 and through PgBouncer, the chart, the events,
     the secret scan, and the image with its scan.
   - **The official API only finds and reviews channels (the owner, 29 December, 20:35, in the master's chat; D-171):** "use the

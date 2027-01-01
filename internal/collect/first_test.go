@@ -57,10 +57,11 @@ func TestAnOlderVideosCommentsAreReadFromItsPage(t *testing.T) {
 			opened[id]++
 		}
 	}
-	// Page and player for each; the list's header and its page for two, and
-	// for the first one without comments, which is read to see that it is so.
-	if sent != 4*2+3*2 || fmt.Sprint(opened) != "map[fakePGv1:1 fakePGv2:1 fakePGv3:1 fakePGv4:1]" {
-		t.Errorf("%d requests, pages opened %v; want 14, each page once", sent, opened)
+	// Page and player for each; the list for two, and for the first one
+	// without comments, which is read to see that it is so. The first list
+	// is asked for a second time, newest first, to see that once is enough.
+	if sent != 4*2+3+1 || fmt.Sprint(opened) != "map[fakePGv1:1 fakePGv2:1 fakePGv3:1 fakePGv4:1]" {
+		t.Errorf("%d requests, pages opened %v; want 12, each page once", sent, opened)
 	}
 	if n := r.count(t, `SELECT count(*) FROM comments`); n != 3 {
 		t.Errorf("%d comments; want 3", n)

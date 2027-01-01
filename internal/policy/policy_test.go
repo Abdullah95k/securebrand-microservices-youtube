@@ -63,3 +63,29 @@ func TestSweepsAndStretch(t *testing.T) {
 		t.Error("E is not a tier")
 	}
 }
+
+// Fewer readings only where they are asked for: tier A, under 2 days and
+// from 7 to 30 days old. Never more readings than the plan's.
+func TestRefresh(t *testing.T) {
+	h, day := time.Hour, 24*time.Hour
+	ages := []time.Duration{0, 47 * h, 2 * day, 7*day - 1, 7 * day, 30*day - 1, 30 * day, 365 * day}
+	for _, tier := range []Tier{A, B, C, D, M} {
+		for _, age := range ages {
+			for _, r := range []Refresh{{}, {New: time.Minute, Month: time.Minute}, {New: 30 * time.Minute, Month: 6 * h}} {
+				if got, want := r.VideoStats(tier, age), VideoStats(tier, age); got != want {
+					t.Errorf("%+v, tier %s, %s old: %s; want %s", r, tier, age, got, want)
+				}
+			}
+			want := VideoStats(tier, age)
+			if tier == A && age < 2*day {
+				want = h
+			}
+			if tier == A && age >= 7*day && age < 30*day {
+				want = day
+			}
+			if got := (Refresh{New: h, Month: day}).VideoStats(tier, age); got != want {
+				t.Errorf("less often, tier %s, %s old: %s; want %s", tier, age, got, want)
+			}
+		}
+	}
+}

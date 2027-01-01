@@ -34,6 +34,12 @@
 {{- if lt (int .Values.worker.firstLoadDays) 0 -}}
 {{- fail "worker.firstLoadDays must be 0 or more" -}}
 {{- end -}}
+{{- if not (has (toString .Values.worker.refreshNew) (list "30m" "1h")) -}}
+{{- fail (printf "worker.refreshNew must be 30m or 1h, not %v" .Values.worker.refreshNew) -}}
+{{- end -}}
+{{- if not (has (toString .Values.worker.refreshMonth) (list "6h" "12h" "24h")) -}}
+{{- fail (printf "worker.refreshMonth must be 6h, 12h or 24h, not %v" .Values.worker.refreshMonth) -}}
+{{- end -}}
 {{- $light := splitList "," (join "," .Values.worker.lightCommentChecks) | compact -}}
 {{- range $light -}}
 {{- if not (has . (list "A" "B" "C" "D" "M")) -}}
@@ -117,6 +123,8 @@ spec:
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}
             - -leave-out-first-comment-counts={{ .Values.worker.leaveOutFirstCommentCounts }}
             - -comment-page-numbers={{ $pages }}
+            - -refresh-new={{ .Values.worker.refreshNew }}
+            - -refresh-month={{ .Values.worker.refreshMonth }}
             {{- with $light }}
             - -light-comment-checks={{ join "," . }}
             {{- end }}

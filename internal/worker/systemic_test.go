@@ -23,6 +23,7 @@ func TestSystemic(t *testing.T) {
 		proxypool.ErrImagesStopped,
 		proxypool.ErrPictureRefused, // unless the handler sets the picture aside (Later)
 		fmt.Errorf("query: %w", context.DeadlineExceeded),
+		fmt.Errorf("media: S3 PUT: %w: HTTP 503", worker.ErrUnavailable),
 		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
 	}
 	for _, err := range systemic {

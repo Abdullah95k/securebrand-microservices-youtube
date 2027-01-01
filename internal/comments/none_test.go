@@ -74,7 +74,7 @@ func TestOlderVideosWithoutCommentsAreDoneAtThePage(t *testing.T) {
 		}
 		sum += n
 	}
-	f.want("40 first checks", sum, 38*1+2*3)
+	f.want("40 first checks", sum, 38*1+3+2) // the list is asked for twice the first time only (firstHolds)
 	if n := f.count(t, `SELECT count(*) FROM comment_reads r JOIN videos v ON v.id = r.video_id
 		WHERE r.collected = 0 AND r.reported IS NULL AND v.comments_complete_pct = 100 AND NOT v.comments_partial`); n != 1 {
 		t.Error("the comments don't count as read")
@@ -96,10 +96,10 @@ func TestOlderVideosWithoutCommentsAreDoneAtThePage(t *testing.T) {
 	f.show(nil, "")
 	f.clock = f.clock.Add(23 * time.Hour)
 	for range 2 {
-		f.want("a day from the last one found", f.first(queue.KindComments), 3)
+		f.want("a day from the last one found", f.first(queue.KindComments), 2)
 	}
 	f.clock = f.clock.Add(2 * time.Hour)
-	f.want("then one is read first", f.first(queue.KindComments), 3)
+	f.want("then one is read first", f.first(queue.KindComments), 2)
 	f.want("and then believed again", f.first(queue.KindComments), 1)
 }
 
@@ -108,21 +108,25 @@ func TestOlderVideosWithoutCommentsAreDoneAtThePage(t *testing.T) {
 func TestWhenAPageWithoutACountIsNotBelieved(t *testing.T) {
 	f := newFirsts(t, 47*time.Hour)
 	f.show(nil, "")
-	for range 3 {
-		f.want("a new video", f.first(queue.KindComments), 3)
+	for i := range 3 {
+		want := 2
+		if i == 0 {
+			want = 3 // the list asked for twice, to see that once is enough
+		}
+		f.want("a new video", f.first(queue.KindComments), want)
 	}
 
 	f = newFirsts(t, 40*24*time.Hour)
 	f.show(nil, "")
 	f.first(queue.KindComments) // the one that is always read
 	f.want("believed", f.first(queue.KindComments), 1)
-	f.want("a later check", f.again(queue.KindComments), 3)
+	f.want("a later check", f.again(queue.KindComments), 2)
 	f.want("a full re-read", f.again(queue.KindSweep), 1)
 
 	f.show(fakeComments(1), "1")
-	f.want("a count", f.first(queue.KindComments), 3)
+	f.want("a count", f.first(queue.KindComments), 2)
 	f.show(nil, "")
-	f.want("a full re-read, yts holds one", f.again(queue.KindSweep), 3)
+	f.want("a full re-read, yts holds one", f.again(queue.KindSweep), 2)
 	if n := f.count(t, `SELECT count(*) FROM comments WHERE missed_sweeps = 1`); n != 1 {
 		t.Error("the comment that is gone wasn't missed")
 	}
@@ -132,29 +136,29 @@ func TestWhenAPageWithoutACountIsNotBelieved(t *testing.T) {
 // and only for some minutes.
 func TestTheFirstCheckTakesTheKeptPage(t *testing.T) {
 	f := newFirsts(t, 40*24*time.Hour)
-	f.show(fakeComments(1), "1")
+	f.show(fakeComments(3), "3") // two pages of two: the page, the list, and both newest first
 	r, err := f.eng.Client.Call(context.Background(), innertube.Next, map[string]any{"videoId": vid})
 	if err != nil {
 		t.Fatal(err)
 	}
 	page := ytparse.ParseWatch(r.Data)
 	f.eng.KeepPage(vid, page, r.Proxy)
-	f.want("with the page", f.first(queue.KindComments), 2)
-	if n := f.count(t, `SELECT count(*) FROM comments`); n != 1 {
+	f.want("with the page", f.first(queue.KindComments), 3)
+	if n := f.count(t, `SELECT count(*) FROM comments`); n != 3 {
 		t.Errorf("%d comments", n)
 	}
-	f.wantRow("1 -")
-	f.want("taken once", f.first(queue.KindComments), 3)
+	f.wantRow("3 -")
+	f.want("taken once", f.first(queue.KindComments), 4)
 
 	f.eng.KeepPage(vid, page, r.Proxy)
-	f.want("a later check opens its own", f.again(queue.KindComments), 3)
+	f.want("a later check opens its own", f.again(queue.KindComments), 4)
 
 	f.eng.KeepPage(vid, page, r.Proxy)
 	f.clock = f.clock.Add(11 * time.Minute)
-	f.want("too old", f.first(queue.KindComments), 3)
+	f.want("too old", f.first(queue.KindComments), 4)
 
 	f.eng.KeepPage(vid, ytparse.WatchInfo{Title: "no comment section"}, r.Proxy)
-	f.want("a page without a comment section", f.first(queue.KindComments), 3)
+	f.want("a page without a comment section", f.first(queue.KindComments), 4)
 
 	// A check that fails with the page opens it itself the next time.
 	f.eng.KeepPage(vid, page, r.Proxy)
@@ -163,8 +167,8 @@ func TestTheFirstCheckTakesTheKeptPage(t *testing.T) {
 	if _, err := f.eng.Handlers()[queue.KindComments](context.Background(), queue.Job{Kind: queue.KindComments, EntityID: vid, ChannelID: ch}); err == nil {
 		t.Fatal("the check didn't fail")
 	}
-	f.show(fakeComments(1), "1")
-	f.want("after a failure", f.first(queue.KindComments), 3)
+	f.show(fakeComments(3), "3")
+	f.want("after a failure", f.first(queue.KindComments), 4)
 }
 
 // Kept pages are bounded, and the old ones make room.

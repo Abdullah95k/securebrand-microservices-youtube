@@ -112,6 +112,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 	suggestedDaily := fs.Int("suggested-daily", discovery.DefaultSuggestedDaily, "most new discovery candidates a day from suggested videos (0: off; -1: no daily limit)")
 	skipByCount := fs.Bool("comment-count-skip", false, "stop the comment scan of a client's channel's video after one page when YouTube's comment count has not changed (switch on once yt_comment_count_checks_total shows the count keeps up)")
 	lightChecks := fs.String("light-comment-checks", "", "tiers, comma-separated, whose videos' comment checks stop after one page when YouTube's comment count is that of the last full check; a full one still comes at least once a day, once a week for videos over 7 days old, and clients' channels are always checked in full (empty: every check is full)")
+	leaveOutFirst := fs.Bool("leave-out-first-comment-counts", false, "don't send a new comment's first likes and replies again as content.metrics when its content.comment carries them; changes and the daily repeat go out as always")
 	pageNumbers := fs.String("comment-page-numbers", string(collect.PagesOff), "a video's views, likes and comment count from the page its comment check opens: off, compare (only compared with the video's last reading and counted) or on (stored; the video's own refresh then comes an interval later)")
 	mediaHold := fs.String("media-hold", "", "image kinds not downloaded for now, comma-separated (thumb, avatar, banner, author_avatar, post_image): their jobs stay queued")
 	if err := fs.Parse(args); err != nil {
@@ -235,7 +236,7 @@ func workerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, args [
 		handlers[k] = h
 	}
 	eng := &comments.Engine{Pool: pool, Client: fetch.Client, Sup: sup, Log: log, Cap: *commentCap, Stretch: stretch.Value, Fill: rec,
-		Media: store != nil, SkipByCount: *skipByCount, Light: light, Metrics: reg, Videos: svc, FirstComments: *firstComments}
+		Media: store != nil, SkipByCount: *skipByCount, Light: light, Metrics: reg, Videos: svc, FirstComments: *firstComments, LeaveOutFirstCounts: *leaveOutFirst}
 	svc.Comments = eng
 	log.Info("comment checks", "light_tiers", *lightChecks)
 	for k, h := range eng.Handlers() {

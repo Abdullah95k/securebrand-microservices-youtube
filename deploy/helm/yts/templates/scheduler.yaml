@@ -64,7 +64,10 @@ spec:
             - -follow-per-day={{ int $d.followPerDay }}
             - -follow-min-score={{ $d.followMinScore }}
             - -follow-owner-share={{ $d.ownerShare }}
-            - -outbox-keep={{ required "scheduler.outboxKeep is required (168h: the owner's 7 days)" .Values.scheduler.outboxKeep }}
+            - -outbox-keep={{ required "scheduler.outboxKeep is required (6h: the owner's, D-209)" .Values.scheduler.outboxKeep }}
+            {{- if .Values.scheduler.removeFirstTexts }}
+            - -remove-first-texts
+            {{- end }}
             {{- with .Values.scheduler.fbDiscovery }}
             {{- if .enabled }}
             - -fb-url={{ required "scheduler.fbDiscovery.url is required when fbDiscovery is enabled" .url }}

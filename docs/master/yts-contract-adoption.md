@@ -161,7 +161,7 @@ what is waiting.
   `KAFKA_CA_CERT` from `platform-credentials`, as files. The schema registry at `SCHEMA_REGISTRY_URL`, read only.
 - **Metrics and alerts:** outbox depth by kind and the oldest unsent row (`yt_outbox_unsent`, `yt_outbox_oldest_unsent_seconds`,
   built in PR 1). Published per topic, failures by reason, conformance rejections and the alerts come with the relay.
-- **Sent rows:** deleted 7 days after they were sent, hourly by the scheduler (**the owner, 7 November**). They are copies made for
+- **Sent rows:** deleted 6 hours after they were sent (**the owner, 1 January, D-209**; 7 days since 7 November), hourly by the scheduler. They are copies made for
   sending; the data stays in Postgres, and Kafka's copy reaches ClickHouse. Unsent rows are never deleted.
 - **Until the relay runs:** the pilot runs without Kafka (the owner), so events wait in the outbox and go out when the relay arrives.
   At 1,000 channels that is roughly 100,000 rows and 100 MB a day; the pilot's `report` shows the table's size. `outbox_state` adds

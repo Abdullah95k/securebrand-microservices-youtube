@@ -61,7 +61,7 @@ func outboxStatus(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error 
 	}
 	defer rows.Close()
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "KIND\tUNSENT\tSENT (KEPT 7 DAYS)\tOLDEST UNSENT")
+	fmt.Fprintln(tw, "KIND\tUNSENT\tSENT (STILL KEPT)\tOLDEST UNSENT")
 	var total int64
 	for rows.Next() {
 		var kind string

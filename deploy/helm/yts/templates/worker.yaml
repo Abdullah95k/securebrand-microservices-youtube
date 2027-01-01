@@ -115,6 +115,7 @@ spec:
             - -no-player={{ not .Values.worker.player }}
             - -comment-cap={{ .Values.worker.commentCap }}
             - -comment-count-skip={{ .Values.worker.commentCountSkip }}
+            - -leave-out-first-comment-counts={{ .Values.worker.leaveOutFirstCommentCounts }}
             - -comment-page-numbers={{ $pages }}
             {{- with $light }}
             - -light-comment-checks={{ join "," . }}

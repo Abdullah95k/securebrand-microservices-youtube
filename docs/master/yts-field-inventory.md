@@ -132,7 +132,7 @@ API. "Collector" means yts works it out.
 | `id` | Comment ID | text | UgzFAKE00000000000001 (reply: UgzFAKE00000000000001.FAKEreply01) | always (100%) | InnerTube | next (comments continuation): commentEntityPayload.properties.commentId | comments.id | not published | key | no | Stable. |
 | `parent_kind, parent_id` | The video or community post it is on | enum video \| post, text | video, fakeVid0001 | always (100%) | InnerTube | the request | comments.parent_kind, parent_id | not published | key | no | Always has a post (video or community post). |
 | `thread_id` | For a reply: the top-level comment | text | UgzFAKE00000000000001 | always | InnerTube | replyLevel and the thread the replies were read from | comments.thread_id (NULL for top level) | not published | key | no | YouTube has one reply level; a reply to a reply is a reply to the thread, with an @mention in its text. |
-| `text` | Comment text | text | example text | always | InnerTube | properties.content.content | comments.text; every version in comment_versions | not published | versions | yes | Full text. A changed text is a new version; all versions are kept. |
+| `text` | Comment text | text | example text | always | InnerTube | properties.content.content | comments.text; every version of a text that changed in comment_versions | not published | versions | yes | Full text. A changed text is a new version; all versions are kept. |
 | `author_id` | The commenter's channel ID | text | UCfakeAuthor000000000001 | often | InnerTube | author.channelId | comments.author_id; authors.id | not published | key | yes |  |
 | `author_name` | The commenter's name (today the @handle) | text | @fake_user_1 | often | InnerTube | author.displayName | comments.author_name and author_handle (same value); authors.handle, display_name | not published | latest | yes | A rename shows up on the next read (authors row updated; old comments keep the old name). |
 | `author_avatar_url` | Commenter picture URL | text (URL) | https://yt3.ggpht.example/fake-user | often | InnerTube | author.avatarThumbnailUrl | comments.author_avatar_url; authors.avatar_url; media kind author_avatar | not published | latest | yes | Image saved only when storage is configured. |
@@ -154,7 +154,7 @@ API. "Collector" means yts works it out.
 
 | Field | Meaning | Type | Synthetic example | Present | Origin | Source | Stored at | Published at | History | Personal data | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `comment_versions` | Every text we saw: comment_id, version, seen_at, text, edited | row | UgzFAKE…, 2, 2026-11-05T10:00:00Z, 'example text (edited)', true | sometimes | InnerTube | comment reads | comment_versions (partitioned by month) | not published | versions | yes |  |
+| `comment_versions` | Every text of a comment that changed, the first included: comment_id, version, seen_at, text, edited. Since January 2027 a comment that never changed has no row (its first text is comments.text) | row | UgzFAKE…, 2, 2026-11-05T10:00:00Z, 'example text (edited)', true | sometimes | InnerTube | comment reads | comment_versions (partitioned by month) | not published | versions | yes |  |
 
 ### author (unified: author)
 
@@ -301,7 +301,7 @@ API. "Collector" means yts works it out.
    - **Channel:** changes to handle, title, description, keywords, country, avatar and banner are logged in `channel_changes`. Two
      missed checks mark it `removed`.
    - **Comment:**
-     - a new text is a new row in `comment_versions`, and "(edited)" is recorded;
+     - a new text is a new row in `comment_versions` (the first text goes there too then), and "(edited)" is recorded;
      - a comment missing from two complete sweeps (at 7 and 30 days for tiers A, B, M; at 30 days for C, D) gets `deleted_at`;
      - newer comments on old videos are found by monthly scans up to a year;
      - text and author are kept.

@@ -24,19 +24,46 @@ The current state of the YouTube collector, for the owner and the master session
     (D-171, below). Since about 04:20 on 30 December 30 jobs at once with `scheduler.targetUse` 0.7. **On 30 December, 21:37,
     the master reported `569e8c1` as what runs:** the cheaper first loads (step 1; steps 2 and 3 by their values, below), the
     notice of removed videos and the review over the API (off).
+  - **Since about 14:00 on 1 January it runs `cd05de5`** (PR 166, with the owner's word of that day: "yes release the changes"): the
+    repair of the scheduler, the plan that counts the jobs, and the settings for the raw uploads, all below. 30 jobs at once,
+    `scheduler.targetUse` 0.9, `worker.rawUploads` 4, lighter comment checks in tiers A, B and C. The master's figures of 17:00:
+    - **Everything fits again, and no tier is stretched:** the plans of 14:11, 15:12 and 16:15 had room for 68,824, 68,949 and 69,090
+      requests an hour, with 63,266, 63,817 and 64,171 asked for. If it grows on like that, following pauses by itself during the night.
+    - **No raw answer was dropped** in the first 3 hours (about 9,400 in the 24 hours before). The scheduler uses little memory and hasn't
+      restarted since 15:17. The first daily run of `keyword suggestions` with the new code is still to come.
+    - **Blocks:** 0.29 per 1,000 requests over 3 hours (the limit for 30 jobs is 0.5 over a day), with 85,550 requests in the last hour.
+    - **First loads cost less:** the channels of tier C followed on 29 December took 7,517 requests each in two days, those of 30 December
+      3,336 (the release came at 21:37 that day), those of 31 December 1,730 so far. Calculated: 2,500. Their two days end on 2 January.
+    - **One warning of the relay (57P05), harmless:** the server had ended a database connection that sat idle, just before yts used it. The
+      step ran again a minute later. Fixed (built): yts closes idle connections after 60 to 90 seconds (5 to 6 minutes
+      before); the server ends them after 120 (the master's set-up script).
+  - **YouTube's database gets smaller (1 January).** It is the biggest on the server at about 45 GB; about 23 of these can go without
+    losing anything collected.
+    - **Delivered messages are kept 6 hours instead of 48 (the owner, D-209: "Yes, keep 6 hours"),** about 20 GB. The master lowers it
+      in steps that evening and then gives the room back to the disk. The chart's own value is 6 hours now too. Runbook §16.
+    - **A comment's first text is stored once (built; no migration, no contract change):** it was in `comments` and in
+      `comment_versions`. Now `comment_versions` gets a comment's texts, the first included, only once the comment changes. **For
+      readers of `comment_versions`:** a comment without rows there never changed. That saves about 0.6 GB a day at today's 2 million new
+      comments. Runbook §39.
+    - **Waiting for the owner's word:** removing the copies from before, about 3 GB (`scheduler.removeFirstTexts`, off). Only rows that
+      say nothing `comments` doesn't; texts of comments that changed stay. Runbook §39.
+    - **A new comment can go out once instead of twice (built; off; agreed with the master, 1 January; no contract change):** its
+      first likes and replies are in `content.comment` and went out again as `content.metrics`, up to 65% of that topic (calculated: up to
+      2 million events a day). With `worker.leaveOutFirstCommentCounts` they don't, where `content.comment` of the same save carries
+      them. Changes and the daily repeat go out as before. New metric `yt_outbox_comment_counts_total`. Runbook §16.
   - **The scheduler ran out of memory from about 01:15 on 1 January and restarted about every 5 minutes (75 times until 08:22, the
     master's log).** The daily task `keyword suggestions` held the words of all videos of a week in memory, and every new channel
     brings about 627. Collecting went on: each start still ran the short and hourly tasks. Until the fix is live the task can be
-    paused (`scheduler.pauseTasks`). Fixed (built): it keeps counts only. Measured with 400,000 synthetic videos: the same result
+    paused (`scheduler.pauseTasks`). Fixed (live, below): it keeps counts only. Measured with 400,000 synthetic videos: the same result
     with 310 to 520 MB instead of 1,072. Runbook §7.
-  - **The plan counts the jobs at once, not only the IPs (1 January, built; the master's yes of 29 December; no migration, no schema
+  - **The plan counts the jobs at once, not only the IPs (1 January, live; the master's yes of 29 December; no migration, no schema
     or contract change):** it takes the smaller of the two limits, by the requests that a busy hour of each kind of job really
     made in the last day. **The jobs are the limit now, not the 70 IPs (the master's figures, 1 January, 09:12):** in 24 hours they
     made 72,685 requests an hour, 78% of the 93,333 that the IPs can make, and 29.7 of the 30 jobs were busy all the time (spare
     time filled too). In the best hours it was about 86,000. So 36 jobs would bring about 14,000 an hour more, by calculation;
-    more IPs alone would bring nothing. 36 needs the owner's own yes, and comes up once the scheduler is stable. The schedule asks
-    for more than the plan allows since 05:02 on 1 January (67,725 against 65,333 at 09:05), so refreshes of tiers C and D
-    stretch a little and following pauses by itself. New metrics `yt_capacity_limit_per_hour` and
+    more IPs alone would bring nothing. 36 needs the owner's own yes, and comes up once the scheduler is stable. From 05:02
+    on 1 January until the release the schedule asked for more than the old plan allowed (67,725 against 65,333 at 09:05), so
+    refreshes of tiers C and D stretched a little and following paused by itself. New metrics `yt_capacity_limit_per_hour` and
     `yt_capacity_recommended_jobs`; the supply is now the smaller limit. Runbook §7. With it, two settings that change nothing
     until they are set:
     - `worker.dbConnections` (4, up to 8), with metrics that say whether jobs wait for a database connection. Runbook §18.

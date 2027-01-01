@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db/dbtest"
@@ -33,6 +34,16 @@ func TestConfigFitsTransactionPooling(t *testing.T) {
 	}
 	if len(cfg.ConnConfig.RuntimeParams) != 0 {
 		t.Errorf("startup parameters %v: PgBouncer refuses them", cfg.ConnConfig.RuntimeParams)
+	}
+	// An idle connection goes before the server ends its session (after 120
+	// seconds), or is checked before use.
+	if gone := cfg.MaxConnIdleTime + cfg.HealthCheckPeriod; cfg.HealthCheckPeriod <= 0 || gone > 90*time.Second {
+		t.Errorf("an idle connection may stay %v; the server ends it after 120 s", gone)
+	}
+	for idle, want := range map[time.Duration]bool{time.Second: false, 45 * time.Second: false, 75 * time.Second: true} {
+		if got := cfg.ShouldPing(context.Background(), pgxpool.ShouldPingParams{IdleDuration: idle}); got != want {
+			t.Errorf("idle for %v: checked before use %v, want %v", idle, got, want)
+		}
 	}
 	if _, err := db.Config("postgres://yts@[bad"); err == nil {
 		t.Error("a bad URL must fail")

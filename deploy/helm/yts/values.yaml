@@ -148,6 +148,11 @@ worker:
   # still comes at least once a day, once a week for videos over 7 days old.
   # Clients' channels are always checked in full. Runbook §34.
   lightCommentChecks: []
+  # Don't send a new comment's first likes and replies again as
+  # content.metrics when its content.comment carries them. Changes and the
+  # daily repeat go out as always. Off until the platform sets it (its
+  # agreement of 1 January). Runbook §16.
+  leaveOutFirstCommentCounts: false
   # A video's views, likes and comment count from the page its comment check
   # opens anyway, instead of a request of their own (runbook §32):
   # "off"; "compare": only compared with the video's last reading and counted
@@ -243,9 +248,14 @@ scheduler:
   # How long sent outbox events stay before the hourly prune deletes them
   # (a Go duration, at least 1h). The relay has sent them and Kafka keeps
   # them; the copy here only serves a replay. Unsent events always stay.
-  # The owner set 7 days on 7 November; the standing outbox is about this
-  # many days of events (runbook §16).
-  outboxKeep: 168h
+  # The owner set 6 hours on 1 January (D-209; 7 days before). Lower it in
+  # steps: runbook §16.
+  outboxKeep: 6h
+  # Remove the copies of comments' first texts that comment_versions holds
+  # from before January 2027: only where comments has the same text. It
+  # deletes stored rows, so only with the owner's word, and only once every
+  # worker runs a version that stores a first text once. Runbook §39.
+  removeFirstTexts: false
   # Extra keyword spellings (the owner, 20 December: Iraqi dialect
   # spellings, Arabizi, nicknames, Kurdish, hashtags; analysis will produce
   # them): a ConfigMap whose key holds a plain list, one

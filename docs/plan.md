@@ -642,7 +642,7 @@ older than 12 months as compressed JSON-lines files in object storage (D27).
   - `source` on every row (`web`, `web_search`, `rss`, `websub`, `api_search`).
 - **Large tables** are partitioned by month (snapshots, comment versions, author profiles), so the archiver can move whole old
   partitions cheaply. `comments` holds each comment's current state keyed by its YouTube ID (upserts stay simple); every text version
-  is in the partitioned `comment_versions`. Comments on videos and on posts share one table (`parent_kind`).
+  of a comment that changed is in the partitioned `comment_versions`. Comments on videos and on posts share one table (`parent_kind`).
 - **Schema:** `internal/db/migrations`, applied by `ytcollect migrate`.
 
 ### 8.4 How each collection works

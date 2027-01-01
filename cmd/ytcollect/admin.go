@@ -259,7 +259,8 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	metricsAddr := fs.String("metrics-addr", ":9102", "the ops port: /metrics, /healthz and /readyz (empty: off)")
 	variantsFile := fs.String("variants-file", "/etc/yts-variants/variants.txt", "a plain list of extra keyword spellings, imported when it changes (absent: nothing)")
 	keywordList := fs.String("keyword-list", "/etc/yts-keyword-list/keywords.tsv", "the platform's shared keyword list (\"term<TAB>language[<TAB>group]\" per line), imported when it changes (absent: nothing)")
-	outboxKeep := fs.Duration("outbox-keep", outbox.Keep, "how long sent outbox events stay before the hourly prune deletes them (unsent ones always stay; the owner set 7 days on 7 November)")
+	outboxKeep := fs.Duration("outbox-keep", outbox.Keep, "how long sent outbox events stay before the hourly prune deletes them (unsent ones always stay; the chart sets 6 hours, the owner's choice of 1 January)")
+	removeFirstTexts := fs.Bool("remove-first-texts", false, "remove the copies of comments' first texts that comment_versions holds from before January 2027, a part every minute until none is left (the texts stay in comments; only with a worker that stores a first text once)")
 	pauseTasks := fs.String("pause-tasks", "", "scheduler tasks not to run for now, comma-separated by name (for an incident; nothing is deleted)")
 	minStretch := fs.Float64("min-stretch", 1, "refresh tiers C, D and M at least this many times less often (1: only as the capacity planner needs; at most 8)")
 	targetUse := fs.Float64("target-use", usage.TargetUse, "the share (0.5 to 1) of the IPs' limit that the capacity planner may fill before it refreshes tiers C, D and M less often")
@@ -435,9 +436,20 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			}
 			return err
 		}},
+		{Name: "first comment texts", Every: time.Minute, Run: func() error {
+			// Once, a part at a time (-remove-first-texts).
+			if !*removeFirstTexts {
+				return nil
+			}
+			n, done, err := comments.RemoveFirstTexts(ctx, pool, comments.FirstTextsPerRun)
+			if n > 0 {
+				log.Info("copies of comments' first texts removed", "rows", n, "done", done)
+			}
+			return err
+		}},
 		{Name: "outbox prune", Every: time.Hour, Run: func() error {
 			// Sent events are copies made for sending: they go after
-			// -outbox-keep (7 days, the owner, 7 November). Unsent ones stay
+			// -outbox-keep (6 hours, the owner, 1 January). Unsent ones stay
 			// until sent.
 			n, err := outbox.Prune(ctx, pool, time.Now().Add(-*outboxKeep))
 			if n > 0 {

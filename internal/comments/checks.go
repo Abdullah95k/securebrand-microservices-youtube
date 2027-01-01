@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 )
 
@@ -172,6 +173,21 @@ func (e *Engine) countCheck(v video, label, found string, last *lastCount, res r
 		e.Metrics.Add("yt_comment_count_checks_total",
 			"Full comment scans of tier A videos under 3 days old: whether YouTube's comment count changed since the last one, and whether new comments were found",
 			map[string]string{"count": count, "new": some}, 1)
+	}
+}
+
+// countEvents counts why comments' likes and replies went out as events of
+// their own (content.metrics).
+func (e *Engine) countEvents(c outbox.Counts) {
+	if e.Metrics == nil {
+		return
+	}
+	for why, n := range map[string]int64{"first": c.First, "changed": c.Changed, "repeated": c.Repeated, "left_out": c.LeftOut} {
+		if n > 0 {
+			e.Metrics.Add("yt_outbox_comment_counts_total",
+				"Events with a comment's likes and replies: its first ones (content.comment carries the same), a change, or the daily repeat of unchanged ones; left_out: first ones not sent again (worker -leave-out-first-comment-counts)",
+				map[string]string{"why": why}, float64(n))
+		}
 	}
 }
 

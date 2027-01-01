@@ -129,6 +129,7 @@ func (e *Engine) Handlers() map[string]worker.Handler {
 type known struct {
 	hash       []byte
 	version    int
+	edited     bool
 	replyCount int
 	published  bool
 	precision  int
@@ -213,7 +214,7 @@ func (e *Engine) loadPost(ctx context.Context, id string) (video, bool, error) {
 
 func (e *Engine) loadKnown(ctx context.Context, v video) (map[string]*known, error) {
 	rows, err := e.Pool.Query(ctx, `SELECT id, text_hash, version, COALESCE(reply_count, 0), published_at IS NOT NULL,
-		COALESCE(published_precision_s, 2147483647), deleted_at IS NOT NULL FROM comments WHERE parent_kind = $1 AND parent_id = $2`, v.kind, v.id)
+		COALESCE(published_precision_s, 2147483647), deleted_at IS NOT NULL, edited FROM comments WHERE parent_kind = $1 AND parent_id = $2`, v.kind, v.id)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +223,7 @@ func (e *Engine) loadKnown(ctx context.Context, v video) (map[string]*known, err
 	for rows.Next() {
 		var id string
 		k := &known{}
-		if err := rows.Scan(&id, &k.hash, &k.version, &k.replyCount, &k.published, &k.precision, &k.deleted); err != nil {
+		if err := rows.Scan(&id, &k.hash, &k.version, &k.replyCount, &k.published, &k.precision, &k.deleted, &k.edited); err != nil {
 			return nil, err
 		}
 		out[id] = k
@@ -560,7 +561,7 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 			if c.IsReply {
 				freshReplies++
 			}
-			knownIDs[c.ID] = &known{hash: h, version: 1, replyCount: int(c.ReplyCount)}
+			knownIDs[c.ID] = &known{hash: h, version: 1, edited: c.Edited, replyCount: int(c.ReplyCount)}
 			b.Queue(`INSERT INTO comments (id, parent_kind, parent_id, channel_id, thread_id, author_id, author_handle, author_name,
 					author_avatar_url, author_is_creator, author_badges, text, text_hash, published_at, published_precision_s,
 					likes_min, likes_text, reply_count, pinned, hearted, edited, version, first_seen, last_seen)
@@ -569,10 +570,12 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 				c.ID, v.id, v.channelID, thread, nz(c.AuthorChannelID), nz(c.AuthorName), nz(c.AuthorAvatar),
 				c.AuthorIsCreator || c.AuthorChannelID != "" && c.AuthorChannelID == v.channelID, badges, c.Text, h,
 				published, precision, likes, likesText, c.ReplyCount, c.Pinned, c.Hearted, c.Edited, now, v.kind)
-			b.Queue(`INSERT INTO comment_versions (comment_id, version, seen_at, text, edited) VALUES ($1, 1, $2, $3, $4)
-				ON CONFLICT DO NOTHING`, c.ID, now, c.Text, c.Edited)
 		} else {
 			version := k.version
+			if version == 1 && (string(k.hash) != string(h) || c.Edited && !k.edited) {
+				b.Queue(keepFirstText, c.ID, now)
+			}
+			k.edited = k.edited || c.Edited
 			if string(k.hash) != string(h) {
 				version++
 				k.version, k.hash = version, h
@@ -635,19 +638,25 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 		return stored, fresh, freshReplies, nil
 	}
 	ev := outbox.New(ctx, now)
+	var counts outbox.Counts
 	err = pgx.BeginFunc(ctx, e.Pool, func(tx pgx.Tx) error {
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
-		if err := ev.Write(ctx, tx, outbox.Comments, ids...); err != nil {
+		if _, err := ev.Content(ctx, tx, outbox.Comments, ids...); err != nil {
 			return err
 		}
-		_, err := ev.Content(ctx, tx, outbox.Authors, slices.Collect(maps.Keys(authors))...)
+		var err error
+		if counts, err = ev.Metrics(ctx, tx, outbox.Comments, ids...); err != nil {
+			return err
+		}
+		_, err = ev.Content(ctx, tx, outbox.Authors, slices.Collect(maps.Keys(authors))...)
 		return err
 	})
 	if err != nil {
 		return stored, fresh, freshReplies, fmt.Errorf("storing comments: %w", err)
 	}
+	e.countEvents(counts)
 	for a := range newAuthors {
 		// Enrichment uses spare capacity only (P4); the job waits until then.
 		if _, err := queue.Ensure(ctx, e.Pool, queue.KindEnrich, a, "", queue.P4, now); err != nil {

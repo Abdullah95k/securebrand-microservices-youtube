@@ -63,17 +63,24 @@ func events(t *testing.T, pool *pgxpool.Pool) []event {
 // write adds the content and counts events of one observation at at.
 func write(t *testing.T, pool *pgxpool.Pool, at time.Time, tb outbox.Table, ids ...string) (content, metrics int64) {
 	t.Helper()
+	content, counts := writeWhy(t, pool, at, tb, ids...)
+	return content, counts.All()
+}
+
+// writeWhy is write, with why the counts went out.
+func writeWhy(t *testing.T, pool *pgxpool.Pool, at time.Time, tb outbox.Table, ids ...string) (int64, outbox.Counts) {
+	t.Helper()
 	ctx := context.Background()
 	ev := outbox.New(ctx, at)
 	content, err := ev.Content(ctx, pool, tb, ids...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	metrics, err = ev.Metrics(ctx, pool, tb, ids...)
+	counts, err := ev.Metrics(ctx, pool, tb, ids...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return content, metrics
+	return content, counts
 }
 
 func snapshot(t *testing.T, pool *pgxpool.Pool, at time.Time, views int64) {
@@ -187,6 +194,39 @@ func TestCommentEventsKeyedByPost(t *testing.T) {
 }
 
 // A playlist's event carries its items, and a changed list is a change.
+// The counts events say why they went out.
+func TestCountsSayWhy(t *testing.T) {
+	pool := dbtest.New(t)
+	for _, id := range []string{"fakeOBwhy1", "fakeOBwhy2", "fakeOBwhy3"} {
+		exec(t, pool, `INSERT INTO comments (id, parent_kind, parent_id, channel_id, text, text_hash, likes_min, first_seen, last_seen)
+			VALUES ($1, 'video', $2, $3, 'words', '\x00', 1, $4, $4)`, id, videoID, chID, t0)
+	}
+	all := []string{"fakeOBwhy1", "fakeOBwhy2", "fakeOBwhy3"}
+	// A content event alone is not a counts event.
+	if _, err := outbox.New(context.Background(), t0).Content(context.Background(), pool, outbox.Comments, all[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name string
+		at   time.Duration
+		sql  string
+		want outbox.Counts
+	}{
+		{"first", 0, ``, outbox.Counts{First: 3}},
+		{"again", time.Hour, ``, outbox.Counts{}},
+		{"one changed", 2 * time.Hour, `UPDATE comments SET likes_min = 5 WHERE id = 'fakeOBwhy1'`, outbox.Counts{Changed: 1}},
+		{"a day after the first", 24 * time.Hour, ``, outbox.Counts{Repeated: 2}},
+		{"changed and a day", 50 * time.Hour, `UPDATE comments SET reply_count = 2 WHERE id = 'fakeOBwhy3'`, outbox.Counts{Changed: 1, Repeated: 2}},
+	} {
+		if step.sql != "" {
+			exec(t, pool, step.sql)
+		}
+		if _, got := writeWhy(t, pool, t0.Add(step.at), outbox.Comments, all...); got != step.want {
+			t.Errorf("%s: %+v, want %+v", step.name, got, step.want)
+		}
+	}
+}
+
 func TestPlaylistEventsCarryItems(t *testing.T) {
 	pool := dbtest.New(t)
 	const pl = "PLfakeOUTBOX0001"

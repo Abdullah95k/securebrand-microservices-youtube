@@ -735,7 +735,7 @@ entities:
         present_pct: null
         origin: "InnerTube (scraped web API)"
         source: "properties.content.content"
-        stored_at: "comments.text; every version in comment_versions"
+        stored_at: "comments.text; every version of a text that changed in comment_versions"
         published_at: "not published"
         history: "versions"
         personal_data: true
@@ -927,7 +927,7 @@ entities:
     fetched: "Whenever a comment's text changes."
     fields:
       - name: "comment_versions"
-        meaning: "Every text we saw: comment_id, version, seen_at, text, edited"
+        meaning: "Every text of a comment that changed, the first included: comment_id, version, seen_at, text, edited. Since January 2027 a comment that never changed has no row (its first text is comments.text)"
         type: "row"
         example: "UgzFAKE…, 2, 2026-11-05T10:00:00Z, 'example text (edited)', true"
         present: sometimes

@@ -233,8 +233,11 @@ func TestFirstReadScansEditsRepliesAndDeletions(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM comments WHERE id = 'fakeC00' AND pinned AND hearted`); n != 1 {
 		t.Error("pinned and hearted must be kept")
 	}
-	if n := r.count(t, `SELECT count(*) FROM comment_versions`); n != 10 {
+	if n := r.count(t, `SELECT count(*) FROM comments WHERE version = 1`); n != 10 {
 		t.Error("every comment starts with version 1")
+	}
+	if n := r.count(t, `SELECT count(*) FROM comment_versions`); n != 0 {
+		t.Error("a first text is stored once, in comments")
 	}
 	if n := r.count(t, `SELECT count(*) FROM authors`); n != 10 {
 		t.Errorf("authors: %d", n)

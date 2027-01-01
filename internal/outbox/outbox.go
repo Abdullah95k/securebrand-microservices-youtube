@@ -235,6 +235,9 @@ func build(t Table) Table {
 			), h AS (
 				SELECT id, key, payload, sha256(convert_to(jsonb_build_object('counts', payload->'counts',
 					'live_viewers', payload #> '{observed,live_viewers}')::text, 'UTF8')) AS mh FROM cur
+			), sent AS (
+				SELECT entity_id, metrics_hash AS mh FROM outbox_state
+				WHERE kind = '%[2]s' AND entity_id = ANY($1::text[])
 			), changed AS (
 				INSERT INTO outbox_state AS s (kind, entity_id, metrics_hash, metrics_at)
 				SELECT '%[2]s', id, mh, $2::timestamptz FROM h
@@ -242,10 +245,14 @@ func build(t Table) Table {
 					WHERE s.metrics_hash IS DISTINCT FROM EXCLUDED.metrics_hash OR s.metrics_at IS NULL
 						OR s.metrics_at <= EXCLUDED.metrics_at - interval '1 day'
 				RETURNING entity_id
+			), added AS (
+				INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
+				SELECT '%[3]s', h.id, h.key, $2::timestamptz, h.payload, $3::jsonb
+				FROM h JOIN changed ON changed.entity_id = h.id ORDER BY h.id
+				RETURNING entity_id
 			)
-			INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
-			SELECT '%[3]s', h.id, h.key, $2::timestamptz, h.payload, $3::jsonb
-			FROM h JOIN changed ON changed.entity_id = h.id ORDER BY h.id`,
+			SELECT count(*) FILTER (WHERE sent.mh IS NULL), count(*) FILTER (WHERE sent.mh <> h.mh), count(*) FILTER (WHERE sent.mh = h.mh)
+			FROM added JOIN h ON h.id = added.entity_id LEFT JOIN sent ON sent.entity_id = added.entity_id`,
 			t.name, t.kind, t.metricsKind, t.key, t.metrics)
 	}
 	return t
@@ -294,18 +301,28 @@ func (e *Events) Content(ctx context.Context, q db.Querier, t Table, ids ...stri
 	return tag.RowsAffected(), nil
 }
 
+// Counts is how many counts events a write added, by why they went out.
+type Counts struct {
+	First    int64 // the item's first counts
+	Changed  int64 // a count changed since the last one
+	Repeated int64 // nothing changed, but the last one went out a day or more before
+}
+
+// All is how many it added in all.
+func (c Counts) All() int64 { return c.First + c.Changed + c.Repeated }
+
 // Metrics adds a counts event for each of ids whose counts changed since
 // the last one, or whose last one went out a day or more before. It
 // returns how many it added.
-func (e *Events) Metrics(ctx context.Context, q db.Querier, t Table, ids ...string) (int64, error) {
+func (e *Events) Metrics(ctx context.Context, q db.Querier, t Table, ids ...string) (Counts, error) {
+	var c Counts
 	if len(ids) == 0 || t.metricsSQL == "" {
-		return 0, nil
+		return c, nil
 	}
-	tag, err := q.Exec(ctx, t.metricsSQL, ids, e.at, e.prov)
-	if err != nil {
-		return 0, fmt.Errorf("outbox: %s events: %w", t.metricsKind, err)
+	if err := q.QueryRow(ctx, t.metricsSQL, ids, e.at, e.prov).Scan(&c.First, &c.Changed, &c.Repeated); err != nil {
+		return Counts{}, fmt.Errorf("outbox: %s events: %w", t.metricsKind, err)
 	}
-	return tag.RowsAffected(), nil
+	return c, nil
 }
 
 // Write adds both: content events, then counts events.
@@ -449,8 +466,9 @@ func (e *Events) MediaEvent(ctx context.Context, q db.Querier, kind string, keys
 	return tag.RowsAffected(), nil
 }
 
-// Keep is how long sent events stay (the owner, 7 November): they are
-// copies made for sending, and the data stays in its tables.
+// Keep is how long sent events stay when the scheduler isn't told (the
+// chart tells it: 6 hours, the owner, 1 January): they are copies made for
+// sending, and the data stays in its tables.
 const Keep = 7 * 24 * time.Hour
 
 // Prune deletes events sent before cutoff, a batch at a time, and returns

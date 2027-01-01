@@ -1012,14 +1012,33 @@ The files stay as they are (JSON lines, readable with any tool), next to the pro
 
 Every change yts stores also goes into an outbox table, in the same save (REQ-010 fix 12). The relay (`ytcollect relay`, its own
 service on the cluster) sends the outbox to the platform's Kafka: each event as the contract's message (`content.*`, checked first)
-and as yts's own (`yt.*`), in one Kafka transaction per batch. Sent events are deleted after 7 days; unsent ones stay until sent.
+and as yts's own (`yt.*`), in one Kafka transaction per batch. Sent events are deleted after a while; unsent ones stay until sent.
 While the relay is off or Kafka is down, events wait in the outbox and go when it is back.
 
-Sent events stay in the outbox for `scheduler.outboxKeep` (default `168h`, the owner's 7 days of 7 November), then the
-scheduler's hourly "outbox prune" deletes them; unsent events are never deleted. So the outbox levels off at that many days
-of events: about 4.1 KB each (4.6 GB on 14 November, with 10 exits for most of the week; about 2–4 times as much a day with
-40). A shorter keep makes it smaller at once (the next hourly prune); Kafka keeps the events, and the copy here only serves a
-replay. The value is the owner's to choose.
+Sent events stay in the outbox for `scheduler.outboxKeep` (`6h`, the owner's choice of 1 January, D-209; 7 days before), then
+the scheduler's hourly "outbox prune" deletes them; unsent events are never deleted, however long the relay is off. Kafka keeps
+the events (`yt.*` for 3 days), and the copy here only serves a replay: of the last 6 hours then, no longer. The value is the
+owner's to choose.
+
+**Its size:** an event takes about 1.2 KB with its indexes (measured with synthetic rows: a comment 1.6 KB, its counts 0.8, a
+commenter 1.0, a video 2.6, a video's counts 0.8), and the table settles at about one and a half times the events it keeps. At
+about 7.5 million events a day (1 January) that is 3 to 4 GB with 6 hours, by calculation. (The 4.1 KB named here before was per
+request to YouTube, not per event.)
+
+**A much shorter keep goes in steps** (half of the last value each time, with two prunes in between), so that no single prune
+deletes days of events. The table then holds the free room and uses it again, but the disk gets it back only from
+`VACUUM (FULL, VERBOSE) event_outbox;`. The worker, the scheduler and the relay can stay up: what they write waits meanwhile, and a
+job's lease is 15 minutes. So: once the last step is reached, on a direct connection (not PgBouncer), with
+`SET lock_timeout = '5s'; SET statement_timeout = '5min';`, not during the nightly dump, and after a plain
+`VACUUM (VERBOSE) event_outbox;`.
+
+**Why comments' counts go out** (since January 2027): `yt_outbox_comment_counts_total`, by `why`. `first` is a new comment's first
+likes and replies, which its `content.comment` carries too; `changed` a change; `repeated` the daily repeat of unchanged ones,
+which the contract asks for.
+
+```
+sum by (why) (increase(yt_outbox_comment_counts_total[24h]))
+```
 
 What is waiting, by kind:
 
@@ -2250,3 +2269,38 @@ These should stay at 0. Anything else is a comment on a video over two days old 
 ```
 sum by (tier, age) (increase(yt_comment_checks_total{count="first_none",new!="no",age!~"0-2d|no_date"}[24h]))
 ```
+
+## 39. A comment's first text, stored once
+
+`comments` holds each comment as it is now. `comment_versions` holds the texts of comments that changed: the first one, and every
+later one. Since January 2027 a comment gets rows there only once it changes (its text, or the mark "(edited)"): then its first text,
+with the time it was first seen, and the new one. Before, every comment's first text was stored in both tables, so nearly all of
+`comment_versions` was such copies: about 10.8 million rows, about 3 GB (1 January, by calculation). Nothing reads them: for a comment
+that never changed, the text in `comments` is its first.
+
+**To remove the copies** (`scheduler.removeFirstTexts`, off): it deletes stored rows, so only with the owner's word. Before, every
+worker must run a version that stores a first text once (an older one would bring new copies). Then set it to true and deploy. The
+scheduler's task "first comment texts" goes through the table every minute, 1,000 pages at a time: about 4 hours for 10 million rows,
+and about 3 GB of WAL. Measured with synthetic comments: one step (50 pages) holds its rows for about 30 ms, and a job that changes one of
+these comments waits that long.
+
+It deletes only rows that say nothing `comments` doesn't: version 1 of a comment that is still at version 1, with the same text, the
+same mark and the same time. Everything else stays: the texts of comments that changed, and any row that differs. It goes through the
+table again until a whole pass finds none, then it stops for good; the value can go back to false.
+
+How far it is (`removed` rows; `done` at the end):
+
+```sql
+SELECT value FROM settings WHERE key = 'comment_first_texts';
+```
+
+How many copies are left (read-only, a minute or more on the whole table):
+
+```sql
+SET statement_timeout = '5min';
+SELECT count(*) AS rows, count(*) FILTER (WHERE v.version = 1 AND c.version = 1 AND c.text = v.text AND c.edited = v.edited AND c.first_seen = v.seen_at) AS copies
+FROM comment_versions v LEFT JOIN comments c ON c.id = v.comment_id;
+```
+
+**To give the room back to the disk,** once it is done: `VACUUM (FULL, VERBOSE) comment_versions;`, as for the outbox (§16). It is
+quick then, because few rows are left.

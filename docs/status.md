@@ -179,6 +179,13 @@ The current state of the YouTube collector, for the owner and the master session
         made 101,000 checks that found the count unchanged or no comments. Up to 88,900 of them would stop, about 7,700 requests
         an hour or 15% of all; tier B up to 17,000 of 23,900, about 1,400 an hour.
       - **What would come later:** 100 of tier A's 101,000 such checks and 38 of tier B's 23,900 found something new.
+      - **After three days: it works for tier A (the master's counts of the 24 hours to 1 January, 09:10).** 212,266 checks stopped
+        at the page, about 440,000 requests less by the 2.1 a check of December. New comments didn't fall: 35,165 and 8,899
+        replies, 24,491 and 6,841 before (the tier's channels are more now too). Of the 15,782 full checks under an unchanged
+        count, 16 found something new (0.1%; the limit was 3%). 95 blocked of 1,743,609 requests, nothing late.
+      - **Next, tier C instead of tier B:** B has 20 channels with 2 uploads a day left and 6 such checks a day. C has 636 channels
+        and 31,091, of which 103 found something (0.3%). Only its videos' first two days can stop, 3 checks of 4; after that
+        they are a day or a week apart and full anyway. That is at most about 38,000 requests a day (2%), by calculation.
     - **View counts (the master's last count, 29 December):** clearly lower than the one before in 0.75% of the pairs 15 to 45
       minutes apart and 0.09% of those further apart. As before; this is no longer counted.
   - **The first night of `41b97df` (the master's counts, 28 December, 08:12):** in 8 hours 407,618 requests (about 51,000 an hour),

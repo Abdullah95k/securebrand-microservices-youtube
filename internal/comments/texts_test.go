@@ -12,6 +12,7 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/comments"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/fakeyt"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/metrics"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/queue"
 )
@@ -296,5 +297,36 @@ func TestChangeWaitsForTheRemoval(t *testing.T) {
 	}
 	if got := r.versions(t, "fakeC01"); !slices.Equal(got, []string{"1 comment 1", "2 changed"}) {
 		t.Errorf("versions: %q", fmt.Sprint(got))
+	}
+}
+
+// With LeaveOutFirstCounts a new comment goes out once: its first likes and
+// replies with the comment alone. A change goes out as counts.
+func TestLeaveOutFirstCounts(t *testing.T) {
+	r := newRig(t)
+	reg := metrics.New()
+	r.eng.Metrics, r.eng.LeaveOutFirstCounts = reg, true
+	cs := fakeComments(5)
+	cs[0].Replies = []fakeyt.FakeComment{{ID: "fakeLOreply", Text: "a reply", Author: author(40), Ago: "5 minutes ago"}}
+	r.serve(cs)
+	r.run(t, queue.KindComments)
+	sameCounts(t, "first read", r.events(t), map[string]int{"author": 6, "comment": 6, "comment_coverage": 1})
+	cs[2].Likes = "8"
+	r.serve(cs)
+	r.run(t, queue.KindSweep)
+	if n := r.count(t, `SELECT count(*) FROM event_outbox WHERE kind = 'comment_metrics' AND entity_id = 'fakeC02' AND payload->'counts'->>'likes_min' = '8'`); n != 1 || r.events(t)["comment_metrics"] != 1 {
+		t.Errorf("%d events for the change, %d counts events in all; want 1 and 1", n, r.events(t)["comment_metrics"])
+	}
+	var b strings.Builder
+	if _, err := reg.WriteTo(&b); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`{why="left_out"} 6`, `{why="changed"} 1`} {
+		if !strings.Contains(b.String(), "yt_outbox_comment_counts_total"+want+"\n") {
+			t.Errorf("want yt_outbox_comment_counts_total%s in\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), `yt_outbox_comment_counts_total{why="first"}`) {
+		t.Error("no first counts were sent, so none may be counted as sent")
 	}
 }

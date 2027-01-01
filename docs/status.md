@@ -38,8 +38,10 @@ The current state of the YouTube collector, for the owner and the master session
       comments. Runbook §39.
     - **Waiting for the owner's word:** removing the copies from before, about 3 GB (`scheduler.removeFirstTexts`, off). Only rows that
       say nothing `comments` doesn't; texts of comments that changed stay. Runbook §39.
-    - **Why comments' counts go out is counted** (`yt_outbox_comment_counts_total`): up to 65% of `content.metrics` may be a new comment's first
-      likes and replies, which `content.comment` carries too. Whether they can be left out is the master's question. Runbook §16.
+    - **A new comment can go out once instead of twice (built; off; agreed with the master, 1 January; no contract change):** its
+      first likes and replies are in `content.comment` and went out again as `content.metrics`, up to 65% of that topic (calculated: up to
+      2 million events a day). With `worker.leaveOutFirstCommentCounts` they don't, where `content.comment` of the same save carries
+      them. Changes and the daily repeat go out as before. New metric `yt_outbox_comment_counts_total`. Runbook §16.
   - **The scheduler ran out of memory from about 01:15 on 1 January and restarted about every 5 minutes (75 times until 08:22, the
     master's log).** The daily task `keyword suggestions` held the words of all videos of a week in memory, and every new channel
     brings about 627. Collecting went on: each start still ran the short and hourly tasks. Until the fix is live the task can be

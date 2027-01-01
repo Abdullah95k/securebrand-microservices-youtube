@@ -76,6 +76,11 @@ type Engine struct {
 	// (light.go). Never on a hot channel.
 	Light   map[policy.Tier]bool
 	Metrics *metrics.Registry // nil: none
+
+	// LeaveOutFirstCounts: a new comment's first likes and replies go out
+	// with the comment alone (content.comment), not again as counts
+	// (content.metrics). Changes and the daily repeat go out as always.
+	LeaveOutFirstCounts bool
 	// Videos also uses the watch pages that comment checks open (nil: no).
 	Videos Videos
 	// APICounts: the official API's numbers are read before each check of a
@@ -643,11 +648,8 @@ func (e *Engine) store(ctx context.Context, v video, cs []ytparse.Comment, known
 		if err := tx.SendBatch(ctx, b).Close(); err != nil {
 			return err
 		}
-		if _, err := ev.Content(ctx, tx, outbox.Comments, ids...); err != nil {
-			return err
-		}
 		var err error
-		if counts, err = ev.Metrics(ctx, tx, outbox.Comments, ids...); err != nil {
+		if counts, err = ev.SaveComments(ctx, tx, e.LeaveOutFirstCounts, ids...); err != nil {
 			return err
 		}
 		_, err = ev.Content(ctx, tx, outbox.Authors, slices.Collect(maps.Keys(authors))...)

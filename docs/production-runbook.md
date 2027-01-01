@@ -1034,7 +1034,15 @@ job's lease is 15 minutes. So: once the last step is reached, on a direct connec
 
 **Why comments' counts go out** (since January 2027): `yt_outbox_comment_counts_total`, by `why`. `first` is a new comment's first
 likes and replies, which its `content.comment` carries too; `changed` a change; `repeated` the daily repeat of unchanged ones,
-which the contract asks for.
+which the contract asks for; `left_out` first ones that were not sent again (below).
+
+**To leave the first ones out** (`worker.leaveOutFirstCommentCounts`, off; agreed with the platform on 1 January): a new comment then
+goes out once, with its likes and replies in `content.comment`, and not a second time as `content.metrics`. Only when its
+`content.comment` of the same save carries both; for a reply its likes, as YouTube gives a reply no number of replies. A comment without
+one of them, or already sent before, goes out as always. So do every change, the daily repeat, and all counts of videos, posts and
+channels. Readers of the counts must take a comment's first ones from `content.comment`: analysis and the ClickHouse table `comments`
+do; the ClickHouse view `metrics_latest` has no row for a comment until its counts change or repeat. Setting it back to false
+sends first ones again from then on; those left out before come with their next change or daily repeat.
 
 ```
 sum by (why) (increase(yt_outbox_comment_counts_total[24h]))

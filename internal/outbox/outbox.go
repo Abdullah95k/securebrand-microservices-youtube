@@ -28,6 +28,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/provenance"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/version"
@@ -89,6 +91,10 @@ type Table struct {
 	// removal, is not one.
 	metricsKind string
 	metrics     string
+	// said (SQL, of t) is true when the content event carries all that the
+	// counts event would: only then can an item's first counts be left out
+	// (SaveComments). Empty: never.
+	said string
 
 	contentSQL, metricsSQL string
 }
@@ -152,6 +158,9 @@ var (
 		metrics: `jsonb_build_object(
 			'counts', jsonb_build_object('likes_min', t.likes_min, 'likes_text', t.likes_text, 'reply_count', t.reply_count),
 			'parent_kind', t.parent_kind, 'parent_id', t.parent_id, 'thread_id', t.thread_id, 'channel_id', t.channel_id)`,
+		// As package contract writes both: no counts for a deleted comment,
+		// and no number of replies for a reply.
+		said: `t.deleted_at IS NULL AND t.likes_min IS NOT NULL AND (t.reply_count IS NOT NULL OR t.thread_id <> '')`,
 	})
 	// A playlist's event carries its items, removed ones too (with when).
 	Playlists = build(Table{
@@ -210,7 +219,8 @@ var PlatformLinks = build(Table{
 })
 
 // build writes a table's two statements. $1: the IDs; $2: the observation
-// time; $3: the provenance.
+// time; $3: the provenance; of the counts' $4: the IDs whose first counts
+// are left out where the content event said them.
 func build(t Table) Table {
 	if t.id == "" {
 		t.id = "id"
@@ -227,13 +237,17 @@ func build(t Table) Table {
 		)
 		INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
 		SELECT '%[2]s', cur.id, cur.key, $2::timestamptz, cur.payload, $3::jsonb
-		FROM cur JOIN changed ON changed.entity_id = cur.id ORDER BY cur.id`,
+		FROM cur JOIN changed ON changed.entity_id = cur.id ORDER BY cur.id
+		RETURNING entity_id`,
 		t.name, t.kind, t.key, t.payload, t.compare, t.id)
 	if t.metricsKind != "" {
+		if t.said == "" {
+			t.said = "false"
+		}
 		t.metricsSQL = fmt.Sprintf(`WITH cur AS (
-				SELECT t.id, %[4]s AS key, %[5]s AS payload FROM %[1]s t WHERE t.id = ANY($1::text[])
+				SELECT t.id, %[4]s AS key, %[5]s AS payload, %[6]s AS said FROM %[1]s t WHERE t.id = ANY($1::text[])
 			), h AS (
-				SELECT id, key, payload, sha256(convert_to(jsonb_build_object('counts', payload->'counts',
+				SELECT id, key, payload, said, sha256(convert_to(jsonb_build_object('counts', payload->'counts',
 					'live_viewers', payload #> '{observed,live_viewers}')::text, 'UTF8')) AS mh FROM cur
 			), sent AS (
 				SELECT entity_id, metrics_hash AS mh FROM outbox_state
@@ -245,15 +259,17 @@ func build(t Table) Table {
 					WHERE s.metrics_hash IS DISTINCT FROM EXCLUDED.metrics_hash OR s.metrics_at IS NULL
 						OR s.metrics_at <= EXCLUDED.metrics_at - interval '1 day'
 				RETURNING entity_id
+			), due AS (
+				SELECT h.id, h.key, h.payload, h.mh, sent.mh AS was,
+					COALESCE(sent.mh IS NULL AND h.said AND h.id = ANY($4::text[]), false) AS left_out
+				FROM h JOIN changed ON changed.entity_id = h.id LEFT JOIN sent ON sent.entity_id = h.id
 			), added AS (
 				INSERT INTO event_outbox (kind, entity_id, partition_key, observed_at, payload, provenance)
-				SELECT '%[3]s', h.id, h.key, $2::timestamptz, h.payload, $3::jsonb
-				FROM h JOIN changed ON changed.entity_id = h.id ORDER BY h.id
-				RETURNING entity_id
+				SELECT '%[3]s', id, key, $2::timestamptz, payload, $3::jsonb FROM due WHERE NOT left_out ORDER BY id
 			)
-			SELECT count(*) FILTER (WHERE sent.mh IS NULL), count(*) FILTER (WHERE sent.mh <> h.mh), count(*) FILTER (WHERE sent.mh = h.mh)
-			FROM added JOIN h ON h.id = added.entity_id LEFT JOIN sent ON sent.entity_id = added.entity_id`,
-			t.name, t.kind, t.metricsKind, t.key, t.metrics)
+			SELECT count(*) FILTER (WHERE was IS NULL AND NOT left_out), count(*) FILTER (WHERE was <> mh),
+				count(*) FILTER (WHERE was = mh), count(*) FILTER (WHERE left_out) FROM due`,
+			t.name, t.kind, t.metricsKind, t.key, t.metrics, t.said)
 	}
 	return t
 }
@@ -306,6 +322,7 @@ type Counts struct {
 	First    int64 // the item's first counts
 	Changed  int64 // a count changed since the last one
 	Repeated int64 // nothing changed, but the last one went out a day or more before
+	LeftOut  int64 // not added: the item's first counts, which its content event said (SaveComments)
 }
 
 // All is how many it added in all.
@@ -315,14 +332,43 @@ func (c Counts) All() int64 { return c.First + c.Changed + c.Repeated }
 // the last one, or whose last one went out a day or more before. It
 // returns how many it added.
 func (e *Events) Metrics(ctx context.Context, q db.Querier, t Table, ids ...string) (Counts, error) {
+	return e.metrics(ctx, q, t, nil, ids)
+}
+
+// metrics is Metrics. The first counts of those in said are left out when
+// the content event carries them (Table.said): they count as sent, so the
+// next change and the daily repeat go out as always.
+func (e *Events) metrics(ctx context.Context, q db.Querier, t Table, said, ids []string) (Counts, error) {
 	var c Counts
 	if len(ids) == 0 || t.metricsSQL == "" {
 		return c, nil
 	}
-	if err := q.QueryRow(ctx, t.metricsSQL, ids, e.at, e.prov).Scan(&c.First, &c.Changed, &c.Repeated); err != nil {
+	if err := q.QueryRow(ctx, t.metricsSQL, ids, e.at, e.prov, said).Scan(&c.First, &c.Changed, &c.Repeated, &c.LeftOut); err != nil {
 		return Counts{}, fmt.Errorf("outbox: %s events: %w", t.metricsKind, err)
 	}
 	return c, nil
+}
+
+// SaveComments adds comments' events as Write does, and returns why their
+// counts went out. With leaveOut, a comment's first counts don't go out
+// again as counts when the content event of this same save carries them
+// (the platform's agreement of 1 January).
+func (e *Events) SaveComments(ctx context.Context, q db.Querier, leaveOut bool, ids ...string) (Counts, error) {
+	if len(ids) == 0 {
+		return Counts{}, nil
+	}
+	rows, err := q.Query(ctx, Comments.contentSQL, ids, e.at, e.prov)
+	if err != nil {
+		return Counts{}, fmt.Errorf("outbox: %s events: %w", Comments.kind, err)
+	}
+	said, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return Counts{}, fmt.Errorf("outbox: %s events: %w", Comments.kind, err)
+	}
+	if !leaveOut {
+		said = nil
+	}
+	return e.metrics(ctx, q, Comments, said, ids)
 }
 
 // Write adds both: content events, then counts events.

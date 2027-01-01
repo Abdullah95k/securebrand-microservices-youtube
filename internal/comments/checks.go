@@ -182,10 +182,10 @@ func (e *Engine) countEvents(c outbox.Counts) {
 	if e.Metrics == nil {
 		return
 	}
-	for why, n := range map[string]int64{"first": c.First, "changed": c.Changed, "repeated": c.Repeated} {
+	for why, n := range map[string]int64{"first": c.First, "changed": c.Changed, "repeated": c.Repeated, "left_out": c.LeftOut} {
 		if n > 0 {
 			e.Metrics.Add("yt_outbox_comment_counts_total",
-				"Events with a comment's likes and replies: its first ones (content.comment carries the same), a change, or the daily repeat of unchanged ones",
+				"Events with a comment's likes and replies: its first ones (content.comment carries the same), a change, or the daily repeat of unchanged ones; left_out: first ones not sent again (worker -leave-out-first-comment-counts)",
 				map[string]string{"why": why}, float64(n))
 		}
 	}

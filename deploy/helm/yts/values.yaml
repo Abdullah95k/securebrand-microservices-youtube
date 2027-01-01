@@ -148,6 +148,11 @@ worker:
   # still comes at least once a day, once a week for videos over 7 days old.
   # Clients' channels are always checked in full. Runbook §34.
   lightCommentChecks: []
+  # Don't send a new comment's first likes and replies again as
+  # content.metrics when its content.comment carries them. Changes and the
+  # daily repeat go out as always. Off until the platform sets it (its
+  # agreement of 1 January). Runbook §16.
+  leaveOutFirstCommentCounts: false
   # A video's views, likes and comment count from the page its comment check
   # opens anyway, instead of a request of their own (runbook §32):
   # "off"; "compare": only compared with the video's last reading and counted

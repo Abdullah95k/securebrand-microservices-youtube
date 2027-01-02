@@ -1,6 +1,6 @@
 # yts status
 
-The current state of the YouTube collector, for the owner and the master session. Updated **1 January 2027** (Iraq time).
+The current state of the YouTube collector, for the owner and the master session. Updated **2 January 2027** (Iraq time).
 
 ## Where it stands
 
@@ -30,34 +30,54 @@ The current state of the YouTube collector, for the owner and the master session
     - **Everything fits again, and no tier is stretched:** the plans of 14:11, 15:12 and 16:15 had room for 68,824, 68,949 and 69,090
       requests an hour, with 63,266, 63,817 and 64,171 asked for. If it grows on like that, following pauses by itself during the night.
     - **No raw answer was dropped** in the first 3 hours (about 9,400 in the 24 hours before). The scheduler uses little memory and hasn't
-      restarted since 15:17. The first daily run of `keyword suggestions` with the new code is still to come.
+      restarted since 15:17. The first daily run of `keyword suggestions` with the new code went well in the night (at most 15 MB).
     - **Blocks:** 0.29 per 1,000 requests over 3 hours (the limit for 30 jobs is 0.5 over a day), with 85,550 requests in the last hour.
     - **First loads cost less:** the channels of tier C followed on 29 December took 7,517 requests each in two days, those of 30 December
       3,336 (the release came at 21:37 that day), those of 31 December 1,730 so far. Calculated: 2,500. Their two days end on 2 January.
     - **One warning of the relay (57P05), harmless:** the server had ended a database connection that sat idle, just before yts used it. The
       step ran again a minute later. Fixed (built): yts closes idle connections after 60 to 90 seconds (5 to 6 minutes
       before); the server ends them after 120 (the master's set-up script).
-  - **Next release, 2 January in the morning: `ec18789`** ([pull request 167](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/167),
-    merged), together with 36 jobs at once if the night was calm (the owner's yes through the master, 1 January). Back to 30 at
-    more than 0.5 blocked requests in 1,000 over a day, more than 1 in an hour, or an IP set aside.
+  - **Since 07:56 on 2 January it runs `ec18789`** ([pull request 167](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/167))
+    with 36 jobs at once (the owner's yes through the master, 1 January). In the first 20 minutes 37 requests were refused, one per IP, then none of
+    28,800 requests. Back to 30 at more than 0.5 blocked requests in 1,000 over a day, more than 1 in an hour, or an IP set aside.
+    - **The night before, with 30 jobs (the master's figures, 07:47):** 63,566 requests an hour asked for, room for 71,616, no tier
+      stretched, following never paused. 55 blocks in 673,245 requests (0.08 in 1,000), 14 late jobs, none given up, 664 GB of disk free.
+  - **Next release, 2 January in the afternoon or evening: `bc53e31`** ([pull request 168](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/168),
+    merged; "built with pull request 168" below), with `worker.refreshMonth: 24h` and `worker.refreshNew: 1h` (the owner, 2 January,
+    01:20: "yes to all three").
+  - **New channels followed: 60 a day, all from the owner's lists** (`discovery.followPerDay` 60, `discovery.ownerShare` 1, since 30
+    December, while the list of 777 loaded; it is in). 1,965 of the owner's channels and 3,145 found ones with a score of 0.7 or more
+    wait. More a day, half of them found ones, once the next point is clear.
+  - **Open: too many videos may count as about Iraq (2 January; not yet confirmed for production).** The master found foreign channels
+    collected in full although few of their videos name Iraq or an Iraqi town: of the 10,915 matches at 91 channels under 30%, 7,945 come from
+    another keyword. Three weaknesses of yts:
+    - **Its own keywords:** the daily task `keyword suggestions` turns up to 20 frequent words a day into keywords by itself, and each then
+      counts alone. Its test (60% of the word's videos are about Iraq) says nothing when most stored videos are: in a test here 19 of 41
+      neutral words passed in one run at 75%, and 20, the most a day, at 80%. yts asked the master to pause the task until this is counted
+      (`scheduler.pauseTasks`) and sent the query.
+    - **The way up (D-076):** an "only what matches" channel moves to full collection once 2 of the feed's latest 15 uploads match, asked at every
+      feed check. By calculation a busy channel with 3% of its videos about Iraq gets there within a month in 9 of 10 cases.
+    - **No way back,** and comment checks of videos that don't match go on after `ytcollect channels set -kind mention`.
+    - **Proposed, not built:** words judged by how much more frequent they are at Iraqi channels than at foreign ones; the share counted over
+      28 days; a weekly way back, off at first. What changes which channels are collected in full waits for the owner's own yes.
   - **More channels with the 70 IPs we have (the owner, 1 January: "try to find a way to optimize what we have in the best way
     possible as we still need many more pages in the future").** In the 24 hours to that evening yts sent 1,964,662 requests: 736,113
     for comment checks and 685,988 for videos' own readings. By calculation 36 jobs have room for 1,270 more channels of tier C. What
-    saves requests, built with this document, for the release after that:
+    saves requests, built with pull request 168:
     - **Comment lists that fit on one page are asked for once, not twice.** About 38,000 requests a day, more while new channels load.
       Nothing is lost: the same comments are stored. It checks itself on 1 list in 20. No setting, no migration, no contract
       change. New metrics `yt_comment_first_page_total` and `yt_comment_newest_link_total`. Runbook §34.
-    - **Two settings for how often tier A's videos are read for their views, likes and comment count, off until the owner decides**
-      (the master asks on 2 January): `worker.refreshMonth`, videos of 7 to 30 days once a day instead of every 6 hours, saves
+    - **Two settings for how often tier A's videos are read for their views, likes and comment count, both approved by the
+      owner** (2 January, 01:20) **and set with the next release:** `worker.refreshMonth`, videos of 7 to 30 days once a day instead of every 6 hours, saves
       271,600 a day; `worker.refreshNew`, videos under 2 days once an hour instead of every half hour, 168,000. Numbers in between
       are then missing, and a removed or renamed video is noticed later. Clients' channels and streams about to start stay as they
       are. No migration, no contract change. Runbook §32.
     - **Room by calculation:** 1,680 channels with the first point and the review over the API, 2,230 with the videos of 7 to 30 days
       too, 2,570 with the new videos as well. 3,131 channels wait at a score of 0.7 or more.
-  - **A storage that is off can't cost pictures (built with this document).** Found on 1 January, before the master's planned work on
+  - **A storage that is off can't cost pictures (built with pull request 168).** Found on 1 January, before the master's planned work on
     Garage: a picture is given up after 5 failures, and a cut connection or HTTP 5xx from the storage counted. Now these, 429
     and 403 don't count any more; a refused connection and no answer never did. Runbook §4.
-  - **The alert `APIQuotaExhausted` is taken out (built with this document):** it was raised on every day on which all 95 API searches were used,
+  - **The alert `APIQuotaExhausted` is taken out (built with pull request 168):** it was raised on every day on which all 95 API searches were used,
     which is the plan. `yt_api_quota_used_units` stays, and so do the alerts for the other units and for refusals.
   - **YouTube's database gets smaller (1 January).** It is the biggest on the server at about 45 GB; about 23 of these can go without
     losing anything collected.

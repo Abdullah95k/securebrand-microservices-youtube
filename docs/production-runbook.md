@@ -1679,7 +1679,7 @@ first reading of comments or a full re-read opens count as `taken` too, but most
 
 The capacity plan counts a video's refreshes as they really come: none where a comment check's page stands for them.
 
-**Reading tier A's videos less often (`worker.refreshNew`, `worker.refreshMonth`; the owner decides).** Comment checks run every hour
+**Reading tier A's videos less often (`worker.refreshNew`, `worker.refreshMonth`; approved by the owner, 2 January).** Comment checks run every hour
 on a tier A video under 2 days old, and once a day on one of 7 to 30 days, and their page is a reading too. So about half of the
 readings of the new ones, and 3 of 4 of the older ones, are requests of their own:
 

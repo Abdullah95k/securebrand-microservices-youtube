@@ -42,9 +42,19 @@ The current state of the YouTube collector, for the owner and the master session
     28,800 requests. Back to 30 at more than 0.5 blocked requests in 1,000 over a day, more than 1 in an hour, or an IP set aside.
     - **The night before, with 30 jobs (the master's figures, 07:47):** 63,566 requests an hour asked for, room for 71,616, no tier
       stretched, following never paused. 55 blocks in 673,245 requests (0.08 in 1,000), 14 late jobs, none given up, 664 GB of disk free.
-  - **Next release, 2 January in the afternoon or evening: `bc53e31`** ([pull request 168](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/168),
-    merged; "built with pull request 168" below), with `worker.refreshMonth: 24h` and `worker.refreshNew: 1h` (the owner, 2 January,
-    01:20: "yes to all three").
+    - **The morning with 36 jobs (07:56 to 10:39):** room for about 84,000 requests an hour, 64,321 asked for, 4 late jobs, none given up; 22
+      blocks in 92,851 requests in the last hour (0.24 in 1,000; 30 jobs had 0.29 on the afternoon of 1 January).
+    - **290 failing jobs at 10:57, nothing to repair:** 271 are pictures every IP was refused, set aside on purpose; 15 met the storage while
+      it was away and try again by themselves.
+    - **Feeds answering HTTP 503:** 211 checks in 24 hours, 145 of them from 07:45 to 10:45. Each next try worked, so a new upload is noticed
+      about 2 minutes later. yts reads the channels' tabs instead at a 404, and for all channels for 30 minutes when more than 20 of the last
+      100 feed checks failed. Left as it is (0.2% of the jobs' time); to look at again when the same check fails three times in a row.
+  - **Since 10:41 on 2 January it runs `bc53e31`** ([pull request 168](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/168);
+    "built with pull request 168" below), with `worker.refreshMonth: 24h` and `worker.refreshNew: 1h` (the owner, 2 January, 01:20: "yes to
+    all three") and the daily task `keyword suggestions` paused until pull request 169 is live. By calculation that leaves room for about
+    39,600 requests an hour (19,700 before); the full figures come on 3 January.
+  - **Next, without a release of its own:** `worker.leaveOutFirstCommentCounts: true` (the master, 2 January). Of 214,545 comment counts in 3
+    hours 185,918 (87%) repeated what the comment's own event had just said, about 1.5 million events a day.
   - **New channels followed: 60 a day, all from the owner's lists** (`discovery.followPerDay` 60, `discovery.ownerShare` 1, since 30
     December, while the list of 777 loaded; it is in). 1,965 of the owner's channels and 3,145 found ones with a score of 0.7 or more
     wait. More a day, half of them found ones, once the next point is clear.
@@ -74,7 +84,7 @@ The current state of the YouTube collector, for the owner and the master session
       Nothing is lost: the same comments are stored. It checks itself on 1 list in 20. No setting, no migration, no contract
       change. New metrics `yt_comment_first_page_total` and `yt_comment_newest_link_total`. Runbook §34.
     - **Two settings for how often tier A's videos are read for their views, likes and comment count, both approved by the
-      owner** (2 January, 01:20) **and set with the next release:** `worker.refreshMonth`, videos of 7 to 30 days once a day instead of every 6 hours, saves
+      owner** (2 January, 01:20) **and live since 10:41 that day:** `worker.refreshMonth`, videos of 7 to 30 days once a day instead of every 6 hours, saves
       271,600 a day; `worker.refreshNew`, videos under 2 days once an hour instead of every half hour, 168,000. Numbers in between
       are then missing, and a removed or renamed video is noticed later. Clients' channels and streams about to start stay as they
       are. No migration, no contract change. Runbook §32.

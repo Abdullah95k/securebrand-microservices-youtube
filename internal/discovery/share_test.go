@@ -163,6 +163,7 @@ func TestSharesLeaveChosenChannels(t *testing.T) {
 	keep("IRAQ", `UPDATE channels SET country = 'Iraq' WHERE id = $1`)
 	keep("PAGE", `UPDATE channels SET description = 'news from Baghdad' WHERE id = $1`)
 	keep("CHECKED", `INSERT INTO candidates (channel_id, sources, status, relevance_rules) VALUES ($1, '{web_search}', 'listed', '{region-IQ}')`)
+	keep("THEIRSIRAQ", `UPDATE channels SET added_by = 'admin', country = 'Iraq' WHERE id = $1`)
 	keep("DORMANT", `UPDATE channels SET status = 'dormant' WHERE id = $1`)
 	keep("CLIENT", "")
 	if res, err := registry.Hot(ctx, pool, kept["CLIENT"], 10); err != nil || res != registry.HotSet {
@@ -171,8 +172,21 @@ func TestSharesLeaveChosenChannels(t *testing.T) {
 	listUp := fromAbroad(t, pool, "LISTUP", registry.Mention, 20, 40, now)
 	do(t, pool, `INSERT INTO channel_inputs (input, channel_id, kind, tier, added_by) VALUES ($1, $1, 'mention', 'M', 'discovery')`, listUp)
 
-	shares(t, pool, discovery.ShareOn, now)
+	byHand := fromAbroad(t, pool, "MENTIONHAND", registry.Mention, 20, 40, now)
+	do(t, pool, `UPDATE channels SET tier_manual = true WHERE id = $1`, byHand)
+
+	if r := shares(t, pool, discovery.ShareOn, now); r.Matching != 1 || r.Ready != 1 || r.Up != 1 || kindOf(t, pool, byHand) != registry.Mention {
+		t.Errorf("%+v; want the list's channel up, and the one set by hand not measured", r)
+	}
 	r := shares(t, pool, discovery.ShareOn, now.Add(8*24*time.Hour))
+	// Of the others the ones from abroad that count: the client's, the
+	// dormant one and the four whose page names Iraq are left out.
+	if r.Chosen != 5 || r.ChosenLow != 5 || r.ChosenOwnWords != 0 {
+		t.Errorf("%+v, want the five chosen ones counted", r)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM channel_shares WHERE channel_id <> ALL($1)`, []string{goes, listUp}); n != 0 {
+		t.Errorf("%d measures kept of channels that never move", n)
+	}
 	if r.Full != 1 || r.Back != 1 || kindOf(t, pool, goes) != registry.Mention {
 		t.Errorf("%+v, want the one channel nobody chose measured, and back", r)
 	}
@@ -274,8 +288,16 @@ func TestSharesByOwnWords(t *testing.T) {
 	do(t, pool, `INSERT INTO keywords (id, label, kind, source) VALUES (901, 'suggested', 'term', 'suggestion'), (902, 'yours', 'term', 'admin')`)
 	do(t, pool, `UPDATE videos SET matched_keywords = '{kw-901}' WHERE relevant AND channel_id = $1`, id)
 	do(t, pool, `UPDATE videos SET matched_keywords = '{kw-901,kw-902}' WHERE relevant AND channel_id = $1`, both)
-	if r := shares(t, pool, discovery.ShareCount, now); r.Full != 2 || r.Low != 0 || r.OwnWords != 1 {
-		t.Errorf("%+v; want one of the two over the bar by yts's own words only", r)
+	// The same two on the owner's list, and a mention channel of theirs.
+	for name, words := range map[string]string{"THEIRS": "{kw-901}", "THEIRSBOTH": "{kw-901,kw-902}"} {
+		c := fromAbroad(t, pool, name, registry.Core, 10, 40, now)
+		do(t, pool, `UPDATE channels SET added_by = 'admin' WHERE id = $1`, c)
+		do(t, pool, `UPDATE videos SET matched_keywords = $2::text[] WHERE relevant AND channel_id = $1`, c, words)
+	}
+	do(t, pool, `UPDATE channels SET added_by = 'admin' WHERE id = $1`, fromAbroad(t, pool, "THEIRSMENTION", registry.Mention, 10, 40, now))
+	want := discovery.SharesResult{Full: 2, OwnWords: 1, Chosen: 2, ChosenOwnWords: 1}
+	if r := shares(t, pool, discovery.ShareCount, now); r != want {
+		t.Errorf("%+v; want one of the two on each side over the bar by yts's own words only: %+v", r, want)
 	}
 }
 

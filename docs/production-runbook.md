@@ -1254,7 +1254,8 @@ Instagram's D-055).
   cases, and nothing brought it back. With this value yts measures, once a day (scheduler task "foreign channels"), the uploads of the last 28
   days of every channel discovery added, 30 uploads at least:
   - `"count"`: measured, kept (table `channel_shares`) and logged ("channels from abroad, by a month of uploads", numbers only).
-    Nothing moves by it. The weeks under 10% count from here, so `"on"` can act at once.
+    Nothing moves by it. The weeks under 10% count from here, so `"on"` can act at once. The fields `owners_…` count the channels
+    of the owner's lists and those set by hand, apart from the found ones: in full, under 10%, and over it only through yts's own words.
   - `"on"`: an "only what matches" channel moves up at 10% of its month; the feed's 15 still decide when it has under 30 uploads. A
     channel collected in full goes back to "only what matches" once it stayed under 10% for 7 days, at most 20 a day, the lowest
     share first. It can move up again after 28 days.

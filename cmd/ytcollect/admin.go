@@ -515,7 +515,8 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			r, err := discovery.Shares(ctx, pool, shares, time.Now())
 			if shares != discovery.ShareOff {
 				log.Info("channels from abroad, by a month of uploads", "mode", string(shares), "in_full", r.Full, "under_10", r.Low, "due_back", r.Due,
-					"over_10_by_own_words_only", r.OwnWords, "only_what_matches", r.Matching, "ready_to_move_up", r.Ready, "moved_up", r.Up, "moved_back", r.Back)
+					"over_10_by_own_words_only", r.OwnWords, "only_what_matches", r.Matching, "ready_to_move_up", r.Ready, "moved_up", r.Up, "moved_back", r.Back,
+					"owners_in_full", r.Chosen, "owners_under_10", r.ChosenLow, "owners_over_10_by_own_words_only", r.ChosenOwnWords)
 			}
 			return err
 		}},

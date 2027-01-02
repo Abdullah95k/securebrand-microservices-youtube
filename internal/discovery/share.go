@@ -65,13 +65,17 @@ type SharesResult struct {
 	OwnWords       int // of the full ones, over the bar only through yts's own suggested words
 	Ready          int // of the others, over the bar: they can move up
 	Up, Back       int // moved (ShareOn)
+
+	// The owner's lists and channels set by hand, collected in full and from
+	// abroad: only counted, for the owner. None of them ever moves by this.
+	Chosen, ChosenLow, ChosenOwnWords int
 }
 
 // share is one channel's measure.
 type share struct {
 	id, kind, country, own     string
 	checked                    []string
-	owners                     bool // on a list of the owner
+	chosen                     bool // in full by the owner's list or by hand: never goes back
 	lowSince, backAt           *time.Time
 	uploads, matching, without int
 }
@@ -79,8 +83,9 @@ type share struct {
 func (s share) under(matching int) bool { return matching*100 < CoreSharePct*s.uploads }
 
 // Shares measures, once a day, how much of a channel from abroad is about
-// Iraq: of its uploads of the last 28 days, 30 at least. Channels somebody
-// added by hand or set by hand, and clients' channels, are never measured.
+// Iraq: of its uploads of the last 28 days, 30 at least. Clients' channels
+// are never measured, and of those somebody added or set by hand only how
+// many are under the bar is counted.
 //
 // With ShareOn, one of which only what matches is collected moves up at 10%,
 // as MentionToCore's may (the owner's lists that were imported as
@@ -97,6 +102,19 @@ func Shares(ctx context.Context, pool *pgxpool.Pool, mode ShareMode, now time.Ti
 	if err != nil {
 		return res, err
 	}
+	all = slices.DeleteFunc(all, func(s share) bool {
+		if !s.chosen {
+			return false
+		}
+		res.Chosen++
+		switch {
+		case s.under(s.matching):
+			res.ChosenLow++
+		case s.under(s.without):
+			res.ChosenOwnWords++
+		}
+		return true
+	})
 	var up, due []share
 	for i, s := range all {
 		low := s.under(s.matching)
@@ -167,33 +185,35 @@ func Shares(ctx context.Context, pool *pgxpool.Pool, mode ShareMode, now time.Ti
 	return res, nil
 }
 
-// measure reads the shares of the channels that can move by them, those with
-// enough uploads. A video of a channel collected in full counts once its page was
-// read: before, only its title is known. Of the others every upload counts,
-// as only the matching ones are ever read.
+// measure reads the shares of the channels with enough uploads: those that
+// can move by them, and the chosen ones in full. A video of a channel
+// collected in full counts once its page was read: before, only its title is
+// known. Of the others every upload counts, as only the matching ones are
+// ever read.
 func measure(ctx context.Context, q db.Querier, now time.Time) ([]share, error) {
 	rows, err := q.Query(ctx, `WITH own AS MATERIALIZED (
 			SELECT COALESCE(array_agg('kw-' || id), '{}') AS ids FROM keywords WHERE source = 'suggestion')
 		SELECT c.id, c.kind, COALESCE(c.country, ''), concat_ws(E'\n', c.title, c.description, c.keywords),
-			COALESCE(k.relevance_rules, '{}'), k.list_kind IS NOT NULL OR EXISTS (SELECT 1 FROM channel_inputs i WHERE i.channel_id = c.id),
+			COALESCE(k.relevance_rules, '{}'), c.kind = 'core' AND (c.added_by <> 'discovery' OR c.tier_manual OR k.list_kind IS NOT NULL
+				OR EXISTS (SELECT 1 FROM channel_inputs i WHERE i.channel_id = c.id)),
 			s.low_since, s.back_at, v.uploads, v.matching, v.without
 		FROM own CROSS JOIN channels c LEFT JOIN candidates k ON k.channel_id = c.id LEFT JOIN channel_shares s ON s.channel_id = c.id
 		CROSS JOIN LATERAL (SELECT count(*) AS uploads, count(*) FILTER (WHERE v.relevant) AS matching,
 				count(*) FILTER (WHERE v.relevant AND NOT v.matched_keywords <@ own.ids) AS without
 			FROM videos v WHERE v.channel_id = c.id AND v.published_at > $1 AND v.published_at <= $2
 				AND (c.kind = 'mention' OR v.last_checked IS NOT NULL)) v
-		WHERE c.status = 'listed' AND c.added_by = 'discovery' AND NOT c.tier_manual
+		WHERE c.status = 'listed' AND (c.kind = 'core' OR c.added_by = 'discovery' AND NOT c.tier_manual)
 			AND NOT EXISTS (SELECT 1 FROM hot_channels h WHERE h.channel_id = c.id) AND v.uploads >= $3`, now.Add(-shareWindow), now, shareUploads)
 	if err != nil {
 		return nil, err
 	}
 	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (share, error) {
 		var s share
-		err := r.Scan(&s.id, &s.kind, &s.country, &s.own, &s.checked, &s.owners, &s.lowSince, &s.backAt, &s.uploads, &s.matching, &s.without)
+		err := r.Scan(&s.id, &s.kind, &s.country, &s.own, &s.checked, &s.chosen, &s.lowSince, &s.backAt, &s.uploads, &s.matching, &s.without)
 		return s, err
 	})
 	return slices.DeleteFunc(all, func(s share) bool {
-		return s.kind == registry.Core && (s.owners || iraq.OwnPage(s.country, s.own, s.checked))
+		return s.kind == registry.Core && iraq.OwnPage(s.country, s.own, s.checked)
 	}), err
 }
 

@@ -122,7 +122,7 @@ func TestRankedCheckWaitsUntilFollowed(t *testing.T) {
 		t.Error("the weekly recompute moved a ranked channel above tier C")
 	}
 	do(t, pool, `UPDATE channels SET kind = 'mention', tier = 'M' WHERE id = $1`, chCore)
-	if moved, err := discovery.MentionToCore(ctx, pool, chCore, 5, 15, now); err != nil || !moved {
+	if moved, err := discovery.MentionToCore(ctx, pool, discovery.ShareOff, chCore, 5, 15, now); err != nil || !moved {
 		t.Fatalf("moved %v (err %v)", moved, err)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM channels WHERE id = $1 AND kind = 'core' AND tier = 'C'`, chCore); n != 1 {

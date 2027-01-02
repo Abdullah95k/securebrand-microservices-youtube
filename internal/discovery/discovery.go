@@ -670,14 +670,26 @@ const CoreSharePct = 10
 // channel once at least CoreSharePct of its recent items relate to Iraq
 // (D-076): its feed check calls it with the feed's latest uploads and how
 // many of them match, so a channel moves as soon as enough of its uploads
-// do. It gets the core jobs, tab checks and its full backfill among them,
-// and its tier by its channel score, as a listed channel does. Mention
-// channels the owner listed, and any whose kind or tier was set by hand,
-// stay as they are. It reports whether the channel moved.
-func MentionToCore(ctx context.Context, q db.Querier, channelID string, matching, total int, now time.Time) (bool, error) {
+// do. With ShareOn that is so only for a channel with few uploads; of the
+// others a month of them decides (Shares). Mention channels the owner
+// listed, and any whose kind or tier was set by hand, stay as they are. It
+// reports whether the channel moved.
+func MentionToCore(ctx context.Context, q db.Querier, mode ShareMode, channelID string, matching, total int, now time.Time) (bool, error) {
 	if total == 0 || matching*100 < CoreSharePct*total {
 		return false, nil
 	}
+	if mode == ShareOn {
+		if month, err := monthDecides(ctx, q, channelID, now); err != nil || month {
+			return false, err
+		}
+	}
+	return moveUp(ctx, q, channelID, now)
+}
+
+// moveUp makes a mention channel that discovery admitted a core channel. It
+// gets the core jobs, tab checks and its full backfill among them, and its
+// tier by its channel score, as a listed channel does.
+func moveUp(ctx context.Context, q db.Querier, channelID string, now time.Time) (bool, error) {
 	var s Signals
 	var newest *time.Time
 	var ranked bool

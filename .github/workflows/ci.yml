@@ -250,13 +250,14 @@ jobs:
           grep -q -- '-first-comments=100$' out/first.yaml && grep -q -- '-first-load-days=14$' out/first.yaml || { echo "the first-load values must reach the worker"; exit 1; }
           # The owner, 26 December: one overall ranking of accepted channels. Off by default; the values reach both programs.
           for f in production scheduler-paused; do
-            for a in rank-candidates=false candidate-checks-per-day=0 follow-per-day=0 follow-min-score=0.5 follow-owner-share=0.5; do
+            for a in rank-candidates=false candidate-checks-per-day=0 follow-per-day=0 follow-min-score=0.5 follow-owner-share=0.5 follow-keywords-last=false share-check=off; do
               grep -q -- "-$a\$" out/$f.yaml || { echo "discovery must be off in $f (-$a)"; exit 1; }
             done
           done
           helm template yts deploy/helm/yts --set image.repository=registry.invalid/yts --set discovery.ranked=true \
-            --set discovery.checksPerDay=20000 --set discovery.followPerDay=200 --set discovery.followMinScore=0.6 --set discovery.ownerShare=1 > out/ranked.txt
-          for a in rank-candidates=true candidate-checks-per-day=20000 follow-per-day=200 follow-min-score=0.6 follow-owner-share=1; do
+            --set discovery.checksPerDay=20000 --set discovery.followPerDay=200 --set discovery.followMinScore=0.6 --set discovery.ownerShare=1 \
+            --set discovery.keywordsAloneLast=true --set discovery.shareCheck=on > out/ranked.txt
+          for a in rank-candidates=true candidate-checks-per-day=20000 follow-per-day=200 follow-min-score=0.6 follow-owner-share=1 follow-keywords-last=true share-check=on; do
             grep -q -- "-$a\$" out/ranked.txt || { echo "discovery's values didn't become -$a"; exit 1; }
           done
           # The planner fills 70% of the IPs' limit by default, 90% in production (measured on 28 December).
@@ -318,6 +319,7 @@ jobs:
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.followPerDay=-1
           refuses --set image.repository=registry.invalid/yts --set discovery.ranked=true --set discovery.followMinScore=1.5
           refuses --set image.repository=registry.invalid/yts --set discovery.ownerShare=1.5
+          refuses --set image.repository=registry.invalid/yts --set discovery.shareCheck=yes
           refuses --set image.repository=registry.invalid/yts --set api.firstLook=true
           refuses --set image.repository=registry.invalid/yts --set api.unitsPerDay=-1
           refuses --set image.repository=registry.invalid/yts --set api.commentCounts=on

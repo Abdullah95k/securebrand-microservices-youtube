@@ -271,12 +271,18 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 	followPerDay := fs.Int("follow-per-day", 0, "channels a day to follow from the top of the ranking of all accepted ones (worker -rank-candidates); 0: none")
 	followMin := fs.Float64("follow-min-score", discovery.DefaultFollowMin, "the least follow score (0 to 1) that -follow-per-day follows")
 	ownerShare := fs.Float64("follow-owner-share", discovery.DefaultOwnerShare, "the share (0 to 1) of -follow-per-day for the owner's lists (channels import -ranked) while any of them wait, best first, without the minimum")
+	keywordsLast := fs.Bool("follow-keywords-last", false, "new finds that only keywords tie to Iraq are followed after all that the country, an Iraqi phone number, the dialect or Kurdish writing ties to it too")
+	shareCheck := fs.String("share-check", "off", "measure daily how much of a month of uploads is about Iraq, for each channel from abroad that discovery found: count: keep and log it; on: channels also move by it, up to full collection at 10%, and back to \"only what matches\" after a week under it (the worker needs the same value); off: no measure")
 	rawBudget := fs.Int("raw-scrub-budget", rawscrub.DefaultBudget, "most raw files the raw scrub reads every 10 minutes")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *rawBudget < 1 {
 		return fmt.Errorf("scheduler: -raw-scrub-budget must be at least 1")
+	}
+	shares, err := discovery.ParseShareMode(*shareCheck)
+	if err != nil {
+		return fmt.Errorf("scheduler: -share-check: %w", err)
 	}
 	if *checksPerDay < 0 || *checksPerDay > discovery.MaxChecksPerDay {
 		return fmt.Errorf("scheduler: -candidate-checks-per-day %d is not between 0 and %d", *checksPerDay, discovery.MaxChecksPerDay)
@@ -331,7 +337,8 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			return err
 		}},
 		{Name: "channel following", Every: time.Minute, Run: func() error {
-			return followRanking(ctx, pool, reg, log, discovery.Plan{PerDay: *followPerDay, Least: *followMin, OwnerShare: *ownerShare})
+			return followRanking(ctx, pool, reg, log, discovery.Plan{PerDay: *followPerDay, Least: *followMin, OwnerShare: *ownerShare,
+				KeywordsLast: *keywordsLast})
 		}},
 		{Name: "partitions", Every: 24 * time.Hour, Run: func() error { return db.EnsurePartitions(ctx, pool, time.Now(), 3) }},
 		{Name: "rearm", Every: time.Hour, Run: func() error {
@@ -489,7 +496,7 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 			return err
 		}},
 		{Name: "keyword suggestions", Every: 24 * time.Hour, Run: func() error {
-			n, activated, err := suggest.Run(ctx, pool, time.Now())
+			r, err := suggest.Run(ctx, pool, time.Now())
 			if err != nil {
 				return err
 			}
@@ -500,7 +507,17 @@ func schedulerCmd(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, arg
 					low++
 				}
 			}
-			log.Info("keyword suggestions and precision", "suggested", n, "activated", activated, "low_precision_keywords", low)
+			log.Info("keyword suggestions and precision", "suggested", r.Suggested, "activated", r.Activated,
+				"general", r.General, "general_discovered", r.GeneralDiscovered, "low_precision_keywords", low)
+			return err
+		}},
+		{Name: "foreign channels", Every: 24 * time.Hour, Run: func() error {
+			r, err := discovery.Shares(ctx, pool, shares, time.Now())
+			if shares != discovery.ShareOff {
+				log.Info("channels from abroad, by a month of uploads", "mode", string(shares), "in_full", r.Full, "under_10", r.Low, "due_back", r.Due,
+					"over_10_by_own_words_only", r.OwnWords, "only_what_matches", r.Matching, "ready_to_move_up", r.Ready, "moved_up", r.Up, "moved_back", r.Back,
+					"owners_in_full", r.Chosen, "owners_under_10", r.ChosenLow, "owners_over_10_by_own_words_only", r.ChosenOwnWords)
+			}
 			return err
 		}},
 		{Name: "facebook discovery", Every: 10 * time.Minute, Run: func() error {

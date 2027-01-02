@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/db"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/iraq"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/outbox"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/policy"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/privacy"
@@ -204,7 +205,15 @@ type Plan struct {
 	PerDay     int     // channels a day; 0: none
 	Least      float64 // the least follow score of a new find; the owner's lists have none
 	OwnerShare float64 // of the places, for the owner's lists (Enlist), 0 to 1
+	// KeywordsLast: new finds that only keywords tie to Iraq come after all
+	// that something else does too (otherSignals), whatever their scores.
+	KeywordsLast bool
 }
+
+// otherSignals (SQL, for candidates k): the check found more than keywords:
+// the country, an Iraqi phone number, the dialect or Kurdish writing. A
+// keyword can be a word that is as usual elsewhere.
+const otherSignals = `k.relevance_rules && ARRAY['` + iraq.RuleRegion + `', '` + iraq.RulePhone + `', '` + iraq.RuleDialect + `', '` + iraq.RuleKurdish + `']`
 
 // Follow lists the best channels that wait in the ranking, o.PerDay of them
 // a day: the owner's lists get their share of the places, best first, and
@@ -233,7 +242,7 @@ func Follow(ctx context.Context, pool *pgxpool.Pool, sup *privacy.Suppressor, o 
 	}
 	for err == nil && int(p.Carry) > 0 && !f.Paused {
 		var owners, ok bool
-		if owners, ok, err = followNext(ctx, pool, sup, p.Owner+o.OwnerShare >= 1-1e-9, o.Least, now); err != nil || !ok {
+		if owners, ok, err = followNext(ctx, pool, sup, p.Owner+o.OwnerShare >= 1-1e-9, o, now); err != nil || !ok {
 			break
 		}
 		f.Followed++
@@ -254,17 +263,21 @@ func Follow(ctx context.Context, pool *pgxpool.Pool, sup *privacy.Suppressor, o 
 // (the owner's lists first, or the new finds), or of the other when nobody
 // waits there. It reports which side it came from, and false when nobody
 // waits at all.
-func followNext(ctx context.Context, pool *pgxpool.Pool, sup *privacy.Suppressor, ownersFirst bool, least float64, now time.Time) (owners, ok bool, err error) {
+func followNext(ctx context.Context, pool *pgxpool.Pool, sup *privacy.Suppressor, ownersFirst bool, o Plan, now time.Time) (owners, ok bool, err error) {
 	for _, owners := range []bool{ownersFirst, !ownersFirst} {
-		side := `k.list_kind IS NULL AND k.follow_score >= $1::real`
+		side, order := `k.list_kind IS NULL AND k.follow_score >= $1::real`, ``
+		if o.KeywordsLast {
+			order = `COALESCE(` + otherSignals + `, false) DESC, `
+		}
 		if owners {
+			order = ``
 			side = `k.list_kind IS NOT NULL AND $1::real IS NOT NULL`
 		}
 		for {
 			var id string
 			err := pool.QueryRow(ctx, `SELECT k.channel_id FROM candidates k WHERE k.status = 'checked' AND `+side+`
 				AND NOT EXISTS (SELECT 1 FROM channels c WHERE c.id = k.channel_id AND c.status <> 'listed')
-				ORDER BY k.follow_score DESC, k.hits DESC, k.channel_id LIMIT 1`, least).Scan(&id)
+				ORDER BY `+order+`k.follow_score DESC, k.hits DESC, k.channel_id LIMIT 1`, o.Least).Scan(&id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				break
 			}

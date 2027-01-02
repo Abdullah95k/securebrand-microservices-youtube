@@ -287,6 +287,31 @@ func Set(ctx context.Context, q db.Querier, id, kind string, tier policy.Tier) e
 	return schedule(ctx, q, id, nowKind, policy.Tier(nowTier))
 }
 
+// OnlyMatching takes a channel that discovery found out of full collection:
+// from now on only what matches the keywords is collected of it, as for a
+// channel admitted that way (discovery.Shares decides it). What is stored
+// stays. Its tab checks go, and so do the checks of its videos and posts that
+// don't match; a stream that is running or about to start ends by its own.
+// Should the channel move up again, its past uploads are read again, for
+// what was missed meanwhile. One that the owner added, that was set by hand
+// or that is hot stays as it is. It reports whether the channel changed.
+func OnlyMatching(ctx context.Context, q db.Querier, id string) (bool, error) {
+	tag, err := q.Exec(ctx, `UPDATE channels SET kind = 'mention', tier = 'M', score = NULL, backfill_until = NULL, backfill_done_at = NULL
+		WHERE id = $1 AND status = 'listed' AND kind = 'core' AND added_by = 'discovery' AND NOT tier_manual
+			AND NOT EXISTS (SELECT 1 FROM hot_channels WHERE channel_id = $1)`, id)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false, err
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM schedule s WHERE s.channel_id = $1 AND (
+			s.kind IN ($2, $3, $4) AND EXISTS (SELECT 1 FROM videos v WHERE v.id = s.entity_id AND NOT v.relevant
+				AND COALESCE(v.live_status, 'none') NOT IN ('live', 'upcoming'))
+			OR s.kind = $5 AND EXISTS (SELECT 1 FROM posts p WHERE p.id = s.entity_id AND NOT p.relevant))`,
+		id, queue.KindVideo, queue.KindComments, queue.KindSweep, queue.KindPostComments); err != nil {
+		return false, err
+	}
+	return true, schedule(ctx, q, id, Mention, policy.M)
+}
+
 // Unlist stops collecting a channel. Its data stays (D26); its jobs go, and
 // it is no longer hot.
 func Unlist(ctx context.Context, q db.Querier, id, reason string) error {

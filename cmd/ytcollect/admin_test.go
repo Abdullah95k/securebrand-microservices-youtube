@@ -118,10 +118,10 @@ func TestChannelsImportAddedBy(t *testing.T) {
 	if err := registry.List(ctx, pool, nil, in.Input, in); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := discovery.MentionToCore(ctx, pool, in.Input, 1, 15, time.Now()); err != nil || moved {
+	if moved, err := discovery.MentionToCore(ctx, pool, discovery.ShareOff, in.Input, 1, 15, time.Now()); err != nil || moved {
 		t.Errorf("moved %v (%v) at 7%%; want it left as a mention channel", moved, err)
 	}
-	if moved, err := discovery.MentionToCore(ctx, pool, in.Input, 2, 15, time.Now()); err != nil || !moved {
+	if moved, err := discovery.MentionToCore(ctx, pool, discovery.ShareOff, in.Input, 2, 15, time.Now()); err != nil || !moved {
 		t.Errorf("moved %v (%v) at 13%%; want the imported channel in full", moved, err)
 	}
 	if err := run("-added-by", "Discovery"); err == nil {
@@ -246,7 +246,7 @@ func TestSchedulerPlansWithTargetUse(t *testing.T) {
 	defer cancel()
 	others := "metrics,candidate checks,channel following,partitions,rearm,search terms,API data expiry,commenter graph,privacy audit," +
 		"suppression list copy,archive,archive scrub,raw scrub,erasure answers,retention,database size,coverage roll-up," +
-		"comment coverage catch-up,outbox prune,keyword variants,keyword list,keyword suggestions,facebook discovery,enrichment order,tiers"
+		"comment coverage catch-up,outbox prune,keyword variants,keyword list,keyword suggestions,foreign channels,facebook discovery,enrichment order,tiers"
 	done := make(chan error, 1)
 	go func() {
 		done <- schedulerCmd(ctx, pool, quietLog, []string{"-metrics-addr=", "-target-use=0.85", "-pause-tasks=" + others})
@@ -266,6 +266,52 @@ func TestSchedulerPlansWithTargetUse(t *testing.T) {
 	}
 	if use != 0.85 {
 		t.Errorf("planned with %v of the IPs' limit, want 0.85", use)
+	}
+}
+
+// The re-mark counts first; it stores with -apply, and sends events only with
+// -events too.
+func TestKeywordsRemarkCommand(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if _, err := kwstore.ImportSeed(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO channels (id) VALUES ('UCfakeREMARK000000000001')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO videos (id, channel_id, kind, title, relevant, published_at)
+		VALUES ('fakeRMK1', 'UCfakeREMARK000000000001', 'video', 'Baghdad', false, now()),
+			('fakeRMK2', 'UCfakeREMARK000000000001', 'video', 'Baghdad', false, now() - interval '60 days')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args           []string
+		says           string
+		relevant, sent int
+	}{
+		{nil, "1 would change; nothing was stored", 0, 0},
+		{[]string{"-days", "0"}, "2 would change; nothing was stored", 0, 0},
+		{[]string{"-apply"}, "1 changed, 0 events written", 1, 0},
+		{[]string{"-days", "0", "-apply", "-events"}, "1 changed, 1 events written", 2, 1},
+		{[]string{"-days", "0"}, "0 would change", 2, 1},
+	} {
+		var out strings.Builder
+		if err := keywordsCmd(ctx, pool, &out, append([]string{"remark"}, c.args...)); err != nil {
+			t.Fatal(err)
+		}
+		var relevant, events int
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM videos WHERE relevant), (SELECT count(*) FROM event_outbox)`).Scan(&relevant, &events); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), c.says) || relevant != c.relevant || events != c.sent {
+			t.Errorf("%v: %d about Iraq, %d events, want %d and %d; it says\n%s", c.args, relevant, events, c.relevant, c.sent, out.String())
+		}
+	}
+	for _, args := range [][]string{{"-events"}, {"-days", "-1"}, {"something"}} {
+		if err := keywordsCmd(ctx, pool, io.Discard, append([]string{"remark"}, args...)); err == nil {
+			t.Errorf("%v must be refused", args)
+		}
 	}
 }
 

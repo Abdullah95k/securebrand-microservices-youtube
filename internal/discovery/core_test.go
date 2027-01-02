@@ -78,7 +78,7 @@ func TestMentionToCore(t *testing.T) {
 	}
 	move := func(id string, matching, total int) bool {
 		t.Helper()
-		moved, err := discovery.MentionToCore(ctx, pool, id, matching, total, now)
+		moved, err := discovery.MentionToCore(ctx, pool, discovery.ShareOff, id, matching, total, now)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -246,8 +246,9 @@ func List(ctx context.Context, q db.Querier) ([]Keyword, error) {
 // per keyword. A spelling the keyword already has wins; among analysis's,
 // one that some set calls unambiguous is unambiguous. A discovered term
 // gives way to any keyword's own spelling or variant: the owner's list is
-// trusted more. discovered and score (the discovered term's, else NULL)
-// order the searches.
+// trusted more. One found to be a general word (general_at, package suggest)
+// is ambiguous, unless pinned. discovered and score (the discovered term's,
+// else NULL) order the searches.
 const allVariants = `SELECT keyword_id, variant, normalized, lang, false AS ambiguous, false AS discovered, NULL::real AS score
 	FROM keyword_variants
 	UNION ALL
@@ -259,12 +260,12 @@ const allVariants = `SELECT keyword_id, variant, normalized, lang, false AS ambi
 	UNION ALL
 	SELECT keyword_id, variant, normalized, lang, ambiguous, true, score FROM (
 		SELECT DISTINCT ON (d.yts_keyword, d.normalized) d.yts_keyword AS keyword_id, d.spelling AS variant, d.normalized, d.lang,
-			d.ambiguous, d.score
+			d.ambiguous OR d.general_at IS NOT NULL AND NOT d.pinned AS ambiguous, d.score
 		FROM discovered_keywords d
 		WHERE (d.pinned OR d.expires_at IS NULL OR d.expires_at > now())
 		  AND NOT EXISTS (SELECT 1 FROM keyword_variants kv WHERE kv.normalized = d.normalized)
 		  AND NOT EXISTS (SELECT 1 FROM analysis_variants a WHERE a.normalized = d.normalized)
-		ORDER BY d.yts_keyword, d.normalized, d.ambiguous, d.score DESC NULLS LAST, d.keyword_id) dk`
+		ORDER BY d.yts_keyword, d.normalized, 5, d.score DESC NULLS LAST, d.keyword_id) dk`
 
 // MatchID is the keyword ID the matcher reports: the seed ID for seed
 // keywords (stable across databases), "kw-<id>" for yours.

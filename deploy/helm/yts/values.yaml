@@ -201,6 +201,18 @@ discovery:
   # "ytcollect channels import -ranked": best first, without the minimum, while
   # any of them wait. Otherwise all places go to new finds.
   ownerShare: 0.5
+  # true: new finds that only keywords tie to Iraq are followed last, after all
+  # that the country, an Iraqi phone number, the dialect or Kurdish writing
+  # ties to it too. It changes who is followed first (runbook §35).
+  keywordsAloneLast: false
+  # Channels from abroad that discovery found by itself, and the owner's 10%
+  # (D-076; runbook §21). "off": one moves up to full collection once 2 of its
+  # 15 latest uploads are about Iraq, and none goes back. "count": the share
+  # of a month of uploads is measured daily, kept and logged; nothing moves by
+  # it. "on": channels move by it, up at 10%, and back to "only what matches"
+  # after a week under 10%, at most 20 a day. The owner's lists, channels set
+  # by hand, clients' channels and ones whose page names Iraq never go back.
+  shareCheck: "off"
 
 # The official YouTube Data API beside the website (the owner, 26 December: to
 # speed things up, with every other method kept and the website as the backup;

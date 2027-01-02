@@ -161,3 +161,13 @@ imagePullSecrets:
   {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
+
+{{/* discovery.shareCheck, the same for worker and scheduler. Unquoted, YAML reads on and off as true and false. */}}
+{{- define "yts.shareCheck" -}}
+{{- $m := toString .Values.discovery.shareCheck -}}
+{{- $m = get (dict "false" "off" "true" "on") $m | default $m -}}
+{{- if not (has $m (list "off" "count" "on")) -}}
+{{- fail (printf "discovery.shareCheck must be off, count or on, not %q" $m) -}}
+{{- end -}}
+{{- $m -}}
+{{- end -}}

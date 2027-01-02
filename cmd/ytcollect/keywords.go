@@ -16,6 +16,7 @@ import (
 
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/kwstore"
 	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/suggest"
+	"github.com/Abdullah95k/securebrand-microservices-youtube/internal/writer"
 )
 
 func deref(s *string) string {
@@ -39,6 +40,10 @@ const keywordsUsage = `Usage:
   ytcollect keywords accept <suggestion id>  turn a suggestion into a keyword
   ytcollect keywords reject <suggestion id>  reject it for good (and switch it off if it was activated)
   ytcollect keywords precision               how often each keyword's matches are confirmed; low ones are flagged
+  ytcollect keywords remark [-days N] [-apply [-events]]
+                                             after the keywords changed: how many stored videos and posts of the last N
+                                             days (28; 0: all) would be marked otherwise; -apply: store the marks;
+                                             -events: and send an event for each one changed. No request to YouTube
 
 Your own keywords are stored only in the database, never in the repo.
 `
@@ -56,6 +61,13 @@ func keywordsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 	noSearch := fs.Bool("no-search", false, "match only; never used as a search term")
 	var ambiguous bool
 	var active, amb, search optBool
+	var days int
+	var apply, events bool
+	if sub == "remark" {
+		fs.IntVar(&days, "days", 28, "published in the last N days; 0: all")
+		fs.BoolVar(&apply, "apply", false, "store the new marks (without it they are only counted)")
+		fs.BoolVar(&events, "events", false, "with -apply: send an event for each video and post changed; without it, its next reading sends it")
+	}
 	if sub == "set" {
 		fs.Var(&active, "active", "true or false")
 		fs.Var(&amb, "ambiguous", "true or false")
@@ -156,23 +168,24 @@ func keywordsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 		}
 		return kwstore.Remove(ctx, pool, id)
 	case "suggestions":
-		rows, err := pool.Query(ctx, `SELECT id, term, score, status, evidence->>'relevant', evidence->>'all', evidence->>'trending'
+		rows, err := pool.Query(ctx, `SELECT id, term, score, status, evidence->>'relevant', evidence->>'all',
+				round((evidence->>'times')::numeric, 1)::text, evidence->>'trending'
 			FROM keyword_suggestions ORDER BY status = 'new' DESC, score DESC LIMIT 100`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID	TERM	SCORE	STATUS	RELEVANT ITEMS	ALL ITEMS	TRENDING")
+		fmt.Fprintln(tw, "ID	TERM	SCORE	STATUS	ITEMS OF IRAQI CHANNELS	ALL ITEMS	TIMES AS FREQUENT THERE	TRENDING")
 		for rows.Next() {
 			var id int64
 			var term, status string
 			var score float32
-			var rel, all, trend *string
-			if err := rows.Scan(&id, &term, &score, &status, &rel, &all, &trend); err != nil {
+			var rel, all, times, trend *string
+			if err := rows.Scan(&id, &term, &score, &status, &rel, &all, &times, &trend); err != nil {
 				return err
 			}
-			fmt.Fprintf(tw, "%d\t%s\t%.2f\t%s\t%s\t%s\t%s\n", id, term, score, status, deref(rel), deref(all), deref(trend))
+			fmt.Fprintf(tw, "%d\t%s\t%.2f\t%s\t%s\t%s\t%s\t%s\n", id, term, score, status, deref(rel), deref(all), deref(times), deref(trend))
 		}
 		return tw.Flush()
 	case "accept", "reject":
@@ -187,6 +200,11 @@ func keywordsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 			return suggest.Accept(ctx, pool, id)
 		}
 		return suggest.Reject(ctx, pool, id)
+	case "remark":
+		if fs.NArg() != 0 || days < 0 || events && !apply {
+			return errors.New(keywordsUsage)
+		}
+		return remarkCmd(ctx, pool, out, days, apply, events)
 	case "precision":
 		ps, err := suggest.MeasurePrecision(ctx, pool, time.Now())
 		if err != nil {
@@ -204,6 +222,41 @@ func keywordsCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, args []
 		return tw.Flush()
 	}
 	return errors.New(keywordsUsage)
+}
+
+// remarkCmd marks the stored videos and posts anew, or counts what that
+// would change.
+func remarkCmd(ctx context.Context, pool *pgxpool.Pool, out io.Writer, days int, apply, events bool) error {
+	live := &kwstore.Live{}
+	if _, err := live.Refresh(ctx, pool); err != nil {
+		return err
+	}
+	p := writer.RemarkPlan{Apply: apply, Events: events, Pause: 200 * time.Millisecond}
+	if days > 0 {
+		p.Since = time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	}
+	marks, sent, err := (&writer.Writer{Pool: pool, KW: live}).Remark(ctx, p)
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "\tPUBLISHED\tREAD\tNO LONGER ABOUT IRAQ\tABOUT IRAQ NOW\tOTHER KEYWORDS ONLY")
+	var changed int64
+	for _, m := range marks {
+		changed += m.Changed()
+		if m.Read > 0 {
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%d\n", m.Kind, m.Age, m.Read, m.Lost, m.New, m.Words)
+		}
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if !apply {
+		fmt.Fprintf(out, "%d would change; nothing was stored (-apply stores them)\n", changed)
+		return nil
+	}
+	fmt.Fprintf(out, "%d changed, %d events written\n", changed, sent)
+	return nil
 }
 
 // optBool is a flag that stays nil unless given.

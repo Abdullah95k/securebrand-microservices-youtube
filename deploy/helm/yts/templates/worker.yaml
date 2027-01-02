@@ -112,6 +112,7 @@ spec:
             - -channel-jobs={{ .Values.worker.channelJobs }}
             - -suggested-daily={{ .Values.worker.suggestedDaily }}
             - -rank-candidates={{ .Values.discovery.ranked }}
+            - -share-check={{ include "yts.shareCheck" . }}
             - -api-units-per-day={{ int .Values.api.unitsPerDay }}
             - -api-first-look={{ .Values.api.firstLook }}
             - -api-channel-review={{ $review }}

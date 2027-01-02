@@ -48,18 +48,24 @@ The current state of the YouTube collector, for the owner and the master session
   - **New channels followed: 60 a day, all from the owner's lists** (`discovery.followPerDay` 60, `discovery.ownerShare` 1, since 30
     December, while the list of 777 loaded; it is in). 1,965 of the owner's channels and 3,145 found ones with a score of 0.7 or more
     wait. More a day, half of them found ones, once the next point is clear.
-  - **Open: too many videos may count as about Iraq (2 January; not yet confirmed for production).** The master found foreign channels
-    collected in full although few of their videos name Iraq or an Iraqi town: of the 10,915 matches at 91 channels under 30%, 7,945 come from
-    another keyword. Three weaknesses of yts:
-    - **Its own keywords:** the daily task `keyword suggestions` turns up to 20 frequent words a day into keywords by itself, and each then
-      counts alone. Its test (60% of the word's videos are about Iraq) says nothing when most stored videos are: in a test here 19 of 41
-      neutral words passed in one run at 75%, and 20, the most a day, at 80%. yts asked the master to pause the task until this is counted
-      (`scheduler.pauseTasks`) and sent the query.
-    - **The way up (D-076):** an "only what matches" channel moves to full collection once 2 of the feed's latest 15 uploads match, asked at every
-      feed check. By calculation a busy channel with 3% of its videos about Iraq gets there within a month in 9 of 10 cases.
-    - **No way back,** and comment checks of videos that don't match go on after `ytcollect channels set -kind mention`.
-    - **Proposed, not built:** words judged by how much more frequent they are at Iraqi channels than at foreign ones; the share counted over
-      28 days; a weekly way back, off at first. What changes which channels are collected in full waits for the owner's own yes.
+  - **Too many videos count as about Iraq (2 January, confirmed by the master's counts).** 53 of 100 videos of the last 7 days carry the mark.
+    General words make them, mostly terms analysis discovered by itself (22 keywords, 5,005 videos of 28 days at foreign channels under
+    30%) and some yts made itself (11 keywords, 1,371). Without these words 88 foreign channels collected in full would be under the owner's
+    10%; they take about 429,000 requests a day. The master blocked 25 of analysis's terms and made 16 of yts's count only beside another
+    keyword on 2 January, 09:23. Built for the causes ([pull request 169](https://github.com/Abdullah95k/securebrand-microservices-youtube/pull/169),
+    not merged; migration `0050`, additions only; no contract change):
+    - **Keywords yts makes itself** are now chosen by who uses a word (3 times as frequent at Iraqi channels, 3 of them at least), not by
+      a mark the keywords themselves make, and count only beside another keyword. The ones in use are judged once the same way, and so are
+      analysis's discovered terms that nobody pinned. Works without a setting. Runbook §40.
+    - **`ytcollect keywords remark`** marks the stored videos and posts anew after keywords changed: it counts first, stores with `-apply`,
+      and sends events only with `-events`. Runbook §40.
+    - **The owner's 10% over a month of uploads, and a way back:** `discovery.shareCheck`, `"off"` by default, `"count"` only measures,
+      `"on"` moves channels (waits for the owner's own yes). Never back: the owner's lists, channels set by hand, clients' channels, and
+      ones whose own page ties them to Iraq. Runbook §21.
+    - **New finds that only keywords tie to Iraq come last:** `discovery.keywordsAloneLast`, off by default (waits for the owner's own yes).
+      Runbook §35.
+    - **Order after the release:** the daily task again (out of `scheduler.pauseTasks`), then the count of `keywords remark`, the master's
+      word on the events, `-apply`, and `discovery.shareCheck: "count"` for a week.
   - **More channels with the 70 IPs we have (the owner, 1 January: "try to find a way to optimize what we have in the best way
     possible as we still need many more pages in the future").** In the 24 hours to that evening yts sent 1,964,662 requests: 736,113
     for comment checks and 685,988 for videos' own readings. By calculation 36 jobs have room for 1,270 more channels of tier C. What

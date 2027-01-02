@@ -64,6 +64,8 @@ spec:
             - -follow-per-day={{ int $d.followPerDay }}
             - -follow-min-score={{ $d.followMinScore }}
             - -follow-owner-share={{ $d.ownerShare }}
+            - -follow-keywords-last={{ $d.keywordsAloneLast }}
+            - -share-check={{ include "yts.shareCheck" . }}
             - -outbox-keep={{ required "scheduler.outboxKeep is required (6h: the owner's, D-209)" .Values.scheduler.outboxKeep }}
             {{- if .Values.scheduler.removeFirstTexts }}
             - -remove-first-texts

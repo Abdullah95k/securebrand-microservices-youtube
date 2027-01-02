@@ -322,6 +322,8 @@ ytc keywords import-seed
 ytc keywords add -kind brand -variants "مثال|example" "Example brand"
 ```
 
+   yts also makes keywords itself, from words Iraqi channels use. How, and what to do after keywords changed: §40.
+
 3. Put the channel list in a file, one `@handle`, channel URL or `UC…` ID per line:
 
 ```bash
@@ -1247,6 +1249,32 @@ Instagram's D-055).
   request. Feeds are checked again when they change, and once after each worker restart. Mention channels the owner listed
   (`ytcollect channels import -kind mention`), and any whose kind or tier was set by hand (`ytcollect channels set`), never
   move.
+- **The share over a month, and the way back** (`discovery.shareCheck`; `"off"` by default). 15 uploads are a small sample, drawn
+  anew at every feed check: of a busy channel with 3 videos in 100 about Iraq, two fall into the same 15 within a month in 9 of 10
+  cases, and nothing brought it back. With this value yts measures, once a day (scheduler task "foreign channels"), the uploads of the last 28
+  days of every channel discovery added, 30 uploads at least:
+  - `"count"`: measured, kept (table `channel_shares`) and logged ("channels from abroad, by a month of uploads", numbers only).
+    Nothing moves by it. The weeks under 10% count from here, so `"on"` can act at once.
+  - `"on"`: an "only what matches" channel moves up at 10% of its month; the feed's 15 still decide when it has under 30 uploads. A
+    channel collected in full goes back to "only what matches" once it stayed under 10% for 7 days, at most 20 a day, the lowest
+    share first. It can move up again after 28 days.
+  - **Never back:** the owner's lists, channels added or set by hand, clients' channels, and ones whose own page names Iraq, an Iraqi
+    town, an Iraqi phone number or writes Kurdish. The owner's lists that were imported with `-added-by discovery` still move up.
+  - **What going back means:** everything stored stays. The tab checks, the backfill and the checks of videos and posts that don't
+    match end; a stream that is live or about to start is followed to its end. When it moves up again its past uploads are read again.
+  - **When more than half would go back** (and more than 20), none does and the task fails with that reason: then the keywords
+    are wrong, not the channels.
+  - Switch it on only after the keywords are right (§40) and with the owner's word: it changes which channels are collected in
+    full. To undo it, set `"off"`; `ytcollect channels set -kind core` brings a channel back by hand, for good.
+
+```sql
+SELECT c.kind, count(*) AS channels, count(*) FILTER (WHERE s.matching * 10 < s.uploads) AS under_10,
+       count(*) FILTER (WHERE s.low_since <= now() - interval '7 days') AS due_back,
+       count(*) FILTER (WHERE s.matching * 10 >= s.uploads AND s.other_words * 10 < s.uploads) AS over_10_by_own_words_only,
+       count(s.up_at) AS moved_up, count(s.back_at) AS moved_back
+FROM channel_shares s JOIN channels c ON c.id = s.channel_id GROUP BY 1 ORDER BY 1;
+```
+
 - **Importing a list discovery found before** (the owner, 23 December; for a new, empty database): add `-added-by discovery`,
   so these mention channels can move up at 10% as before. Without it every imported channel counts as listed by hand:
 
@@ -1528,6 +1556,8 @@ the owner's list:
 - A term stops at its `expires_at` unless pinned, even if no tombstone comes; a tombstone (expired, blocked, or out of the
   group's top 20) stops it at once. The matchers and the search rotation follow within minutes.
 - Switching the group's keyword off (`ytcollect keywords set -active=false`) switches its discovered terms off too.
+- A term that channels from abroad use as often as Iraqi ones counts only beside another keyword, whatever analysis says, unless
+  it is pinned (§40).
 - Kept in their own table (`discovered_keywords`); `ytcollect keywords list` shows the active ones with the rest.
 - Metric: `yt_discovered_keywords{state}` (`plain`, `ambiguous`, `expired`). The relay logs counts per batch, never a term.
 
@@ -1709,6 +1739,8 @@ tags tie to Iraq lost the mark, and its matched keywords, at its second reading.
 after it: a reading without the player uses the tags stored before, and a page without a description the description stored
 before. When the player says the tags changed, the new ones count.
 
+(After the keywords themselves changed, `ytcollect keywords remark` marks the stored videos anew without waiting; §40.)
+
 **The marks that were lost come back at each video's next reading,** without an extra request. In tiers A and B that is within
 half a day for a video under 30 days old, a week under a year, a month after that. Its `content.post` event then goes out again
 with the keywords, and a `video.relevant` webhook, where one is configured, a second time.
@@ -1885,6 +1917,7 @@ one followed at once.
 | `discovery.followPerDay` | `0` | This many channels a day are followed, from the top of the ranking, spread over the day |
 | `discovery.followMinScore` | `0.5` | New finds with a lower follow score wait, however few are above it |
 | `discovery.ownerShare` | `0.5` | The share of the places for the owner's own lists, while any of them wait |
+| `discovery.keywordsAloneLast` | `false` | `true`: new finds that only keywords tie to Iraq are followed after all others |
 
 The chart refuses the numbers without `ranked: true`.
 
@@ -1924,6 +1957,9 @@ ytcollect channels import -ranked -kind mention -tier M -added-by discovery -rea
     says so (10%, §21); a mention channel the owner chose stays one.
   - A channel already listed stays as it is. One that somebody unlisted is refused, with the reason under `ytcollect health`.
   - Importing the same list without `-ranked` lists its channels at once, as before.
+- **New finds that only keywords tie to Iraq** (on 2 January 860 of the 3,151 waiting with 0.7 or more, and 28 of the first 75): with
+  `discovery.keywordsAloneLast: true` they come after all whose country, phone number, dialect or Kurdish writing ties them to
+  Iraq too, each group by score. Nobody is left out, and the owner's lists keep their own order.
 - **Never followed:** a channel somebody unlisted, and an erased one.
 - **It pauses by itself** while there is no room for more channels; what is already followed comes first. So `followPerDay` is the
   most a day, and channels come in as fast as the set-up takes them. A pause isn't made up for: at most an hour's share follows
@@ -2356,3 +2392,49 @@ FROM comment_versions v LEFT JOIN comments c ON c.id = v.comment_id;
 
 **To give the room back to the disk,** once it is done: `VACUUM (FULL, VERBOSE) comment_versions;`, as for the outbox (§16). It is
 quick then, because few rows are left.
+
+## 40. The keywords yts makes itself
+
+Once a day (scheduler task "keyword suggestions") yts looks at the words of the last 7 days of videos and posts and turns up to 20
+into keywords by itself (the owner's D15, 1 November 2026). **Until 2 January** a word qualified when 60 of 100 of its items counted as
+about Iraq. That mark comes from the keywords themselves, so once most stored videos carried it, usual words passed, and their videos
+counted too. Now a word is judged by who uses it:
+
+- **Two sides.** Iraqi channels are those whose own page says so: the country, an Iraqi phone number, Kurdish writing, or Iraq or
+  one of its towns by name. All others are from abroad, except channels with 70 of 100 items about Iraq: they stand on neither side.
+  A word in half of a channel's items or more is its own name or rubric, and isn't counted there.
+- **A new keyword** must be at least 3 times as frequent at Iraqi channels as at ones from abroad, and at least 3 Iraqi channels must
+  use it. It counts only beside another keyword and is never searched. To let one count alone:
+  `ytcollect keywords set -ambiguous=false <id>`.
+- **Keywords in use are judged once** the same way: those yts made itself, and analysis's discovered terms (§30) that nobody pinned.
+  One that isn't 3 times as frequent at Iraqi channels (30 uses and 3 channels from abroad at least, or it stays as it is) counts
+  only beside another keyword from then on. Nothing is switched off or deleted. What somebody sets by hand afterwards stays.
+- **Never judged:** the owner's list, the built-in keywords, ones added or accepted by hand, and pinned terms.
+- The log says how many, never which ("keyword suggestions and precision": `activated`, `general` for its own, `general_discovered` for
+  analysis's). `ytcollect keywords suggestions` shows how many times as frequent each suggestion is.
+
+**After keywords changed,** each video and post gets its new mark at its next reading. The ones that aren't read any more keep the
+old. This counts how many of the last 28 days would change, by age, without a request to YouTube; it stores nothing:
+
+```bash
+ytcollect keywords remark
+```
+
+This stores the new marks (`-days 0`: of everything, not only the last 28 days). Each item's next reading then sends its event:
+
+```bash
+ytcollect keywords remark -apply
+```
+
+This stores them and sends a `content.post` event for each one changed at once, also for those never read again:
+
+```bash
+ytcollect keywords remark -apply -events
+```
+
+- Agree the number of events with the platform session first. `-events` sends only what that run changes, so a run with `-apply` alone
+  before it leaves nothing to send.
+- It works through 500 at a time with a pause of 0.2 seconds, and can be stopped and started again at any point. 400,000 videos took 8
+  seconds to count in a test.
+- A video known only from the official API gets its mark here and no event.
+- A video that counts as about Iraq only now, in a channel collected only for what matches, is marked and not opened.
